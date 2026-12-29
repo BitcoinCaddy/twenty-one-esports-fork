@@ -1,0 +1,217 @@
+/*
+ * Go's board (resources/js/boardGame.js, renderStones()). The slab itself is drawn in the SVG; here are only its shadow
+ * on the page and the three short motions of its stones (R17: 150-300 ms, ease-out; none with reduced motion).
+ */
+/*
+ * The board's colours, each once: the values of the drawing (boardGame.js `GO`, STONE_GRADIENTS) and of the cards
+ * (StoneBoardArt). tests/Feature/GoGameTest.php holds every one of them to its constant there.
+ */
+:root {
+    --go-wood-from: #b07c3d;
+    --go-wood-to: #a47038;
+    --go-side: #553619;
+    --go-line: #2a1b0b;
+    --go-guide: #ffe8c2;
+    --go-black: #0a0a0b;
+    --go-white: #f4f1ea;
+}
+
+svg.go-board {
+    background: transparent;
+    /* The slab's lower face (the wood's dark side, boardGame.js GO.side), then its shadow on the page. */
+    box-shadow:
+        0 4px 0 var(--go-side),
+        0 16px 24px -8px rgb(0 0 0 / 70%);
+}
+
+@media (width >= 64rem) {
+    svg.go-board {
+        box-shadow:
+            0 6px 0 var(--go-side),
+            0 20px 24px -8px rgb(0 0 0 / 70%);
+    }
+}
+
+.go-board .go-in,
+.go-board .go-out,
+.go-board .go-fade {
+    transform-box: fill-box;
+    transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    /* A stone set by the newest move settles onto the wood. */
+    .go-board .go-in {
+        animation: go-in 180ms ease-out;
+    }
+
+    /* A stone the newest move took: it fades where it lay. */
+    .go-board .go-out {
+        animation: go-out 260ms ease-out forwards;
+    }
+
+    /* A side's area, shown on request. */
+    .go-board .go-fade {
+        animation: go-fade 200ms ease-out;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .go-board .go-out {
+        display: none;
+    }
+}
+
+@keyframes go-in {
+    from {
+        opacity: 0;
+        transform: scale(1.14);
+    }
+}
+
+@keyframes go-out {
+    to {
+        opacity: 0;
+        transform: scale(0.82);
+    }
+}
+
+@keyframes go-fade {
+    from {
+        opacity: 0;
+    }
+}
+
+/*
+ * Around the board: the bar of the score (pages/board/partials/go-score). It divides the points of both sides: Black's
+ * part, White's, the komi in it hatched; the tick stands at the half, where the lead changes sides. The black part
+ * shows on the dark card by the bar's edge (#63636A on #121215, 3.1:1).
+ */
+.go-balance {
+    position: relative;
+    display: flex;
+    height: 8px;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px var(--color-edge);
+}
+
+.go-balance > [data-part] {
+    height: 100%;
+}
+
+.go-balance > [data-part='black'] {
+    border-radius: 2px 0 0 2px;
+    background: var(--go-black);
+}
+
+.go-balance > [data-part='white'] {
+    background: var(--go-white);
+}
+
+.go-balance > [data-part='komi'] {
+    border-radius: 0 2px 2px 0;
+    background: repeating-linear-gradient(135deg, var(--go-white) 0 2px, #8b8b90 2px 4px);
+}
+
+.go-balance::after {
+    position: absolute;
+    top: -4px;
+    bottom: -4px;
+    left: calc(50% - 1px);
+    width: 2px;
+    background: var(--color-ink);
+    box-shadow: 0 0 0 1px var(--color-card);
+    content: '';
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .go-balance > [data-part] {
+        transition: width 200ms ease-out;
+    }
+}
+
+/* A game's result comes in once, where the turn card stood (R17: 240 ms, ease-out; not with reduced motion). */
+@media (prefers-reduced-motion: no-preference) {
+    .go-result {
+        animation: go-result 240ms ease-out;
+    }
+}
+
+@keyframes go-result {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+}
+
+/*
+ * The rail of Go's lessons (pages/board/partials/go-lesson-head): a strip of the board's wood with one point for
+ * every lesson, on the line that joins them. A black stone lies on each lesson solved; the lesson shown has a light
+ * ring, with the stone to come inside it; the stone of a lesson just solved settles as a stone on the board does
+ * (go-in, R17; not with reduced motion). The line and the ring on the wood: #2A1B0B and #FFE8C2 on #A47038, 6.1:1 and 3.4:1.
+ */
+.go-rail {
+    position: relative;
+    display: grid;
+    height: 20px;
+    margin: 0;
+    padding: 0;
+    border-radius: 4px;
+    background: linear-gradient(135deg, var(--go-wood-from), var(--go-wood-to));
+    box-shadow: 0 2px 0 var(--go-side);
+    list-style: none;
+}
+
+.go-rail::before {
+    position: absolute;
+    top: calc(50% - 0.5px);
+    right: 0;
+    left: 0;
+    height: 1px;
+    background: var(--go-line);
+    content: '';
+}
+
+.go-rail > li {
+    position: relative;
+    display: grid;
+    place-items: center;
+}
+
+.go-rail > li::before {
+    position: absolute;
+    width: 1px;
+    height: 10px;
+    background: var(--go-line);
+    content: '';
+}
+
+.go-rail > li[data-current]::after {
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    border: 1.5px solid var(--go-guide);
+    border-radius: 50%;
+    content: '';
+}
+
+.go-rail > li > span {
+    position: relative;
+    width: 14px;
+    height: 14px;
+}
+
+.go-rail > li > span.is-ghost {
+    opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .go-rail .go-rail-in {
+        animation: go-in 180ms ease-out;
+    }
+
+    /* The verdict on a lesson's stone comes in once, as a game's result does. */
+    .go-verdict {
+        animation: go-result 240ms ease-out;
+    }
+}

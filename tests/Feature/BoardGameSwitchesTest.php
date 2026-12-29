@@ -16,6 +16,7 @@ use App\Games\GameKind;
 use App\Games\GameRegistry;
 use App\Models\ChessGame;
 use App\Models\NostrEvent;
+use App\Models\Season;
 use App\Models\Tournament;
 use App\Models\User;
 use App\Support\Cards\PageCard;
@@ -62,7 +63,7 @@ test('every registered game names its kind, and no board game is registered whil
 
 test('the board game slugs are reserved: nine men\'s morris is never "mill"', function () {
     expect(array_keys(config('esports.board_games.games')))->toBe(BoardGame::RESERVED_SLUGS)
-        ->and(BoardGame::RESERVED_SLUGS)->toBe(['nine-mens-morris', 'checkers', 'blockli'])
+        ->and(BoardGame::RESERVED_SLUGS)->toBe(['nine-mens-morris', 'checkers', 'blockli', 'blockspace', 'go-9', 'go-13', 'go-19'])
         ->and(BoardGame::RESERVED_SLUGS)->not->toContain('mill')
         ->and(app(GameRegistry::class)->find('mill'))->toBeNull();
 });
@@ -209,13 +210,19 @@ test('a tournament plays only a board game with a profile: nine men\'s morris an
         ->and(array_column(TournamentGames::all(), 0))->not->toContain(FIXTURE_BOARD);
 
     foreach (BoardGame::RESERVED_SLUGS as $slug) {
-        $profile = GameProfile::for($slug, 'blitz');
+        // Every mode the game offers, and blitz for the three older games: their tournaments made before 2026-10-07 still
+        // plan by it. Go 13 x 13 and 19 x 19 never had blitz.
+        $modes = array_keys(app(config("esports.board_games.games.{$slug}.class"))->modes());
 
-        expect($profile->isBoard())->toBeTrue()
-            ->and($profile->isChess())->toBeFalse()
-            ->and($profile->isSeries())->toBeFalse()
-            // Blockli plays a pairing twice with the colours swapped (plan "Blockli", P4).
-            ->and($profile->bestOfOptions)->toBe($slug === 'blockli' ? [2] : [1]);
+        foreach (array_unique(str_starts_with($slug, 'go-') ? $modes : [...$modes, 'blitz']) as $mode) {
+            $profile = GameProfile::for($slug, $mode);
+
+            expect($profile->isBoard())->toBeTrue()
+                ->and($profile->isChess())->toBeFalse()
+                ->and($profile->isSeries())->toBeFalse()
+                // Blockli plays a pairing twice with the colours swapped (plan "Blockli", P4); everything else once.
+                ->and($profile->bestOfOptions)->toBe($slug === 'blockli' && $mode !== 'correspondence' ? [2] : [1]);
+        }
     }
 
     // Switched off, a board game's cup does not open; chess's does.
@@ -241,9 +248,11 @@ test('switched off, a board game has no route and no place in the navigation', f
     expect(array_column(ShellNavigation::current()->games(), 'slug'))->not->toContain('checkers');
 });
 
-test('from P6 a board game joins the chain: its ladder is published, it has a draft row, and a running season takes it in by a parameter change', function () {
+test('from P6 a board game joins the chain: its ladder is published, it has a draft row, and a running season whose Block 0 gave it a share lets it mine by a parameter change', function () {
     FixtureBoardGame::register();
-    $season = openSeason(ladders: false);
+    $parameters = Season::factory()->make()->parameters;
+    // The shares are fixed at Block 0 (`season-chain-v2`): the game has its 5 % from the start, and no weight yet.
+    $season = openSeason(['parameters' => [...$parameters, 'shares' => [...$parameters['shares'], 'chess' => 27, FIXTURE_BOARD => 5]]], ladders: false);
     $trust = new TestSigner;
     config(['esports.trust.nsec' => $trust->secret]);
 
@@ -258,14 +267,14 @@ test('from P6 a board game joins the chain: its ladder is published, it has a dr
     config(['esports.board' => [NostrKeys::hexToNpub($admin->pubkey)]]);
     $this->travel(1)->minutes();
 
-    // A weight alone is refused: a game that starts to mine brings its share and daily limit in the same change.
+    // A weight alone is refused: a game that starts to mine brings its daily limit in the same change. A share is refused in any change.
     expect(fn () => app(SeasonChains::class)->changeParameters($admin, ['weights' => [FIXTURE_BOARD.'/blitz' => 1000]], 'Board games mine.', CarbonImmutable::now()))
-        ->toThrow(SeasonReleaseRefused::class);
+        ->toThrow(SeasonReleaseRefused::class, 'needs a daily limit in the same change')
+        ->and(fn () => app(SeasonChains::class)->changeParameters($admin, ['weights' => [FIXTURE_BOARD.'/blitz' => 1000], 'shares' => [FIXTURE_BOARD => 6], 'daily' => [FIXTURE_BOARD => 4]], 'Board games mine.', CarbonImmutable::now()))
+        ->toThrow(SeasonReleaseRefused::class, 'The shares are fixed at Block 0');
 
-    // With all three, and the shares still at most 100 %, the running season takes it in.
     app(SeasonChains::class)->changeParameters($admin, [
         'weights' => [FIXTURE_BOARD.'/blitz' => 1000],
-        'shares' => ['chess' => 30, FIXTURE_BOARD => 5],
         'daily' => [FIXTURE_BOARD => 4],
     ], 'Board games mine.', CarbonImmutable::now());
 

@@ -26,6 +26,7 @@ use App\Support\Tournaments\TournamentReminders;
 use App\Support\Tournaments\TournamentRunner;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Queue;
+use Livewire\Livewire;
 use Tests\Support\TestSigner;
 
 /*
@@ -84,12 +85,16 @@ test('the findability defaults: 10 minutes for a cup first move, 20 minutes befo
         ->and(config('esports.tournaments.first_move_nudge_seconds'))->toBe(120);
 });
 
-test('a participant waiting for their cup match sees it in the header, first in the dock and on top of home; nobody else does', function () {
+test('a participant waiting for their cup match sees it in the header, first in the dock and on top of the mempool; nobody else does', function () {
     [$cup, , $first, $second] = findableCupMatch();
 
+    // Home carries it in the header, the dock (Header.dc.html "Frist läuft") and its banner before anything else (CupMatchNow, user 2026-10-03).
     $this->actingAs($first)->get(route('home'))->assertOk()
         ->assertSee('data-test="cup-badge" data-state="waiting"', false)
         ->assertSee('data-test="dock-cup" data-state="waiting"', false)
+        ->assertSee('data-test="cup-banner" data-state="waiting"', false);
+
+    $this->actingAs($first)->get(route('matches.index'))->assertOk()
         ->assertSee('data-test="cup-banner" data-state="waiting"', false)
         ->assertSeeInOrder(['data-test="cup-banner"', 'Your cup match is next', $cup->title(), 'Round 1', 'against '.$second->displayName(), 'Your cup match comes first: casual games wait until it is done.', 'Open tournament'], false)
         ->assertSee('Waiting for '.$second->displayName())
@@ -102,15 +107,39 @@ test('a participant waiting for their cup match sees it in the header, first in 
         ->assertDontSee('data-test="cup-banner"', false);
 });
 
+test('a drawn match waits under "Upcoming" until its tournament starts, not as "your match" now', function () {
+    [$cup, , $first] = findableCupMatch();
+    // The Blockli Cup case (user, 2026-11-30): drawn and running, but the start is still 21 hours ahead.
+    $cup->forceFill(['starts_at' => now()->addHours(21)])->save();
+
+    expect(app(CupMatchNow::class)->for($first))->toBeNull();
+
+    $this->actingAs($first)->get(route('home'))->assertOk()
+        ->assertDontSee('data-test="cup-badge"', false)
+        ->assertDontSee('data-test="dock-cup"', false)
+        ->assertDontSee('data-test="cup-banner"', false);
+
+    $this->travelTo(now()->addHours(21)->addMinute());
+    request()->attributes->remove('cup-match-now.'.$first->id);
+
+    expect(app(CupMatchNow::class)->for($first))->toMatchArray(['state' => 'waiting']);
+});
+
 test('a live cup game turns the badge, the dock entry and the banner to "play now", on every page but its own board', function () {
     [, $match, $white, $black] = findableCupMatch();
     $invites = app(ChessInvites::class);
     $game = $invites->accept($invites->inviteToCupMatch($black, $match), $white);
 
-    foreach ([route('home'), route('chess.lobby'), route('matches.index')] as $url) {
+    $this->actingAs($white)->get(route('home'))->assertOk()
+        ->assertSee('data-test="cup-badge" data-state="live"', false)
+        ->assertSee('data-test="dock-cup" data-state="live"', false);
+
+    // The dock's sheet leads with it everywhere; it floats above the dock where the dock floats (not on a lobby, rule R3).
+    foreach ([route('chess.lobby') => false, route('matches.index') => true] as $url => $floats) {
         $this->actingAs($white)->get($url)->assertOk()
             ->assertSee('data-test="cup-badge" data-state="live"', false)
-            ->assertSee('data-test="dock-cup" data-state="live"', false)
+            ->assertSee('data-test="dock-cup-card" data-state="live"', false)
+            ->{$floats ? 'assertSee' : 'assertDontSee'}('data-test="dock-cup" data-state="live"', false)
             ->assertSee('data-test="cup-banner" data-state="live"', false)
             ->assertSee('Your cup game is live — play now')
             ->assertSee('You have a cup game live')
@@ -233,5 +262,19 @@ test('a cup round over days does not keep its players out of casual games', func
     [, $match, $a] = findableCupMatch();
     $match->round->forceFill(['window_ends_at' => now()->addHours(36)])->save();
 
-    expect(App\Support\Tournaments\CupMatchNow::lockOf($a))->toBeNull();
+    expect(CupMatchNow::lockOf($a))->toBeNull();
+});
+
+test('the waiting badge leaves a phone\'s header only where the page is the one it leads to, not on a game page of its tournament', function () {
+    // DerCaddy, 2026-11-04: on a game page of his tournament the chip and the badge stood as two trophies. The PR first hid the
+    // badge for its tournament page too; the review (2026-11-05) keeps it there: "your match" says the player is up, the chip
+    // does not. The header now passes only the current path (components/shell/header); the chip steps aside instead.
+    [$cup, , $first] = findableCupMatch();
+    $path = parse_url(route('tournaments.show', $cup), PHP_URL_PATH);
+
+    $badge = fn (array $covered): string => Livewire::actingAs($first)->test('cup-match', ['variant' => 'badge', 'covered' => $covered])->html();
+
+    expect($badge(['/games/1']))->toContain('data-test="cup-badge" data-state="waiting"')->not->toContain('max-lg:hidden')
+        ->and($badge([$path]))->toContain('data-test="cup-badge" data-state="waiting"')->toContain('max-lg:hidden')
+        ->and($badge([]))->not->toContain('max-lg:hidden');
 });

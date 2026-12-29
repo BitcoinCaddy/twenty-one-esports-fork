@@ -19,15 +19,15 @@ test('a guest is sent to log in', function () {
     $this->get(route('dashboard'))->assertRedirect(route('login'));
 });
 
-test('a brand-new player sees the three first steps first, and every part says what fills it', function () {
-    $html = $this->actingAs(User::factory()->create(['name' => 'Newbie']))->get(route('dashboard'))->assertOk()->getContent();
+test('a brand-new player sees the four first steps first, and every part says what fills it', function () {
+    $html = $this->actingAs(User::factory()->create(['name' => 'Newbie', 'profile_event_at' => null, 'lud16' => null]))->get(route('dashboard'))->assertOk()->getContent();
 
     expect($html)->not->toContain('Coming soon')
         ->toContain('Newbie')
         ->toContain('data-test="me-steps"')
         ->toContain(__('Your first steps'))
-        ->toContain(__(':done of :total done', ['done' => 0, 'total' => 3]))
-        ->and(substr_count($html, 'data-done="false"'))->toBe(3)
+        ->toContain(__(':done of :total done', ['done' => 0, 'total' => 4]))
+        ->and(substr_count($html, 'data-done="false"'))->toBe(4)
         // Gamer tags are optional (P51): no step asks for them.
         ->and($html)->not->toContain('data-step="tags"')
         ->not->toContain(__('Add your gamer tags'))
@@ -43,8 +43,9 @@ test('a brand-new player sees the three first steps first, and every part says w
         ->toContain(route('tournaments.index'));
 });
 
-test('a first step ticks off once done, and the steps go once all three are', function () {
+test('a first step ticks off once done, and the steps go once all four are', function () {
     $player = meHubPlayer(results: 2);
+    $player['me']->forceFill(['profile_event_at' => now(), 'lud16' => 'me@wallet.example'])->save();
     $html = $this->actingAs($player['me'])->get(route('dashboard'))->assertOk()->getContent();
 
     // Blitz played, a clan, a tournament: nothing left to show.
@@ -60,7 +61,7 @@ test('a first step ticks off once done, and the steps go once all three are', fu
     expect($html)->toContain('data-test="me-steps"')
         ->toContain(__('First steps'))
         ->not->toContain(__('Your first steps'))
-        ->toContain(__(':done of :total done', ['done' => 2, 'total' => 3]))
+        ->toContain(__(':done of :total done', ['done' => 3, 'total' => 4]))
         ->toContain('data-step="clan" data-done="false"')
         ->toContain('data-step="blitz" data-done="true"')
         // Not a new player: what needs them stays above the steps.
@@ -91,13 +92,13 @@ test('what needs the player, what runs and comes, ratings, results, clan and Loo
 
     // Ratings: chess blitz and the lineup's RL 3v3, both casual before Block 0 (no rank badge), each to its ladder.
     expect(substr_count($html, 'data-test="me-rating" data-pool="casual"'))->toBe(2)
-        ->and($html)->toContain('data-test="me-rating-value">1042<')
-        ->toContain('data-test="me-rating-value">1016<')
+        ->and($html)->toContain('data-test="me-rating-value">1,042<')
+        ->toContain('data-test="me-rating-value">1,016<')
         ->toContain(route('ladder.show', ['game' => 'chess', 'mode' => 'blitz']))
         ->toContain(route('ladder.show', ['game' => 'rocket-league', 'mode' => '3v3']));
 
-    // Results: seven games and the series, newest (the series) first, from Satoshi's side, with deltas.
-    expect(substr_count($html, 'data-test="me-result"'))->toBe(8)
+    // Results: the last six of seven games and the series, newest (the series) first, from Satoshi's side, with deltas.
+    expect(substr_count($html, 'data-test="me-result"'))->toBe(6)
         ->and(strpos($html, route('matches.show', $player['won'])))->toBeLessThan(strpos($html, 'data-outcome="draw"'))
         ->and($html)->toContain('2 : 0')
         ->toContain('data-outcome="win"')
@@ -117,7 +118,7 @@ test('what needs the player, what runs and comes, ratings, results, clan and Loo
         ->toContain('data-test="invite-module" data-place="me"');
 });
 
-test('only the last ten results show, and the page reads a fixed number of queries however many there are', function () {
+test('only the last six results show, and the page reads a fixed number of queries however many there are', function () {
     $queries = function (int $results): int {
         $player = meHubPlayer($results);
         // Once before counting: the shell caches its league-wide counts on the first page of a run.
@@ -127,7 +128,8 @@ test('only the last ten results show, and the page reads a fixed number of queri
         $html = $this->actingAs($player['me'])->get(route('dashboard'))->assertOk()->getContent();
         DB::disableQueryLog();
 
-        expect(substr_count($html, 'data-test="me-result"'))->toBe(min(10, $results + 1));
+        // The last six, as Profile.dc.html draws them (P7).
+        expect(substr_count($html, 'data-test="me-result"'))->toBe(min(6, $results + 1));
 
         return count(DB::getQueryLog());
     };

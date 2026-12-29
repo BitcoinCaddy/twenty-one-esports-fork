@@ -13,7 +13,6 @@ use App\Support\Prizes\InvoiceCaps;
 use App\Support\Prizes\PoolRefusal;
 use App\Support\Prizes\PotTopUps;
 use App\Support\Prizes\PotZaps;
-use App\Support\Prizes\PrizePool;
 use App\Support\QrCode;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -39,8 +38,8 @@ use Livewire\Component;
  *   resources/js/zapWinner.js); with its receipt it goes on the sponsors'
  *   wall and on top of the pot. A guest logs in first.
  * - "Pay without Nostr": the league wallet makes a plain invoice for the
- *   amount picked, booked for this tournament's pot as announced
- *   (App\Support\Prizes\PotTopUps), shown as a QR code (never as text)
+ *   amount picked, booked for this tournament's pot and on top of it like a
+ *   zap, listed anonymously (App\Support\Prizes\PotTopUps, user 2026-10-23), shown as a QR code (never as text)
  *   with "open in wallet". The organizer's and the admin's top-up is the
  *   same. When the league wallet cannot make invoices, the card says top-ups
  *   are not enabled.
@@ -83,7 +82,51 @@ new class extends Component {
     #[Computed]
     public function payouts(): Collection
     {
-        return $this->tournament->payouts_approved_at === null ? collect() : $this->tournament->payouts()->with('event')->get();
+        return $this->tournament->payouts_approved_at === null ? collect() : $this->tournament->payouts()->with(['event', 'participant'])->get();
+    }
+
+    /**
+     * Why a payout's place is not the place the bracket shows (plan "Refactor und Design-Revamp", P6, finding 2:
+     * payout place 2 went to the bracket's third while the runner-up lost the final as a no-show). Whoever did not
+     * play wins nothing and everyone behind moves up (App\Support\Payouts\PayoutPlan, user 2026-10-04), so the
+     * payout list says so instead of contradicting the bracket.
+     *
+     * @return array<int, string> payout id => the line under it
+     */
+    #[Computed]
+    public function movedUp(): array
+    {
+        if ($this->payouts->isEmpty()) {
+            return [];
+        }
+
+        $placements = app(\App\Support\Payouts\TournamentPlacements::class)->of($this->tournament) ?? [];
+        $bracketPlace = [];
+
+        foreach ($placements as $row) {
+            foreach ($row['participants'] as $id) {
+                $bracketPlace[$id] = $row['place'];
+            }
+        }
+
+        $excluded = array_keys(\App\Support\Payouts\PayoutPlan::excluded($this->tournament));
+        $notes = [];
+
+        foreach ($this->payouts as $payout) {
+            $from = $bracketPlace[$payout->participant_id] ?? null;
+
+            if ($from === null || $from <= $payout->place) {
+                continue;
+            }
+
+            $ahead = \App\Models\TournamentParticipant::query()->whereKey(array_filter($excluded, fn (int $id): bool => ($bracketPlace[$id] ?? PHP_INT_MAX) < $from))
+                ->orderBy('seed')->pluck('name')->all();
+            $notes[$payout->id] = $ahead === []
+                ? __('Place :from in the bracket, moved up.', ['from' => $from])
+                : __('Place :from in the bracket, moved up: :names did not play and win nothing.', ['from' => $from, 'names' => implode(', ', $ahead)]);
+        }
+
+        return $notes;
     }
 
     /**
@@ -259,7 +302,7 @@ new class extends Component {
     }
 @endphp
 
-<section @if (! $hasPot) aria-labelledby="pool-panel-h" @else aria-label="{{ __('Fill the pot') }}" @endif class="flex flex-col gap-4 px-4 lg:px-12" data-test="pool-panel">
+<section @if (! $hasPot) aria-labelledby="pool-panel-h" @else aria-label="{{ __('Fill the pot') }}" @endif class="flex flex-col gap-4" data-test="pool-panel">
     @if (! $hasPot)
         <h2 id="pool-panel-h" class="m-0 font-display text-xl font-bold lg:text-2xl">{{ __('Prize pool') }}</h2>
     @endif
@@ -270,9 +313,9 @@ new class extends Component {
             @else
                 <p class="m-0 text-xs text-ink-3" data-test="pool-state">
                     {{ $fixed
-                        ? __('Kept in the league wallet for this tournament alone; the fixed prizes are paid once the pot covers them and :percent % for routing fees.', ['percent' => PrizePool::WALLET_FEE_PERCENT])
-                        : __('Kept in the league wallet for this tournament alone; :percent % stays back for routing fees.', ['percent' => PrizePool::WALLET_FEE_PERCENT]) }} ·
-                    {{ $open ? __('open to everyone until the tournament ends') : __('closed at the admin check, :date', ['date' => $tournament->pool_closed_at?->format('Y-m-d H:i')]) }}
+                        ? __('Kept in the league wallet for this tournament alone; the fixed prizes are paid once the pot covers them.')
+                        : __('Kept in the league wallet for this tournament alone.') }} ·
+                    {{ $open ? __('open to everyone until the tournament ends') : __('closed at the admin check, :date', ['date' => \App\Support\Formats::date($tournament->pool_closed_at)]) }}
                 </p>
                 <p class="m-0 max-w-[80ch] text-xs leading-normal text-ink-2">
                     {{ $teams
@@ -298,8 +341,8 @@ new class extends Component {
         {{--
             Fill the pot (user, 2026-10-03: one card instead of "Zap the pot" and "Add to the pot"): one set of
             amounts for both ways in. "Zap with Nostr" first: on top of the pot and on the sponsors' wall. Beside it
-            "Pay without Nostr": an invoice of the league wallet for the amount picked, part of the pot as announced,
-            not on the wall; the organizer's and the admin's top-up as well. Never an address as text.
+            "Pay without Nostr": an invoice of the league wallet for the amount picked, on top of the pot as well, listed
+            anonymously, not on the wall (user, 2026-10-23); the organizer's and the admin's top-up as well. Never an address as text.
         --}}
         <div id="pot-fill" class="flex scroll-mt-24 flex-col gap-3 rounded-card bg-card p-4 sm:p-6" data-test="pot-fill"
              x-data="zapWinner({ pubkey: @js($zapper), amounts: @js(PotZaps::AMOUNTS), sats: @js(is_numeric($this->amount) ? (int) $this->amount : PotZaps::AMOUNTS[2]), messages: @js([...SignerMessages::labels(), 'failed' => __('That did not work. Please try again.'), 'changed' => __('The zap request changed. Check it again, then sign.')]) })"
@@ -337,7 +380,7 @@ new class extends Component {
                     @if ($zapOpen)
                         <span class="block">{{ __('Zaps add on top, on the sponsors’ wall.') }}</span>
                     @endif
-                    <span class="block">{{ __('Without Nostr: part of the pot, no wall.') }}</span>
+                    <span class="block">{{ __('Without Nostr: on top too, anonymous.') }}</span>
                 </p>
                 <fieldset class="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
                     <legend class="mb-1 text-xs text-ink-2">{{ __('Amount in sats') }}</legend>
@@ -394,13 +437,14 @@ new class extends Component {
     @if ($this->payouts->isNotEmpty())
         <div class="flex flex-col gap-2 rounded-card bg-card p-4 sm:p-6" data-test="pool-payouts">
             <h3 class="m-0 text-[13px] font-bold">{{ __('Payouts') }}</h3>
-            <div class="overflow-x-auto">
-                <table class="w-full min-w-[520px] border-collapse text-left text-[13px]">
+            {{-- Fits a 375 px phone without a sideways scroll (P1, comparison: the status column was cut): on a phone the amount stands under the name, the status pill may wrap. --}}
+            <div>
+                <table class="w-full border-collapse text-left text-[13px]">
                     <thead class="text-xs text-ink-3">
                         <tr>
                             <th class="py-2 pr-3 font-normal">{{ __('Place') }}</th>
                             <th class="py-2 pr-3 font-normal">{{ __('Player') }}</th>
-                            <th class="py-2 pr-3 text-right font-normal">{{ __('Amount') }}</th>
+                            <th class="py-2 pr-3 text-right font-normal max-sm:hidden">{{ __('Amount') }}</th>
                             <th class="py-2 font-normal">{{ __('Status') }}</th>
                         </tr>
                     </thead>
@@ -408,18 +452,18 @@ new class extends Component {
                         @foreach ($this->payouts as $payout)
                             <tr class="border-t border-hairline align-top" wire:key="payout-{{ $payout->id }}" data-test="payout-row" data-status="{{ $payout->status->value }}">
                                 <td class="py-2 pr-3">{{ $payout->place }}.</td>
-                                <td class="py-2 pr-3 [overflow-wrap:anywhere]">{{ $payout->name }}</td>
-                                <td class="py-2 pr-3 text-right whitespace-nowrap">{{ $sats($payout->amount_sats) }} {{ __('sats') }}</td>
+                                <td class="py-2 pr-3 [overflow-wrap:anywhere]"><span data-test="payout-name">{{ $payout->publicName() }}</span><span class="mt-0.5 block whitespace-nowrap text-ink-2 tabular-nums sm:hidden">{{ $sats($payout->amount_sats) }} {{ __('sats') }}</span>@if (isset($this->movedUp[$payout->id]))<span class="mt-1 block text-xs text-ink-2" data-test="payout-moved-up">{{ $this->movedUp[$payout->id] }}</span>@endif</td>
+                                <td class="py-2 pr-3 text-right whitespace-nowrap max-sm:hidden">{{ $sats($payout->amount_sats) }} {{ __('sats') }}</td>
                                 <td class="py-2">
-                                    <span @class(['inline-flex h-6 items-center rounded-xs px-2 text-xs font-bold', 'bg-win-tint text-win' => $payout->status === PayoutStatus::Paid, 'bg-raised text-ink-2' => $payout->status === PayoutStatus::Forwarded, 'bg-btc-chip text-btc-hi' => ! in_array($payout->status, [PayoutStatus::Paid, PayoutStatus::Forwarded], true)])>{{ $payout->status->label() }}</span>
+                                    <span @class(['inline-flex min-h-6 items-center rounded-xs px-2 py-0.5 text-xs font-bold', 'bg-win-tint text-win' => $payout->status === PayoutStatus::Paid, 'bg-raised text-ink-2' => $payout->status === PayoutStatus::Forwarded, 'bg-btc-chip text-btc-hi' => ! in_array($payout->status, [PayoutStatus::Paid, PayoutStatus::Forwarded], true)])>{{ $payout->status->label() }}</span>
                                     @if ($payout->status === PayoutStatus::Forwarded)
-                                        <span class="mt-1 block text-xs text-ink-2" data-test="payout-forwarded">{{ __(':name passed the prize on: it goes into the next pot.', ['name' => $payout->name]) }}</span>
+                                        <span class="mt-1 block text-xs text-ink-2" data-test="payout-forwarded">{{ __(':name passed the prize on: it goes into the next pot.', ['name' => $payout->publicName()]) }}</span>
                                     @endif
                                     @if ($payout->status === PayoutStatus::Open && $payout->reasonText())
                                         <span class="mt-1 block text-xs text-ink-2">{{ $payout->reasonText() }}</span>
                                     @endif
                                     @if ($payout->event)
-                                        <span class="mt-1 block truncate font-mono text-[11px] text-proof" title="{{ $payout->event->event_id }}">2157 · {{ \Illuminate\Support\Str::limit($payout->event->event_id, 16, '…') }}</span>
+                                        <span class="mt-1 block max-w-[9rem] truncate font-mono text-[11px] text-proof" title="{{ $payout->event->event_id }}">2157 · {{ \Illuminate\Support\Str::limit($payout->event->event_id, 16, '…') }}</span>
                                     @endif
                                 </td>
                             </tr>

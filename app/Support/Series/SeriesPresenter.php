@@ -9,6 +9,8 @@ use App\Models\NostrEvent;
 use App\Models\SeriesMatch;
 use App\Models\User;
 use App\Support\Chess\ChessTeamMatches;
+use App\Support\FairPlay\AccountLinks;
+use App\Support\Formats;
 use App\Support\GameNames;
 use App\Support\Matches\MatchBlocks;
 use App\Support\Nostr\NostrKeys;
@@ -36,6 +38,37 @@ final class SeriesPresenter
     ];
 
     /**
+     * The reason of a league decision in the viewer's language. The league stores (and attests on Nostr) its own
+     * reasons in English; the ones it writes itself are translated here, two with the minutes the series allowed.
+     * A reason an admin typed is shown as typed.
+     */
+    public static function resolutionReason(?string $reason): ?string
+    {
+        if ($reason === null || $reason === '') {
+            return $reason;
+        }
+
+        if (preg_match('/^No-show reported; the other side did not answer within (\d+) minutes\.$/', $reason, $found) === 1) {
+            return __('No-show reported; the other side did not answer within :minutes minutes.', ['minutes' => $found[1]]);
+        }
+
+        if (preg_match('/^Report not answered within (\d+) minutes; confirmed by the league, unrated\.$/', $reason, $found) === 1) {
+            return __('Report not answered within :minutes minutes; confirmed by the league, unrated.', ['minutes' => $found[1]]);
+        }
+
+        return in_array($reason, self::LEAGUE_REASONS, true) ? __($reason) : $reason;
+    }
+
+    /** The reasons the league writes word for word (SeriesService, TournamentRunner, AccountLinks). */
+    private const LEAGUE_REASONS = [
+        'Entered by the tournament director.',
+        'Neither side checked in to the lobby in time.',
+        'Disqualified from the tournament by its organizer or an admin.',
+        'Withdrawn from the tournament: no player of the side has an account any more.',
+        AccountLinks::VOID_REASON,
+    ];
+
+    /**
      * The Elo lines of a series (P7b): both lineups' ratings before, what the
      * challenger's lineup wins or loses while the series is open, the change
      * once it is decided, and each side's line for the flow card. Casual
@@ -48,13 +81,13 @@ final class SeriesPresenter
         $ratings = Ratings::forSeries($match);
         $casual = $ratings['pool'] === 'casual';
         $signed = fn (int $delta): string => $delta > 0 ? '+'.$delta : ($delta < 0 ? '−'.abs($delta) : '±0');
-        $before = fn (array $rating): int => $rating['before'] ?? $rating['rating'];
+        $before = fn (array $rating): string => Formats::number($rating['before'] ?? $rating['rating']);
         $line = function (array $rating) use ($casual): string {
             if ($rating['delta'] === null) {
-                return $casual ? __('casual Elo :elo', ['elo' => $rating['rating']]) : __('Elo :elo', ['elo' => $rating['rating']]);
+                return $casual ? __('casual Elo :elo', ['elo' => Formats::number($rating['rating'])]) : __('Elo :elo', ['elo' => Formats::number($rating['rating'])]);
             }
 
-            $values = ['before' => $rating['before'], 'after' => $rating['rating']];
+            $values = ['before' => Formats::number($rating['before']), 'after' => Formats::number($rating['rating'])];
 
             return $casual ? __('casual Elo :before → :after', $values) : __('Elo :before → :after', $values);
         };
@@ -237,8 +270,13 @@ final class SeriesPresenter
         };
     }
 
-    public static function time(CarbonInterface $time, ?User $viewer, string $format = 'D, M j · H:i'): string
+    public static function time(CarbonInterface $time, ?User $viewer, ?string $format = null): string
     {
+        // The full stamp in the page's language ("Mo. 5.10., 13:02" / "Mon, Oct 5, 1:02 PM", P1 G5); a short pattern when asked.
+        if ($format === null || $format === 'D, M j · H:i') {
+            return Formats::date($time, true, PreSeason::timezoneFor($viewer));
+        }
+
         return $time->copy()->timezone(PreSeason::timezoneFor($viewer))->locale(app()->getLocale())->translatedFormat($format);
     }
 

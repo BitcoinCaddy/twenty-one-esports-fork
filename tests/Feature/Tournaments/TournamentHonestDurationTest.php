@@ -106,7 +106,7 @@ test('an online series runs on the round clock: no-show 15, result 15 + longest 
     SeriesMatch::query()->update(['ready_at_challenger' => now(), 'ready_at_challenged' => now()]);
 
     expect($series->best_of)->toBe(5)
-        ->and($series->deadlines)->toBe(['noshow_minutes' => 15, 'report_minutes' => 75, 'response_minutes' => 10, 'checkin_minutes' => 30])
+        ->and($series->deadlines)->toBe(['noshow_minutes' => 15, 'report_minutes' => 75, 'response_minutes' => 10, 'checkin_minutes' => 30, 'night_pause' => false])
         ->and($series->reportDueAt()->equalTo($series->start_at->copy()->addMinutes(75)))->toBeTrue();
 
     $this->travel(74)->minutes();
@@ -122,23 +122,23 @@ test('the round clock derives the result deadline from each series\' own best-of
     $series = honestSeries(honestMatch(honestTournament(TournamentFormat::SingleElimination, 2, 'ea-sports-fc-26'), 'm1-1'));
 
     expect($series->best_of)->toBe(3)
-        ->and($series->deadlines)->toBe(['noshow_minutes' => 15, 'report_minutes' => 84, 'response_minutes' => 10, 'checkin_minutes' => 30]);
+        ->and($series->deadlines)->toBe(['noshow_minutes' => 15, 'report_minutes' => 84, 'response_minutes' => 10, 'checkin_minutes' => 30, 'night_pause' => false]);
 });
 
 test('the tournament\'s own deadlines beat the round clock; its own no-show wait moves the derived result deadline', function () {
     $own = honestSeries(honestMatch(honestTournament(TournamentFormat::SingleElimination, 2, attributes: ['noshow_minutes' => 20, 'report_hours' => 1, 'response_minutes' => 5, 'checkin_minutes' => 30]), 'm1-1'));
     $noshowOnly = honestSeries(honestMatch(honestTournament(TournamentFormat::SingleElimination, 2, attributes: ['noshow_minutes' => 20]), 'm1-1'));
 
-    expect($own->deadlines)->toBe(['noshow_minutes' => 20, 'report_hours' => 1, 'response_minutes' => 5, 'checkin_minutes' => 30])
+    expect($own->deadlines)->toBe(['noshow_minutes' => 20, 'report_hours' => 1, 'response_minutes' => 5, 'checkin_minutes' => 30, 'night_pause' => false])
         ->and($own->reportDueAt()->equalTo($own->start_at->copy()->addHour()))->toBeTrue()
-        ->and($noshowOnly->deadlines)->toBe(['noshow_minutes' => 20, 'report_minutes' => 80, 'response_minutes' => 10, 'checkin_minutes' => 30]);
+        ->and($noshowOnly->deadlines)->toBe(['noshow_minutes' => 20, 'report_minutes' => 80, 'response_minutes' => 10, 'checkin_minutes' => 30, 'night_pause' => false]);
 });
 
 test('on site and in daily chess the long defaults stay', function () {
     config(['esports.tournaments.report_hours' => 2, 'esports.tournaments.response_minutes' => 30, 'esports.series.noshow_minutes' => 15]);
     $series = honestSeries(honestMatch(honestTournament(TournamentFormat::SingleElimination, 2, attributes: ['on_site' => true, 'stations' => 2]), 'm1-1'));
 
-    expect($series->deadlines)->toBe(['noshow_minutes' => 15, 'report_hours' => 2, 'response_minutes' => 30]);
+    expect($series->deadlines)->toBe(['noshow_minutes' => 15, 'report_hours' => 2, 'response_minutes' => 30, 'night_pause' => false]);
 });
 
 /* ---------- Who starts when ------------------------------------------------------------------------------- */
@@ -255,9 +255,9 @@ test('the tournament page shows a start and an open end, never a fixed end, in E
     $this->get(route('tournaments.show', $tournament))->assertOk()
         ->assertSeeText("Open end, expected around {$expected}")
         ->assertDontSeeText('Planned duration');
-    // The index's hero names it on the same clock as its start: 11:55 PM in English (OrganizerBoard).
+    // The index's featured card names it on the page's clock (TournamentsBoard: one zone for the whole page).
     $this->get(route('tournaments.index'))->assertOk()
-        ->assertSeeText('Open end, expected around 11:55 PM');
+        ->assertSeeText("Open end, expected around {$expected}");
     $this->withSession(['locale' => 'de'])->get(route('tournaments.show', $tournament))->assertOk()
         ->assertSeeText("Ende offen, voraussichtlich gegen {$expected}")
         ->assertDontSeeText('Geplante Dauer');
@@ -301,9 +301,17 @@ test('the chooser computes the honest range with its times and warnings, and the
     expect($page->instance()->durationRange->latest)->toBeGreaterThan(600.0)
         ->and($page->instance()->expectedTimes()['warnings'])->toBe(['too-long']);
 
-    // The page: the range under the chosen format, the round clock as the deadlines' defaults.
+    // The page: the range under the chosen format. Its default game is chess, played here: the first-move deadline only, no
+    // round clock of reported series (DerCaddy, 2026-11-04).
     $this->actingAs($admin)->get(route('admin.tournaments.create'))->assertOk()
         ->assertSeeHtml('data-test="duration-range"')
         ->assertSeeText('Start 19:00 · expected end about')
-        ->assertSeeHtml('data-test="round-clock"');
+        ->assertSeeHtml('data-test="deadline-checkin_minutes"')
+        ->assertDontSeeHtml('data-test="round-clock"')->assertDontSeeHtml('data-test="deadline-noshow_minutes"');
+
+    // A series game online on one day: the round clock as the deadlines' defaults.
+    $this->actingAs($admin)->get(route('admin.tournaments.edit', Tournament::factory()->rocketLeague()->create()))->assertOk()
+        ->assertSeeHtml('data-test="round-clock"')
+        ->assertSeeText('Online on one day, every deadline runs from the start of the match')
+        ->assertSeeHtml('data-test="deadline-noshow_minutes"');
 });

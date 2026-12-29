@@ -15,11 +15,13 @@ use App\Support\Scores\LeagueWeekDrafts;
 use App\Support\SeasonChain\LeagueKey;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 use Throwable;
 
 /**
  * From sign-up to the bracket (TournamentDraw.dc.html, NIP "Tournament Draw"):
  *
+ * 0. A start vote that has closed is settled (TournamentStartVote::settleDue()).
  * 1. close(): once sign-up has closed, the entries are frozen and the draw
  *    commits to the next Bitcoin block (tip + 1, the first block after the
  *    deadline; open question 10, CEO default). With a solo pool in a team
@@ -60,6 +62,7 @@ final class TournamentDraws
         private TournamentPublisher $publisher,
         private TournamentModeration $moderation,
         private Notifier $notifier,
+        private TournamentStartVote $startVote,
     ) {}
 
     /**
@@ -71,6 +74,10 @@ final class TournamentDraws
     {
         $closed = 0;
         $drawn = 0;
+
+        // A start vote that has closed is settled first (TournamentStartVote): it closes at least an hour before sign-up,
+        // so the draw always runs on the start the entries chose.
+        $this->startVote->settleDue();
 
         // Each tournament on its own: one that fails is reported and the others go on.
         foreach (Tournament::query()->where('status', TournamentStatus::Signup)->where('signup_closes_at', '<=', now())->get() as $tournament) {
@@ -156,11 +163,24 @@ final class TournamentDraws
             return false;
         }
 
+        // Sign-up never closes on a start the entries did not set (TournamentStartVote): a vote that advanceDue() could
+        // not settle (it failed, or close() is called on its own) is settled here first. Before this transaction, not
+        // inside it: settling tells the players, and a close that rolls back must not leave notices of a start that was
+        // never saved. settle() takes the same row lock and settles once.
+        if ($tournament->hasOpenStartVote()) {
+            $this->startVote->settle($tournament);
+        }
+
         return DB::transaction(function () use ($tournament, $league, $tip): bool {
             $locked = Tournament::query()->with('event')->lockForUpdate()->findOrFail($tournament->id);
 
             if ($locked->status !== TournamentStatus::Signup) {
                 return false;
+            }
+
+            // Still unsettled (its close lies ahead, against the rules): sign-up stays open, and the admins hear of it.
+            if ($locked->hasOpenStartVote()) {
+                throw new RuntimeException("Tournament {$locked->id}: the start vote is not settled, so sign-up stays open.");
             }
 
             $this->moderation->withdrawOrphaned($locked, self::ORPHAN_REASON);

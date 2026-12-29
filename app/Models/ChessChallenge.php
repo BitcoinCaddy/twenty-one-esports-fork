@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Enums\ChessInviteStatus;
+use App\Support\Badges\BadgeCopy;
+use App\Support\Series\Ladders;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -22,6 +24,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $message
  * @property ChessInviteStatus $status
  * @property int|null $chess_game_id
+ * @property bool $rated a rated game asked for; the accept pins the gate (RatedChess::challengeRefusal())
  * @property Carbon $expires_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -29,7 +32,7 @@ use Illuminate\Support\Carbon;
  * @property-read User $challenged
  * @property-read ChessGame|null $game
  */
-#[Fillable(['challenger_id', 'challenged_id', 'mode', 'color', 'message', 'status', 'chess_game_id', 'expires_at'])]
+#[Fillable(['challenger_id', 'challenged_id', 'mode', 'color', 'message', 'status', 'chess_game_id', 'expires_at', 'rated'])]
 class ChessChallenge extends Model
 {
     protected function casts(): array
@@ -37,6 +40,7 @@ class ChessChallenge extends Model
         return [
             'status' => ChessInviteStatus::class,
             'expires_at' => 'datetime',
+            'rated' => 'boolean',
         ];
     }
 
@@ -67,5 +71,17 @@ class ChessChallenge extends Model
     public function isOpen(): bool
     {
         return $this->status === ChessInviteStatus::Pending && $this->expires_at->isFuture();
+    }
+
+    /** What the challenge is for, as players read it: Casual, or the live season's name (Rated without one). */
+    public function typeLabel(): string
+    {
+        if (! $this->rated) {
+            return __('Casual');
+        }
+
+        $season = Ladders::season();
+
+        return $season === null ? __('Rated') : BadgeCopy::season($season);
     }
 }

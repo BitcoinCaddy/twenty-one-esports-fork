@@ -19,6 +19,10 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\URL;
+use Tests\Support\BlockfillOn;
+use Tests\Support\HyperOn;
+use Tests\Support\NineMensMorrisOn;
+use Tests\Support\PongOn;
 
 /*
  * The stream chat bot's builders (P22): each one offers messages only when
@@ -99,7 +103,7 @@ test('the feature tips that depend on something stay silent without it', functio
 
     expect(botBuild('zap'))->toBe([])
         // No clan yet: the clan count line is left out, the tip stays.
-        ->and(botBuild('clans')[0]->content)->not->toContain('clans are already in');
+        ->and(botBuild('clans')[0]->content)->not->toContain('Clans sind schon dabei');
 });
 
 test('no builder ever writes a hashtag, and every message has a link and 1 to 4 lines', function (int $variant) {
@@ -125,6 +129,12 @@ test('no builder ever writes a hashtag, and every message has a link and 1 to 4 
     }
 })->with([0, 1]);
 
+test('no template speaks of faces or fees (pseudonymous league, players never pay)', function () {
+    $words = collect(StreamBotCopy::TEMPLATES)->flatten()->map(fn (string $line): string => mb_strtolower($line));
+
+    expect($words->filter(fn (string $line): bool => preg_match('/\b(?:faces?|gesichte?r?|fees?|gebühren?|startgeld)\b/u', $line) === 1)->values()->all())->toBe([]);
+});
+
 test('the copy guard refuses a hashtag, a t tag, a missing link and a fifth line', function () {
     expect(StreamBotCopy::violations("🏆 Join now #bitcoin\n👉 https://esports.test"))->toContain('contains # (hashtag)')
         ->and(StreamBotCopy::violations('👉 https://esports.test', [['t', 'bitcoin']]))->toContain('t tag')
@@ -148,10 +158,10 @@ test('an open tournament: name without hashtag, Berlin start, spots, a real pot 
     expect($messages)->toHaveCount(1)
         ->and($messages[0]->factKey)->toStartWith('tournament-signup:')
         ->and($messages[0]->content)->toBe(implode("\n", [
-            '🏆 Sign-up is open: Friday Blitz Cup 3',
-            '🎮 Chess Blitz 5+3 · starts Mon 28 Sep, 20:00 CEST',
-            '🪑 0 of 12 spots taken · 💰 21,000 sats in the pot',
-            '👉 Grab your spot: https://esports.test/tournaments/'.Tournament::query()->where('name', 'Friday Blitz Cup #3')->value('id'),
+            '🏆 Anmeldung offen: Friday Blitz Cup 3',
+            '🎮 Chess Blitz 5+3 · Start Mo, 28. Sep 2026, 20:00 MESZ',
+            '🪑 0 von 12 Plätzen belegt · 💰 21.000 Sats im Topf',
+            '👉 Platz sichern: https://esports.test/tournaments/'.Tournament::query()->where('name', 'Friday Blitz Cup #3')->value('id'),
         ]));
 });
 
@@ -160,7 +170,7 @@ test('a stale or empty pot is not mentioned', function () {
     Tournament::factory()->signup()->create(['signup_closes_at' => now()->addDays(2), 'pot_source' => Tournament::POT_WALLET, 'pot_balance_sats' => 0, 'pot_balance_at' => now()]);
 
     foreach (botBuild('tournament_signup') as $message) {
-        expect($message->content)->not->toContain('sats');
+        expect($message->content)->not->toContain('Sats');
     }
 });
 
@@ -169,19 +179,19 @@ test('the last call names the time left and the free spots', function () {
 
     $message = botBuild('tournament_last_call')[0];
 
-    expect($message->content)->toContain('Last call for Midnight Arena')
-        ->toContain('closes in 1 h 35 min, 12 spots still free')
+    expect($message->content)->toContain('Letzte Chance für Midnight Arena')
+        ->toContain('zu in 1 Std. 35 Min., 12 Plätze noch frei')
         ->toEndWith('/signup');
 });
 
 test('happening now: a running tournament on the TV view, live boards and a series under way', function () {
     botFacts();
 
-    expect(botBuild('tournament_live')[0]->content)->toContain('RL Sunday is running right now')->toEndWith('/tv')
+    expect(botBuild('tournament_live')[0]->content)->toContain('RL Sunday läuft gerade')->toEndWith('/tv')
         ->and(botBuild('live_game'))->toHaveCount(2)
-        ->and(collect(botBuild('live_game'))->pluck('content')->implode("\n"))->toContain('Live on the board: Alice vs Bob')
-        ->and(botBuild('live_games')[0]->content)->toStartWith('🔴 2 games are live right now')->toEndWith('https://esports.test/games')
-        ->and(botBuild('live_series')[0]->content)->toContain('Laser Eyes vs HODL Rockets');
+        ->and(collect(botBuild('live_game'))->pluck('content')->implode("\n"))->toContain('Live am Brett: '.botNpub(User::query()->where('name', 'Alice')->sole()).' gegen '.botNpub(User::query()->where('name', 'Bob')->sole()))
+        ->and(botBuild('live_games')[0]->content)->toStartWith('🔴 2 Partien laufen gerade')->toEndWith('https://esports.test/games')
+        ->and(botBuild('live_series')[0]->content)->toContain('Laser Eyes gegen HODL Rockets');
 });
 
 test('a daily game is not a live board, and one live game is not a list', function () {
@@ -196,9 +206,9 @@ test('pride: the latest winner, a rank up, a new clan and the top of the ladder,
     botFacts();
     $alice = User::query()->where('name', 'Alice')->sole();
 
-    expect(botBuild('tournament_winner')[0]->content)->toStartWith('🥇 '.botNpub($alice).' won Testnet Cup')
-        ->and(botBuild('rank_up')[0]->content)->toStartWith('📈 Rank up! '.botNpub($alice).' reached Gold II in Chess Blitz 5+3')
-        ->and(botBuild('new_clan')[0]->content)->toStartWith('🛡️ New clan: Stacking Sats [SATS]')
+    expect(botBuild('tournament_winner')[0]->content)->toStartWith('🥇 '.botNpub($alice).' hat Testnet Cup gewonnen')
+        ->and(botBuild('rank_up')[0]->content)->toStartWith('📈 Aufgestiegen! '.botNpub($alice).' ist jetzt Gold II in Chess Blitz 5+3')
+        ->and(botBuild('new_clan')[0]->content)->toStartWith('🛡️ Neuer Clan: Stacking Sats [SATS]')
         ->and(botBuild('ladder_top')[0]->content)->toContain('🥇 '.botNpub($alice).' 1612');
 
     foreach (['tournament_winner', 'rank_up', 'ladder_top'] as $builder) {
@@ -236,7 +246,7 @@ test('a tournament winner without an account (a team, a deleted player) keeps th
 
     $message = botBuild('tournament_winner')[0];
 
-    expect($message->content)->toStartWith('🥇 Alice won Testnet Cup')
+    expect($message->content)->toStartWith('🥇 Alice hat Testnet Cup gewonnen')
         ->and($message->content)->not->toContain('nostr:')
         ->and($message->tags)->toBe([]);
 });
@@ -259,7 +269,7 @@ test('the season: the Block 0 countdown before launch, nothing without a date', 
     expect(botBuild('season'))->toBe([]);
 
     planBlock0(now()->addDays(3)->addHours(4)->toIso8601String());
-    expect(botBuild('season')[0]->content)->toStartWith('⛏️ Block 0 in 3 days 4 h')->toEndWith('/mining');
+    expect(botBuild('season')[0]->content)->toStartWith('⛏️ Block 0 in 3 Tage 4 Std.')->toEndWith('/mining');
 });
 
 test('the feature tips link the exact page', function (string $builder, string $path) {
@@ -277,4 +287,88 @@ test('the feature tips link the exact page', function (string $builder, string $
     ['all_games', '/play'],
     ['login', '/login'],
     ['zap', ''],
+    ['aoe2', '/games/age-of-empires-2'],
+    ['ea_fc', '/games/ea-sports-fc-27'],
 ]);
+
+test('a switched-on game gets its own chat tip, and a switched-off game stays out of the rotation', function () {
+    expect(array_keys($this->builders->all()))->toContain('aoe2', 'ea_fc')
+        ->not->toContain('proof_of_pong', 'hyperbitcoinization', 'blockfill_play', 'board_morris');
+
+    PongOn::play();
+    HyperOn::play();
+    BlockfillOn::play();
+    NineMensMorrisOn::play();
+
+    $builders = app(StreamBotBuilders::class);
+    $builders->pickVariantsWith(fn (int $variants): int => 0);
+
+    expect(array_keys($builders->all()))->toContain('proof_of_pong', 'hyperbitcoinization', 'blockfill_play', 'board_morris');
+
+    $tips = [
+        'proof_of_pong' => route('pong.index'),
+        'hyperbitcoinization' => route('hyper.index'),
+        'blockfill_play' => route('stacker.play'),
+        'board_morris' => route('board.lobby', 'nine-mens-morris'),
+    ];
+
+    foreach ($tips as $builder => $url) {
+        $message = $builders->build($builder, CarbonImmutable::now())[0];
+
+        expect($message->content)->toEndWith($url)
+            ->and($message->factKey)->toBe('feature:'.$builder)
+            ->and(StreamBotCopy::violations($message->content, $message->tags))->toBe([], $message->content);
+    }
+});
+
+test('a live board tags both players, and a player without a key keeps the plain name', function () {
+    $alice = User::factory()->create(['name' => 'Alice']);
+    $guest = User::factory()->create(['name' => 'Guest', 'pubkey' => str_repeat('z', 64)]);
+    ChessGame::factory()->create(['white_id' => $alice->id, 'black_id' => $guest->id]);
+
+    $message = botBuild('live_game')[0];
+
+    expect($message->content)->toContain('Live am Brett: '.botNpub($alice).' gegen Guest')
+        ->and($message->tags)->toBe([['p', $alice->pubkey]]);
+});
+
+test('every wording leads with an emoji, keeps a link and stays inside four lines', function () {
+    $values = [
+        'name' => 'Cup', 'game' => 'Chess', 'starts' => 'Sat 4 Oct, 20:00 CEST', 'spots' => '3 of 8 spots taken',
+        'pot' => '1,000', 'left' => '2 h', 'open' => '4 spots', 'url' => 'https://esports.test/play',
+        'white' => 'nostr:npub1white', 'black' => 'nostr:npub1black', 'mode' => 'Blitz', 'count' => '3',
+        'home' => 'Home', 'away' => 'Away', 'best_of' => '3', 'boards' => '4', 'winner' => 'nostr:npub1win',
+        'player' => 'nostr:npub1player', 'tier' => 'Gold', 'tag' => 'SATS', 'ladder' => 'Rapid', 'podium' => '🥇 Ada 1600',
+        'players' => '12', 'clans' => '3', 'games' => 'Chess and Blockfill', 'track' => 'A01', 'server' => 'tm.example',
+        'ends' => 'Sun 5 Oct, 22:00 CEST', 'time' => '1:02.3', 'gap' => '', 'days' => '7', 'elo' => '+12',
+        'loser' => 'nostr:npub1loser', 'places' => '8', 'free' => '2', 'sponsors' => 'the league', 'first' => '1st',
+        'winners' => 'nostr:npub1win', 'tournament' => 'Cup', 'prize' => '1000', 'others' => 'nostr:npub1other',
+        'blocks' => '40',
+    ];
+
+    foreach (StreamBotCopy::TEMPLATES as $name => $variants) {
+        foreach (array_keys($variants) as $index) {
+            $text = StreamBotCopy::render($name, $index, $values);
+
+            expect(StreamBotCopy::violations($text))->toBe([], $name.'#'.$index.': '.$text);
+
+            foreach (explode("\n", $text) as $line) {
+                expect($line)->toMatch('/^\p{Extended_Pictographic}/u', $name.'#'.$index.': '.$line);
+            }
+        }
+    }
+});
+
+test('an open tournament whose start is put to a vote names every offered start and the vote\'s close, not the earliest alone', function () {
+    Tournament::factory()->signup()->create([
+        'name' => 'Vote Cup',
+        'signup_closes_at' => now()->addDays(2),
+        'starts_at' => CarbonImmutable::parse('2026-09-28 18:00', 'UTC'),
+        'start_options' => ['2026-09-28 18:00', '2026-09-29 18:00'],
+        'start_vote_until' => CarbonImmutable::parse('2026-09-27 12:00', 'UTC'),
+    ]);
+
+    expect(botBuild('tournament_signup')[0]->content)
+        ->toContain('Start per Abstimmung: Mo, 28. Sep 2026, 20:00 MESZ / Di, 29. Sep 2026, 20:00 MESZ, Abstimmung bis So, 27. Sep 2026, 14:00 MESZ')
+        ->not->toContain('#');
+});

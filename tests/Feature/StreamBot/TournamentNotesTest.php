@@ -9,7 +9,13 @@ use App\Support\StreamBot\StreamBotCopy;
 use App\Support\StreamBot\StreamBotPublisher;
 use App\Support\StreamBot\TournamentNotes;
 use App\Support\Tournaments\CasualCups;
+use App\Support\Tournaments\TournamentEditor;
+use App\Support\Tournaments\TournamentPublisher;
+use App\Support\Tournaments\TournamentStartVote;
 use App\Support\TwentyOne\PublishResult;
+use App\Support\Voice\SpamGate;
+use App\Support\Voice\VoiceAgent;
+use App\Support\Voice\VoiceGuard;
 use Carbon\CarbonImmutable;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Carbon;
@@ -18,6 +24,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
+use Laravel\Ai\Prompts\AgentPrompt;
 use Tests\Support\TestSigner;
 
 use function BitWasp\Bech32\convertBits;
@@ -39,6 +46,8 @@ beforeEach(function () {
     $this->botKey = new TestSigner;
 
     config([
+        // The fixtures' notes read alike ("Backlog Cup 1…4"); the spam gate gets its own tests at the end of this file.
+        'esports.voice.spam.enabled' => false,
         'esports.league.nsec' => $this->league->secret,
         'esports.stream_bot.enabled' => true,
         'esports.stream_bot.nsec' => $this->botKey->secret,
@@ -536,4 +545,125 @@ test('corrections no relay answered do not use up the resends of the deletion a 
     expect($this->held)->toBe(['wss://one.test' => [$new => true], 'wss://two.test' => [$new => true]])
         ->and(BotPost::query()->where('kind', 5)->sole()->published_at)->not->toBeNull();
     Log::shouldNotHaveReceived('warning', ['Stream bot deletion given up for the relays that did not take it', Mockery::any()]);
+});
+
+test('with its switches on, the league voice writes the note in English, the start word for word, the link and naddr kept', function () {
+    config(['esports.voice.functions.note_tournament' => true, 'esports.voice.channels.profile_note.enabled' => true]);
+    VoiceAgent::fake([['text' => "Hey! Friday Blitz Cup starts Sat, 3 Oct 2026, 9:00 PM CEST. Who's in?", 'canon_id' => null, 'mood' => 'call']]);
+    $tournament = openTournament(['name' => 'Friday Blitz Cup']);
+
+    Artisan::call('twentyone:stream-bot:tournaments');
+    $note = $this->published[0];
+
+    expect($note->content)->toBe("Hey! Friday Blitz Cup starts Sat, 3 Oct 2026, 9:00 PM CEST. Who's in?\n👉 ".route('tournaments.show', $tournament)."\n\nnostr:".app(TournamentNotes::class)->naddr($tournament))
+        ->and($note->tags)->toHaveCount(1)
+        ->and($note->tag('q'))->toBe($tournament->address())
+        // stale() still finds the start in it.
+        ->and(app(TournamentNotes::class)->announcesStart(json_encode($note->toArray()), $tournament->refresh()))->toBeTrue();
+    VoiceAgent::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Sprache: Englisch'));
+});
+
+test('a voiced note that leaves out the start goes out as the template', function () {
+    config(['esports.voice.functions.note_tournament' => true, 'esports.voice.channels.profile_note.enabled' => true]);
+    $noStart = ['text' => 'Hey! Friday Blitz Cup is open. Who is in?', 'canon_id' => null, 'mood' => 'call'];
+    VoiceAgent::fake([$noStart, $noStart]);
+    openTournament(['name' => 'Friday Blitz Cup']);
+
+    Artisan::call('twentyone:stream-bot:tournaments');
+
+    expect($this->published[0]->content)->toStartWith('🏆 New tournament: Friday Blitz Cup')
+        ->and(DB::table('voice_rejections')->where('reason', VoiceGuard::MISSING_FACT)->value('count'))->toBe(2);
+});
+
+/*
+ * The spam gate on the profile (plan: "wiederholte Vorlage → Post fällt aus statt Wiederholung", "lieber ohne Link als
+ * mit wiederholtem"): a note whose text went out shortly before waits unsigned; a note whose link went out within the day
+ * goes without it, its naddr still points at the tournament.
+ */
+
+test('with the spam gate on, a note whose text went out shortly before waits unsigned', function () {
+    config(['esports.voice.spam.enabled' => true]);
+    $tournament = openTournament(['name' => 'Friday Blitz Cup']);
+    $body = explode("\n\nnostr:", app(TournamentNotes::class)->content($tournament), 2)[0];
+    app(SpamGate::class)->record(SpamGate::PROFILE, $body, 'signup_open', [], CarbonImmutable::now()->subHour());
+
+    Artisan::call('twentyone:stream-bot:tournaments');
+
+    expect(Artisan::output())->toContain('held back by the spam gate')
+        ->and($this->published)->toBe([])
+        ->and(BotPost::query()->where('subject_id', $tournament->id)->value('event'))->toBeNull();
+});
+
+test('with the spam gate on, a note whose link went out within the day goes without it, naddr and q tag kept', function () {
+    config(['esports.voice.spam.enabled' => true]);
+    $tournament = openTournament(['name' => 'Friday Blitz Cup']);
+    app(SpamGate::class)->record(SpamGate::PROFILE, 'Another note 👉 '.route('tournaments.show', $tournament), 'general', [], CarbonImmutable::now()->subHour());
+
+    Artisan::call('twentyone:stream-bot:tournaments');
+    $note = $this->published[0];
+
+    expect($note->content)->toStartWith("🏆 New tournament: Friday Blitz Cup\n🎮 Chess Blitz 5+3 · starts Sat, 3 Oct 2026, 9:00 PM CEST\n\nnostr:naddr1")
+        ->and($note->content)->not->toContain('https://')
+        ->and($note->tag('q'))->toBe($tournament->address());
+});
+
+test('a tournament whose note was corrected is not corrected again within the day, even if its note still looks stale', function () {
+    Queue::fake();
+    Notification::fake();
+    $this->travelTo(CarbonImmutable::parse('2026-09-30 21:00', 'UTC'));
+    config(['esports.casual_cups.enabled' => ['ea-sports-fc-26']]);
+    config(['esports.casual_cups.games.ea-sports-fc-26.slot' => ['weekday' => 'saturday', 'time' => '20:00']]);
+    $moved = app(CasualCups::class)->ensure('ea-sports-fc-26', 'eu');
+    Artisan::call('twentyone:stream-bot:tournaments');
+
+    config(['esports.casual_cups.games.ea-sports-fc-26.slot' => ['weekday' => 'friday', 'time' => '18:00']]);
+    app(CasualCups::class)->moveToGameSlots();
+    $this->travel(5)->minutes();
+    Artisan::call('twentyone:stream-bot:tournaments');
+    expect($this->published)->toHaveCount(3);
+
+    // The live loop of 2026-10-13: the corrected note kept failing the start check and was deleted and re-posted every run.
+    config(['esports.casual_cups.games.ea-sports-fc-26.slot' => ['weekday' => 'thursday', 'time' => '19:00']]);
+    app(CasualCups::class)->moveToGameSlots();
+    $this->travel(5)->minutes();
+    Artisan::call('twentyone:stream-bot:tournaments');
+
+    expect(app(TournamentNotes::class)->stale())->toBe([])
+        ->and($this->published)->toHaveCount(3);
+});
+
+test('a note that said the start is put to a vote is corrected once the vote settles, even within the day of a correction', function () {
+    Queue::fake();
+    $tournament = Tournament::factory()->create(['created_by_id' => organizer()->id, 'starts_at' => CarbonImmutable::parse('2026-10-02 19:00', 'UTC')]);
+    app(TournamentEditor::class)->update($tournament, $tournament->creator, [
+        'start_options' => ['2026-10-02 19:00', '2026-10-03 18:00', '2026-10-04 16:00'],
+        'start_vote_until' => CarbonImmutable::parse('2026-09-30 19:00', 'UTC'),
+    ]);
+    $tournament = app(TournamentPublisher::class)->publish($tournament->refresh(), $tournament->creator, CarbonImmutable::parse('2026-10-01 19:00', 'UTC'));
+    Artisan::call('twentyone:stream-bot:tournaments');
+
+    expect($this->published)->toHaveCount(1)
+        ->and($this->published[0]->content)->toContain('starts by vote: Fri, 2 Oct 2026, 9:00 PM CEST / Sat, 3 Oct 2026, 8:00 PM CEST / Sun, 4 Oct 2026, 6:00 PM CEST, vote closes Wed, 30 Sep 2026, 9:00 PM CEST');
+
+    // The organizer takes Sunday out a few hours before the vote closes: the note is corrected.
+    $this->travelTo(CarbonImmutable::parse('2026-09-30 12:00', 'UTC'));
+    app(TournamentEditor::class)->update($tournament->refresh(), $tournament->creator, ['start_options' => ['2026-10-02 19:00', '2026-10-03 18:00']]);
+    Artisan::call('twentyone:stream-bot:tournaments');
+    expect($this->published)->toHaveCount(3)
+        ->and($this->published[2]->content)->not->toContain('Sun, 4 Oct');
+
+    // The vote settles seven hours later, on the earliest start: the note on record never named a fixed start.
+    $this->travelTo(CarbonImmutable::parse('2026-09-30 19:00', 'UTC'));
+    app(TournamentStartVote::class)->settle($tournament);
+    $this->travel(5)->minutes();
+    Artisan::call('twentyone:stream-bot:tournaments');
+
+    expect($this->published)->toHaveCount(5)
+        ->and($this->published[3]->kind)->toBe(5)
+        ->and($this->published[4]->content)->toContain('Fri, 2 Oct 2026, 9:00 PM CEST')->not->toContain('by vote');
+
+    // Corrected once: the next run leaves it alone.
+    $this->travel(11)->minutes();
+    Artisan::call('twentyone:stream-bot:tournaments');
+    expect($this->published)->toHaveCount(5);
 });

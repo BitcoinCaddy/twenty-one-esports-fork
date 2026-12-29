@@ -6,15 +6,18 @@ use App\Enums\BoardEndReason;
 use App\Enums\BoardGameStatus;
 use App\Enums\ChessEndReason;
 use App\Enums\ChessGameStatus;
+use App\Enums\HyperMatchStatus;
 use App\Enums\SeriesResolution;
 use App\Enums\TournamentFormat;
 use App\Enums\TournamentStatus;
+use App\Games\BoardGame as BoardGameDefinition;
 use App\Games\GameRegistry;
 use App\Models\BoardGame;
 use App\Models\ChessGame;
 use App\Models\Clan;
 use App\Models\ClanDeparture;
 use App\Models\ClanMember;
+use App\Models\HyperMatch;
 use App\Models\NostrEvent;
 use App\Models\RatingChange;
 use App\Models\ScoreRun;
@@ -27,6 +30,9 @@ use App\Models\Tournament;
 use App\Models\TournamentMatch;
 use App\Models\User;
 use App\Support\Board;
+use App\Support\Hyper\HyperMining;
+use App\Support\Hyper\HyperPublisher;
+use App\Support\Hyper\HyperSeason;
 use App\Support\Rating\RatingService;
 use App\Support\Scores\ScoreLeaderboards;
 use App\Support\Scores\ScoreRuns;
@@ -42,7 +48,7 @@ use Throwable;
  * The season chain of the app (P7c): every rated result inside a live chain
  * season becomes a League Attestation (`2154`), signed by the league key, in
  * attestation order. A result with a winner is a block candidate; the
- * consensus rules of `season-chain-v1` (ConsensusRules) decide, with the
+ * consensus rules of `season-chain-v2` (ConsensusRules) decide, with the
  * parameters in force at its attestation, whether it mines. A block carries
  * `["block", "<height>", "<previous block id>"]`, a win that does not mine
  * `["block", "", "<tip id>"]` and the rule that rejected it is stored.
@@ -55,6 +61,9 @@ use Throwable;
  */
 final class SeasonChains
 {
+    /** The parameters a Parameter Change (`2158`) may name (NIP "Parameter changes", rev. 9.30). */
+    public const CHANGEABLE = ['weights', 'daily', 'pairlimit', 'subtree', 'moves', 'game_moves', 'subtree_pairlimit'];
+
     public const ATTESTATION = 2154;
 
     public const GENESIS = 2156;
@@ -417,23 +426,26 @@ final class SeasonChains
      * one `board` row (`*` for a void board, which has no result); `winner`
      * by side; `elo` only for a rated result; the challenge's `match`. A
      * player whose account was deleted after the game is named by the key
-     * frozen with the board.
+     * frozen with the board. A board of a Blockli team match (NIP rev. 9.25)
+     * has the same tags without a game record, which a board game has none of.
      *
      * @param  list<string>|null  $block
      * @return list<list<string>>
      */
-    private function teamBoardTags(ChessGame $game, SeriesMatch $match, Season $season, string $ladder, ?array $block): array
+    private function teamBoardTags(ChessGame|BoardGame $game, SeriesMatch $match, Season $season, string $ladder, ?array $block): array
     {
+        $chess = $game instanceof ChessGame;
         $whiteSide = $game->board % 2 === 1 ? 'challenger' : 'challenged';
         $frozen = self::frozenBoardKeys($match, (int) $game->board);
         // A deleted side reads as the "Deleted player" default (pubkey of zeros, ChessGame::white()): never that one.
-        $white = $game->white_id === null ? (string) $frozen[$whiteSide] : $game->white->pubkey;
-        $black = $game->black_id === null ? (string) $frozen[SeriesMatch::otherSide($whiteSide)] : $game->black->pubkey;
-        $void = $game->status === ChessGameStatus::Aborted;
+        $white = $game->white_id === null || $game->white === null ? (string) $frozen[$whiteSide] : $game->white->pubkey;
+        $black = $game->black_id === null || $game->black === null ? (string) $frozen[SeriesMatch::otherSide($whiteSide)] : $game->black->pubkey;
+        $void = $chess ? $game->status === ChessGameStatus::Aborted : $game->status === BoardGameStatus::Aborted;
+        $forfeit = $chess ? $game->end_reason === ChessEndReason::Forfeit : $game->end_reason === BoardEndReason::Forfeit->value;
 
         $elo = [];
         $players = [$game->white_id => $white, $game->black_id => $black];
-        $changes = RatingChange::query()->with('rating')->where('source', RatingChange::CHESS)->where('source_id', $game->id)->orderBy('id')->get();
+        $changes = RatingChange::query()->with('rating')->where('source', $chess ? RatingChange::CHESS : RatingChange::BOARD)->where('source_id', $game->id)->orderBy('id')->get();
 
         foreach ($changes as $change) {
             $userId = $change->rating->user_id;
@@ -445,14 +457,14 @@ final class SeasonChains
 
         return $this->teamBoardTagList($match, $season, $ladder, (int) $game->board, $white, $black, [
             'result' => $void ? '*' : (string) $game->result,
-            'resolution' => $void ? SeriesResolution::Void->value : ($game->end_reason === ChessEndReason::Forfeit ? Resolution::Forfeit : Resolution::Admin)->value,
+            'resolution' => $void ? SeriesResolution::Void->value : ($forfeit ? Resolution::Forfeit : Resolution::Admin)->value,
             'winner' => match (true) {
                 $void => 'none',
                 $game->result === '1/2-1/2' => 'draw',
                 $game->result === '1-0' => $whiteSide,
                 default => SeriesMatch::otherSide($whiteSide),
             },
-            'record' => $game->recordEvent,
+            'record' => $chess ? $game->recordEvent : null,
             'elo' => $elo,
             'gate' => $game->gate_at_accept,
             'clans' => $game->clans_at_accept,
@@ -542,7 +554,7 @@ final class SeasonChains
             $tags[] = $block;
         }
 
-        $tags[] = ['alt', "Esports league attestation: chess team match #{$match->number}, board {$number}, ".($board['resolution'] === SeriesResolution::Void->value ? 'void' : $board['result'])];
+        $tags[] = ['alt', "Esports league attestation: {$match->game} team match #{$match->number}, board {$number}, ".($board['resolution'] === SeriesResolution::Void->value ? 'void' : $board['result'])];
 
         return $tags;
     }
@@ -570,7 +582,7 @@ final class SeasonChains
         }
 
         $live = Seasons::live();
-        $ladder = Ladders::address('chess', (string) $match->mode);
+        $ladder = Ladders::address((string) $match->game, (string) $match->mode);
 
         // As a board game of this match: only on the ladder the challenge pinned, while it is open (NIP rule 16).
         if ($live === null || $ladder === null || $match->ladder_address !== $ladder) {
@@ -610,7 +622,7 @@ final class SeasonChains
             'board' => $board,
             'match_number' => $match->number,
             'label' => '#'.$match->number.'/'.$board,
-            'game' => 'chess',
+            'game' => (string) $match->game,
             'mode' => (string) $match->mode,
             'ladder_address' => $ladder,
             'attested_at' => $attestedAt,
@@ -631,11 +643,22 @@ final class SeasonChains
      * by no player: the resolution is `admin` (`forfeit` for a Black who
      * missed the first move of a tournament game) and the content says so.
      * A board game has no game record (`64`), so no `e` names one.
+     *
+     * A board of a Blockli team match (NIP rev. 9.25) is attested as a chess
+     * team match board is ({@see attestChessGame()}): with its board number,
+     * the challenge's `match` and lineups, `challenger`/`challenged` by side
+     * ({@see teamBoardTags()}); a board forfeit is `forfeit` without `elo` or
+     * block, a board where nobody moved (aborted) `void`, both only from the
+     * team result (ChessTeamMatches::settle()).
      */
     public function attestBoardGame(BoardGame $game): ?SeasonAttestation
     {
-        if (! $game->rated || $game->status !== BoardGameStatus::Finished || ! in_array($game->result, ['1-0', '0-1', '1/2-1/2'], true)
-            || $game->white_id === null || $game->black_id === null) {
+        $team = $game->series_match_id !== null;
+        $voidBoard = $team && $game->status === BoardGameStatus::Aborted;
+
+        // A team board names a deleted player by the key frozen at the lock; a solo game needs both accounts.
+        if (! $game->rated || (! $voidBoard && ($game->status !== BoardGameStatus::Finished || ! in_array($game->result, ['1-0', '0-1', '1/2-1/2'], true)))
+            || (! $team && ($game->white_id === null || $game->black_id === null))) {
             return null;
         }
 
@@ -648,25 +671,28 @@ final class SeasonChains
         }
 
         $season = Season::query()->whereKey($live->id)->lockForUpdate()->firstOrFail();
-        $existing = $season->attestations()->where(['source' => SeasonAttestation::BOARD, 'source_id' => $game->id, 'board' => 1])->first();
+        $board = $team ? (int) $game->board : 1;
+        $existing = $season->attestations()->where(['source' => SeasonAttestation::BOARD, 'source_id' => $game->id, 'board' => $board])->first();
 
         if ($existing !== null) {
             return $existing;
         }
 
         $league = LeagueKey::required();
-        $game->loadMissing(['white', 'black']);
+        $game->loadMissing(['white', 'black', 'seriesMatch.challengeEvent', 'seriesMatch.answerEvent']);
         $attestedAt = $this->nextAttestationTime($season);
-        // Tournament games never mine (user, 2026-09-26: "die Chain gehört zur Season").
-        $candidate = $game->tournament_match_id === null ? $this->boardCandidate($game, $attestedAt) : null;
+        // Tournament games never mine (user, 2026-09-26: "die Chain gehört zur Season"), and neither does a board the
+        // league decided, a forfeit or a void (NIP rev. 9.25, as rev. 9.22: no `elo`, no block).
+        $candidate = $game->tournament_match_id === null && ! $voidBoard && ! ($team && $game->end_reason === BoardEndReason::Forfeit->value)
+            ? $this->boardCandidate($game, $attestedAt) : null;
 
         $row = [
             'season_id' => $season->id,
             'source' => SeasonAttestation::BOARD,
             'source_id' => $game->id,
-            'board' => 1,
-            'match_number' => $game->number,
-            'label' => '#'.$game->number,
+            'board' => $board,
+            'match_number' => $game->matchNumber(),
+            'label' => $team ? $game->number() : '#'.$game->number,
             'game' => $game->game,
             'mode' => $game->mode,
             'ladder_address' => $ladder,
@@ -692,10 +718,14 @@ final class SeasonChains
             $block = ['block', $verdict->mines() ? (string) $row['height'] : '', $tip['id']];
         }
 
-        $content = $game->end_reason === BoardEndReason::Forfeit->value
-            ? 'Decided by forfeit: a player missed the first move of a tournament game; unrated.'
-            : 'Played on the league server, which checked every move; no signed report or response.';
-        $event = $league->publish(self::ATTESTATION, $this->boardTags($game, $season, $ladder, $block), $content, $attestedAt->getTimestamp());
+        $content = match (true) {
+            $voidBoard => 'Void: neither player made a first move on this board of the team match; no board point for either side.',
+            $team && $game->end_reason === BoardEndReason::Forfeit->value => 'Decided by forfeit: a player missed the first move on this board of the team match; unrated, one board point for the side that showed up.',
+            $game->end_reason === BoardEndReason::Forfeit->value => 'Decided by forfeit: a player missed the first move of a tournament game; unrated.',
+            default => 'Played on the league server, which checked every move; no signed report or response.',
+        };
+        $tags = $game->seriesMatch !== null ? $this->teamBoardTags($game, $game->seriesMatch, $season, $ladder, $block) : $this->boardTags($game, $season, $ladder, $block);
+        $event = $league->publish(self::ATTESTATION, $tags, $content, $attestedAt->getTimestamp());
 
         return SeasonAttestation::query()->create($row + ['event_id' => $event->event_id, 'nostr_event_id' => $event->id]);
     }
@@ -703,7 +733,10 @@ final class SeasonChains
     /**
      * The block candidate of a decisive rated board game, or null (a draw).
      * White is the challenger, as in the rating (RatingService). `moves` are
-     * the full moves played, which rule 2 counts as for chess.
+     * the moves the board game counts for rule 2 (BoardGame::minedMoves()):
+     * the full moves played, as for chess, and for Blockspace every
+     * transaction a side set. A board game that is switched off by now
+     * counts full moves.
      */
     private function boardCandidate(BoardGame $game, CarbonImmutable $attestedAt): ?Candidate
     {
@@ -714,15 +747,17 @@ final class SeasonChains
         [$winner, $loser] = $game->result === '1-0' ? [$game->white->pubkey, $game->black->pubkey] : [$game->black->pubkey, $game->white->pubkey];
         $pin = GatePin::fromArray($game->gate_at_accept);
         $clans = $this->clans([$winner, $loser], $game->clans_at_accept);
+        $definition = app(GameRegistry::class)->find($game->game);
 
+        // A board of a team match: labelled `#<challenge>/<board>`, one challenge for all its boards (as chess).
         return new Candidate(
-            '#'.$game->number,
-            'board:'.$game->id,
+            $game->series_match_id === null ? '#'.$game->number : $game->number(),
+            $game->series_match_id === null ? 'board:'.$game->id : 'series:'.$game->series_match_id,
             $game->game,
             $game->game.'/'.$game->mode,
             $attestedAt,
             $game->end_reason === BoardEndReason::Forfeit->value ? Resolution::Forfeit : Resolution::Admin,
-            intdiv($game->ply + 1, 2),
+            $definition instanceof BoardGameDefinition ? $definition->minedMoves(array_values($game->moves()->pluck('move')->all())) : intdiv($game->ply + 1, 2),
             [$winner],
             [$loser],
             $clans[$winner],
@@ -796,6 +831,228 @@ final class SeasonChains
         }
 
         $tags[] = ['alt', "Esports league attestation: match #{$game->number}, {$game->game} {$game->mode} {$game->result}"];
+
+        return $tags;
+    }
+
+    /**
+     * Attest a finished rated Hyperbitcoinization match while the game mines
+     * (NIP rev. 9.26, draft): the league's one `2154` of the match, with the
+     * tags of its result (HyperPublisher::resultTags()), the trust gate and
+     * clans pinned at its start and the `block` tag. One block at most, for
+     * the winner alone: a table candidate, checked against every other seat
+     * (ConsensusRules).
+     *
+     * Null, and nothing signed here, unless the match is a rated
+     * free-for-all or 1v1 of the live season outside a tournament
+     * (HyperMining::eligible()) and the game has a weight in force now: the
+     * result is then signed as before, by HyperPublisher, and mines nothing.
+     * Once per match: a second call returns the stored attestation, and a
+     * match whose result the league signed already is never attested again.
+     * Call after the transaction that ended the match committed.
+     */
+    public function attestHyperMatch(int $matchId): ?SeasonAttestation
+    {
+        $live = Seasons::live();
+
+        if ($live === null || LeagueKey::fromConfig() === null) {
+            return null;
+        }
+
+        return DB::transaction(function () use ($matchId, $live): ?SeasonAttestation {
+            $match = HyperMatch::query()->lockForUpdate()->find($matchId);
+
+            if ($match === null || $match->status !== HyperMatchStatus::Finished || ! HyperMining::eligible($match)) {
+                return null;
+            }
+
+            // Dark until the game has a weight: without one the season row is not even locked.
+            if (HyperMining::weight($match->mode) === 0) {
+                return null;
+            }
+
+            $season = Season::query()->whereKey($live->id)->lockForUpdate()->firstOrFail();
+            $existing = $season->attestations()->where(['source' => SeasonAttestation::HYPER, 'source_id' => $match->id, 'board' => 1])->first();
+
+            if ($existing !== null || $match->result_event_id !== null) {
+                return $existing;
+            }
+
+            $attestedAt = $this->nextAttestationTime($season);
+
+            if ($season->chainParameters()->inForceAt($attestedAt)->weightFor(HyperMining::GAME.'/'.$match->mode) === 0) {
+                return null;
+            }
+
+            $match->load('seats.user');
+            $candidate = $this->hyperCandidate($match, $attestedAt);
+            $row = [
+                'season_id' => $season->id,
+                'source' => SeasonAttestation::HYPER,
+                'source_id' => $match->id,
+                'board' => 1,
+                'match_number' => null,
+                'label' => 'Hyper '.$match->id,
+                'game' => HyperMining::GAME,
+                'mode' => $match->mode,
+                'ladder_address' => 'hyper:'.$match->ulid,
+                'attested_at' => $attestedAt,
+                'candidate' => $candidate?->toArray(),
+            ];
+            $block = null;
+
+            if ($candidate !== null) {
+                $verdict = $this->chain($season)->attest($candidate);
+                $tip = $this->tip($season);
+
+                $row += [
+                    'height' => $verdict->mines() ? ($tip['height'] ?? 0) + 1 : null,
+                    'rule' => $verdict->rule?->value,
+                    'reason' => $verdict->reason,
+                    'subject' => $verdict->subject === null ? null : mb_substr($verdict->subject, 0, 200),
+                    'era' => $verdict->era,
+                    'reward_per_player' => $verdict->rewardPerPlayer,
+                    'reward' => $verdict->mines() ? $verdict->reward : 0,
+                    'link_event_id' => $tip['id'],
+                ];
+                $block = ['block', $verdict->mines() ? (string) $row['height'] : '', $tip['id']];
+            }
+
+            $content = $match->seats->contains(HyperSeason::forfeited(...)) ? 'Forfeit: a player left the match or let their turns run out.' : '';
+            $event = LeagueKey::required()->publish(self::ATTESTATION, $this->hyperTags($match, $candidate, $block), $content, $attestedAt->getTimestamp());
+            $match->forceFill(['result_event_id' => $event->event_id])->save();
+
+            return SeasonAttestation::query()->create($row + ['event_id' => $event->event_id, 'nostr_event_id' => $event->id]);
+        });
+    }
+
+    /**
+     * The table candidate of a finished Hyperbitcoinization match: its one
+     * winner (HyperMining::winner()) against every other seat, or null when
+     * nobody won alone. Trust ranks, anchors, the pairs that list each other
+     * and the clans are those pinned at the match's start; a match without
+     * a pin has none, so rule 1 refuses it as `not-pinned`. `forfeit` when
+     * any seat forfeited (HyperMining::hadForfeit()). No move count: rule
+     * 2's minimum is calibrated for chess and the board games; a table asks
+     * for a conquest of the winner instead (HyperMining::conquests()).
+     */
+    private function hyperCandidate(HyperMatch $match, CarbonImmutable $attestedAt): ?Candidate
+    {
+        $seat = HyperMining::winner($match);
+
+        if ($seat === null || $seat->user === null) {
+            return null;
+        }
+
+        $winner = $seat->user->pubkey;
+        $losers = [];
+
+        foreach ($match->seats as $other) {
+            // A seat without its player (a deleted account) has nobody to check: no candidate.
+            if ($other->seat !== $seat->seat && $other->user === null) {
+                return null;
+            }
+
+            if ($other->seat !== $seat->seat) {
+                $losers[] = $other->user->pubkey;
+            }
+        }
+
+        if ($losers === [] || in_array($winner, $losers, true)) {
+            return null;
+        }
+
+        $pin = $match->gate_at_start;
+        $players = [$winner, ...$losers];
+        $trust = [];
+        $anchors = [];
+        $connected = [];
+
+        foreach ($players as $pubkey) {
+            if (isset($pin['players'][$pubkey])) {
+                $trust[$pubkey] = (int) $pin['players'][$pubkey]['rank'];
+            }
+
+            $anchors[$pubkey] = $pin['players'][$pubkey]['anchor'] ?? null;
+        }
+
+        foreach ((array) ($pin['pairs'] ?? []) as $pair) {
+            if (in_array($winner, [$pair[0], $pair[1]], true)) {
+                $connected[] = $pair[0] === $winner ? $pair[1] : $pair[0];
+            }
+        }
+
+        $clans = $this->clans($players, $pin['clans'] ?? null);
+
+        return new Candidate(
+            'Hyper '.$match->id,
+            'hyper:'.$match->id,
+            HyperMining::GAME,
+            HyperMining::GAME.'/'.$match->mode,
+            $attestedAt,
+            HyperMining::hadForfeit($match) ? Resolution::Forfeit : Resolution::Admin,
+            null,
+            [$winner],
+            $losers,
+            $clans[$winner],
+            [$winner, $losers[0]],
+            [$winner, $losers[0]],
+            false,
+            $trust,
+            $clans,
+            $anchors,
+            null,
+            ['connected' => array_values(array_intersect($losers, $connected)), 'pinned' => $pin !== null, 'conquests' => HyperMining::conquests($match, $seat)],
+        );
+    }
+
+    /**
+     * The `2154` of a Hyperbitcoinization match that can mine: the tags of
+     * its result, then the gate pinned at the start (`trust`, one `gate` row
+     * per seat without a list id, one `listed` row per loser the winner and
+     * they list each other, with the two list events), the pinned `clan`
+     * rows, the winner's `conquests` and the `block` tag.
+     *
+     * @param  list<string>|null  $block
+     * @return list<list<string>>
+     */
+    private function hyperTags(HyperMatch $match, ?Candidate $candidate, ?array $block): array
+    {
+        $tags = HyperPublisher::resultTags($match);
+        $alt = array_pop($tags);
+        $pin = $match->gate_at_start;
+
+        if ($pin !== null && $candidate !== null) {
+            if ($pin['trust_key'] !== '') {
+                $tags[] = ['trust', $pin['trust_key'], (string) $pin['minimum']];
+            }
+
+            foreach ($candidate->players() as $pubkey) {
+                if (isset($pin['players'][$pubkey])) {
+                    $tags[] = ['gate', $pubkey, (string) $pin['players'][$pubkey]['rank'], (string) $pin['players'][$pubkey]['assertion'], ''];
+                }
+            }
+
+            foreach ($pin['pairs'] as $pair) {
+                if (in_array($candidate->winners[0], [$pair[0], $pair[1]], true)) {
+                    $tags[] = ['listed', ...$pair];
+                }
+            }
+
+            foreach ($candidate->clans as $pubkey => $clan) {
+                if ($clan !== null) {
+                    $tags[] = ['clan', $pubkey, $clan];
+                }
+            }
+
+            $tags[] = ['conquests', $candidate->winners[0], (string) ($candidate->table['conquests'] ?? 0)];
+        }
+
+        if ($block !== null) {
+            $tags[] = $block;
+        }
+
+        $tags[] = $alt;
 
         return $tags;
     }
@@ -1071,10 +1328,18 @@ final class SeasonChains
      * force for every attestation from `effective` on, never before (NIP
      * "Parameter changes"; the core refuses an `effective` at or before the
      * latest attestation). Only the parameters given change; the rest stay.
-     * A change may add a game or mode that did not mine, with its weight,
-     * share and daily limit (validateChanges()).
+     * A change may add a mode, or a game whose share key has a share in the
+     * genesis, with its weight and daily limit (validateChanges()). The
+     * shares are fixed at Block 0 (`season-chain-v2`): a change that names
+     * one is refused.
      *
-     * @param  array{weights?: array<string, int>, shares?: array<string, int>, daily?: array<string, int>, pairlimit?: array{0: int, 1: int}|null, subtree?: int|null, moves?: int|null}  $changes
+     * A per-game `moves` row (`game_moves`, NIP rev. 9.30) replaces the
+     * default minimum for that game; `subtree_pairlimit` (rev. 9.30) is the
+     * blocks a same-subtree pairing mines per season, signed as the third
+     * value of `subtree` with the threshold in force when the change leaves
+     * the threshold as it is.
+     *
+     * @param  array{weights?: array<string, int>, daily?: array<string, int>, pairlimit?: array{0: int, 1: int}|null, subtree?: int|null, moves?: int|null, game_moves?: array<string, int>, subtree_pairlimit?: int|null}  $changes
      *
      * @throws SeasonReleaseRefused
      */
@@ -1090,8 +1355,8 @@ final class SeasonChains
             throw new SeasonReleaseRefused(__('Say why you change it, up to :max characters. It is shown in the public change log.', ['max' => SeasonRelease::MESSAGE_MAX]));
         }
 
-        if (array_diff(array_keys($changes), ['weights', 'shares', 'daily', 'pairlimit', 'subtree', 'moves']) !== []) {
-            throw new SeasonReleaseRefused(__('Only weights, share caps, daily limits, pairing limits, the trust circle and the minimum moves can change during a season.'));
+        if (array_diff(array_keys($changes), self::CHANGEABLE) !== []) {
+            throw new SeasonReleaseRefused(__('Only weights, daily limits, pairing limits, the trust circle and the minimum moves can change during a season. The shares are fixed at Block 0.'));
         }
 
         $changes = array_filter($changes, fn (mixed $value): bool => $value !== null && $value !== []);
@@ -1108,8 +1373,14 @@ final class SeasonChains
             $effective = CarbonImmutable::createFromTimestamp(max($effective->getTimestamp(), now()->getTimestamp()));
             $this->validateChanges($season, $changes);
 
+            // The `subtree` tag carries the threshold with the pairing limit (NIP rev. 9.30): the one in force when it stays.
+            if (isset($changes['subtree_pairlimit']) && ! isset($changes['subtree'])) {
+                $changes['subtree'] = $season->chainParameters()->inForceAt($effective)->subtree;
+            }
+
             $change = new ParameterChange(CarbonImmutable::createFromTimestamp(now()->getTimestamp()), $effective, $admin->pubkey, $reason,
-                $changes['weights'] ?? [], $changes['shares'] ?? [], $changes['daily'] ?? [], $changes['pairlimit'] ?? null, $changes['subtree'] ?? null, $changes['moves'] ?? null);
+                $changes['weights'] ?? [], $changes['daily'] ?? [], $changes['pairlimit'] ?? null, $changes['subtree'] ?? null, $changes['moves'] ?? null,
+                $changes['game_moves'] ?? [], $changes['subtree_pairlimit'] ?? null);
 
             try {
                 $this->chain($season)->changeParameters($change);
@@ -1130,10 +1401,6 @@ final class SeasonChains
                 $tags[] = ['weight', (string) $key, SeasonRelease::factor($milli)];
             }
 
-            foreach ($changes['shares'] ?? [] as $game => $percent) {
-                $tags[] = ['share', (string) $game, (string) $percent];
-            }
-
             foreach ($changes['daily'] ?? [] as $game => $blocks) {
                 $tags[] = ['daily', (string) $game, (string) $blocks];
             }
@@ -1142,10 +1409,16 @@ final class SeasonChains
                 $tags[] = ['pairlimit', (string) $changes['pairlimit'][0], (string) $changes['pairlimit'][1]];
             }
 
-            foreach (['subtree', 'moves'] as $name) {
-                if (isset($changes[$name])) {
-                    $tags[] = [$name, (string) $changes[$name]];
-                }
+            if (isset($changes['subtree'])) {
+                $tags[] = ['subtree', (string) $changes['subtree'], ...(isset($changes['subtree_pairlimit']) ? [(string) $changes['subtree_pairlimit']] : [])];
+            }
+
+            if (isset($changes['moves'])) {
+                $tags[] = ['moves', (string) $changes['moves']];
+            }
+
+            foreach ($changes['game_moves'] ?? [] as $game => $moves) {
+                $tags[] = ['moves', (string) $game, (string) $moves];
             }
 
             $tags[] = ['p', $admin->pubkey, '', 'change'];
@@ -1180,9 +1453,10 @@ final class SeasonChains
      * weight may be 0 to stop a game), for a game and mode or a share key
      * of the registry. A change may add a game or mode (NIP rev. 9.5: a
      * change "adds or replaces" a row): whatever mines after it needs a
-     * share and a daily limit for its share key, so a new game brings its
-     * weight, share and daily limit in the same change. The shares after it
-     * add up to at most 100 %.
+     * daily limit for its share key, and a share in the genesis: the shares
+     * are fixed at Block 0 (`season-chain-v2`), so a game whose share key
+     * has none waits for the next season. The weights after it still halve
+     * to the last era (ChainDraft::eraRefusal()).
      *
      * @param  array<string, mixed>  $changes
      *
@@ -1202,10 +1476,6 @@ final class SeasonChains
             $ok = $ok && $registry->mode($game, $mode) !== null && $in($milli, 'weight', 0);
         }
 
-        foreach ((array) ($changes['shares'] ?? []) as $key => $percent) {
-            $ok = $ok && $isShareKey($key) && $in($percent, 'share');
-        }
-
         foreach ((array) ($changes['daily'] ?? []) as $key => $blocks) {
             $ok = $ok && $isShareKey($key) && $in($blocks, 'daily');
         }
@@ -1215,29 +1485,43 @@ final class SeasonChains
             $ok = $ok && count($pair) === 2 && $in($pair[0] ?? null, 'pairlimit.day') && $in($pair[1] ?? null, 'pairlimit.season');
         }
 
-        $ok = $ok && (! isset($changes['subtree']) || $in($changes['subtree'], 'subtree')) && (! isset($changes['moves']) || $in($changes['moves'], 'moves'));
+        $ok = $ok && (! isset($changes['subtree']) || $in($changes['subtree'], 'subtree')) && (! isset($changes['moves']) || $in($changes['moves'], 'moves'))
+            && (! isset($changes['subtree_pairlimit']) || $in($changes['subtree_pairlimit'], 'subtree_pairlimit'));
+
+        // Rule 2 per game: only a game that counts its moves (chess, a board game) has a minimum.
+        foreach ((array) ($changes['game_moves'] ?? []) as $game => $moves) {
+            $ok = $ok && is_string($game) && ($game === 'chess' || $registry->isBoard($game)) && $in($moves, 'moves');
+        }
 
         if (! $ok) {
             throw new SeasonReleaseRefused(__('A value is out of range. Check the limits next to each field.'));
         }
 
         $weights = array_replace($current->weights, (array) ($changes['weights'] ?? []));
-        $shares = array_replace($current->shares, (array) ($changes['shares'] ?? []));
         $daily = array_replace($current->daily, (array) ($changes['daily'] ?? []));
 
         foreach ($weights as $key => $milli) {
             $shareKey = $current->shareKey(explode('/', (string) $key, 2)[0]);
 
-            if ($milli > 0 && (! isset($shares[$shareKey]) || ! isset($daily[$shareKey]))) {
+            if ($milli > 0 && ! isset($current->shares[$shareKey])) {
                 // The board games' share group is plural: its own sentence.
                 throw new SeasonReleaseRefused($shareKey === 'board-games'
-                    ? __('Board games mine, so they need a share and a daily limit in the same change.')
-                    : __(':game mines, so it needs a share and a daily limit in the same change.', ['game' => ChainDraft::shareLabel($shareKey)]));
+                    ? __('Board games have no share in this season. The shares are fixed at Block 0, so they can mine from the next season on.')
+                    : __(':game has no share in this season. The shares are fixed at Block 0, so it can mine from the next season on.', ['game' => ChainDraft::shareLabel($shareKey)]));
+            }
+
+            if ($milli > 0 && ! isset($daily[$shareKey])) {
+                // The board games' share group is plural: its own sentence.
+                throw new SeasonReleaseRefused($shareKey === 'board-games'
+                    ? __('Board games mine, so they need a daily limit in the same change.')
+                    : __(':game mines, so it needs a daily limit in the same change.', ['game' => ChainDraft::shareLabel($shareKey)]));
             }
         }
 
-        if (array_sum($shares) > 100) {
-            throw new SeasonReleaseRefused(__('The shares add up to :sum %. Together they can be at most 100 %.', ['sum' => array_sum($shares)]));
+        $refusal = ChainDraft::eraRefusal($season->supply, $season->subsidy, $season->eras, $weights, $current->shares, $current->groups);
+
+        if ($refusal !== null) {
+            throw new SeasonReleaseRefused($refusal);
         }
     }
 

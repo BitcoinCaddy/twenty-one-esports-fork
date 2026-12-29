@@ -45,8 +45,14 @@ test('every listed key has a default in the config that passes its own definitio
         // A game's automatic cups (user 2026-10-03) have no config path: their default is the env list's.
         $default = LeagueSettings::default($key);
 
-        expect($default)->not->toBeNull($key)
-            ->and(LeagueSettings::normalize($definition, is_array($default) ? implode(', ', $default) : (string) $default))->toBe($default, $key)
+        expect($default)->not->toBeNull($key);
+
+        // A text with no default (the account checks' scan prompt ships none, P3): empty, which the form saves as "default".
+        if ($definition['type'] === 'text' && $default === '') {
+            continue;
+        }
+
+        expect(LeagueSettings::normalize($definition, is_array($default) ? implode(', ', $default) : (string) $default))->toBe($default, $key)
             ->and(LeagueSettings::groups())->toHaveKey($definition['group']);
     }
 });
@@ -339,7 +345,7 @@ test('a board-only value: an admin off the board sees it read-only and is refuse
     Admin::query()->create(['pubkey' => $other->pubkey]);
 
     Livewire::actingAs($other)->test('pages::admin.settings')
-        ->assertSeeHtml('id="setting-esports-fair_play-false_reports" type="text" inputmode="numeric" wire:model="form.esports-fair_play-false_reports" class="h-11 w-full rounded-md border border-edge bg-ground px-3 text-[13px] text-ink disabled:opacity-60" disabled')
+        ->assertSeeHtml('id="setting-esports-fair_play-false_reports" type="text" inputmode="numeric" wire:model="form.esports-fair_play-false_reports" class="rv-in disabled:opacity-60" disabled')
         // An unchanged board-only value in the same form does not block the admin's own change.
         ->set('form.esports-casual-lock-minutes', '40')
         ->call('save')

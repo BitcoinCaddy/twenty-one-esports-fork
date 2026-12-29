@@ -101,7 +101,7 @@ test('context actions sit on the page where they are looked for, at 375 and 1440
     // rival clan, "Play" on an empty ladder, and the clan's own matches behind its "All matches".
     $cases = [
         ['tournaments-new', 'organizer', route('tournaments.index', absolute: false), 'index-new-tournament', route('admin.tournaments.create', absolute: false)],
-        ['player-challenge', 'player', route('players.show', $users['captain']->npub, false), 'challenge', route('chess.challenge', ['to' => $users['captain']->npub], false)],
+        ['player-challenge', 'player', route('players.show', $users['captain']->npub, false), 'challenge', route('challenge', ['to' => $users['captain']->npub], false)],
         ['clan-challenge', 'captain', route('clans.show', $rival->clan, false), 'challenge-clan', null],
         ['ladder-empty', 'player', route('ladder.show', ['rocket-league', '3v3'], false).'?pool=casual', 'ladder-empty-play', route('games.rocket-league', absolute: false)],
         ['clan-matches', 'guest', route('clans.show', $rival->clan, false), 'clan-matches', route('matches.index', ['clan' => $rival->clan->slug], false)],
@@ -198,29 +198,29 @@ test('the header search: type and press Enter at 375 and 1440 px, results for a 
     $series = SeriesMatch::factory()->create();
     $problems = [];
 
-    // One field at every width, in the search row under the header (plan "Mempool-Streifen", P4): the button opens it on a phone, "/" on desktop.
-    foreach ([375 => '#site-search', 1440 => '#site-search'] as $width => $field) {
+    // A phone opens the search row with its button; from lg the field stands in row 1 (Header.dc.html) and "/" focuses it.
+    foreach ([375 => '#site-search', 1440 => '#site-search-inline'] as $width => $field) {
         $page = navPage(null, $width);
         navOpen($page, '/rules', $problems);
 
         if ($width === 375) {
             $page->locator('[aria-controls=mobile-search]')->click();
+            BrowserWait::until($page, '() => document.getElementById("site-search").checkVisibility()', 5_000);
+
+            // Esc closes the row and gives the focus back to the search button, as the hub and the More sheet do.
+            $page->locator('#site-search')->press('Escape');
+            BrowserWait::until($page, '() => !document.getElementById("site-search").checkVisibility() && document.activeElement?.dataset.test === "mobile-search-toggle"', 5_000);
+            $page->locator('[data-test=mobile-search-toggle]')->click();
+            BrowserWait::until($page, '() => document.getElementById("site-search").checkVisibility() && document.activeElement?.id === "site-search"', 5_000);
         } else {
             $page->evaluate('() => document.activeElement.blur()');
             $page->locator('body')->press('/');
-            BrowserWait::until($page, '() => document.activeElement?.id === "site-search"', 5_000);
-            // The row opens under the header, its field at the end of row 1 (same 32 px inset), below the button.
-            $row = $page->evaluate('() => { const f = document.getElementById("site-search").getBoundingClientRect(), b = document.querySelector("[data-test=mobile-search-toggle]").getBoundingClientRect(), r = document.querySelector("body > header > div").getBoundingClientRect(); return [Math.round(f.width), Math.round(r.right - f.right), f.top >= b.bottom]; }');
-            fwrite(STDERR, "\n[nav-search] 1440px field width, inset from the right, below the button: ".json_encode($row));
-            expect($row)->toBe([384, 32, true]);
+            BrowserWait::until($page, '() => document.activeElement?.id === "site-search-inline"', 5_000);
+            // The field sits inside row 1, after the nav.
+            $row = $page->evaluate('() => { const f = document.getElementById("site-search-inline").getBoundingClientRect(), n = document.querySelector("[data-test=main-nav]").getBoundingClientRect(), r = document.querySelector("body > header > div").getBoundingClientRect(); return [f.left >= n.right, f.top >= r.top && f.bottom <= r.bottom, Math.round(f.width) >= 120]; }');
+            fwrite(STDERR, "\n[nav-search] 1440px field after the nav, inside row 1, at least 120 px: ".json_encode($row));
+            expect($row)->toBe([true, true, true]);
         }
-        BrowserWait::until($page, '() => document.getElementById("site-search").checkVisibility()', 5_000);
-
-        // Esc closes the row and gives the focus back to the search button, on a phone and on desktop, as the hub and the More sheet do.
-        $page->locator('#site-search')->press('Escape');
-        BrowserWait::until($page, '() => !document.getElementById("site-search").checkVisibility() && document.activeElement?.dataset.test === "mobile-search-toggle"', 5_000);
-        $page->locator('[data-test=mobile-search-toggle]')->click();
-        BrowserWait::until($page, '() => document.getElementById("site-search").checkVisibility() && document.activeElement?.id === "site-search"', 5_000);
 
         $page->locator($field)->fill('mempool');
         $page->locator($field)->press('Enter');
@@ -286,33 +286,35 @@ test('an open challenge shows in the opponent list and replaces the send button,
     expect($problems)->toBe([]);
 });
 
-test('the admin nav: groups on top, only the active group\'s pages below, the whole map behind one disclosure, at 375 and 1440 px in English and German', function () {
+test('the admin nav (revamp P8): from 1024 px a sidebar with every group and page, the page on screen marked; below it the whole map behind one disclosure, at 320, 375 and 1440 px in English and German', function () {
     $admin = User::factory()->create(['name' => 'Ada Admin']);
     Admin::query()->create(['pubkey' => $admin->pubkey]);
     SeriesMatch::factory()->accepted()->create(['status' => SeriesStatus::Disputed]);
     $page = navPage($admin);
     $problems = [];
     $failures = [];
+    $pages = array_values(array_filter(array_keys(AdminNavigation::PAGES), fn (string $p): bool => ($p !== 'scores' || Route::has('admin.scores')) && ($p !== 'blockfill' || Route::has('admin.blockfill'))));
 
-    // Per viewport: sideways scroll, the nav, the rows, and the visible nav links as [text, height, right edge].
+    // Per viewport: sideways scroll, the sidebar and its rows, the phone row, and the visible nav links as [text, height, right edge].
     $measure = <<<'JS'
         () => {
             const nav = document.querySelector('[data-test=admin-nav]');
             const vis = (el) => !!el && el.checkVisibility({ checkVisibilityCSS: true });
             const links = [...nav.querySelectorAll('a')].filter(vis).map((a) => { const r = a.getBoundingClientRect(); return [a.innerText.trim().replace(/\s+/g, ' '), Math.round(r.height), Math.round(r.right)]; });
-            // The phone row: its height and the outer edges of what it paints (text and chevron), not of its box.
-            const summaryBox = nav.querySelector('summary').getBoundingClientRect();
-            const painted = [...nav.querySelectorAll('summary > *')].filter(vis).map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+            const summary = nav.querySelector('summary');
+            const summaryBox = summary.getBoundingClientRect();
+            const painted = [...summary.children].filter(vis).map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+            const side = nav.querySelector('[data-test=admin-nav-side]');
             return {
                 lang: document.documentElement.lang,
                 scroll: document.documentElement.scrollWidth,
                 client: document.documentElement.clientWidth,
-                navHeight: Math.round(nav.getBoundingClientRect().height),
-                groups: vis(nav.querySelector('[data-test=admin-nav-groups]')),
-                activeGroup: nav.querySelector('[data-test=admin-nav-groups] [aria-current=true]')?.innerText.trim() ?? null,
-                pages: [...nav.querySelectorAll('[data-test=admin-nav-pages] a')].filter(vis).map((a) => a.dataset.test),
+                side: vis(side),
+                sideWidth: Math.round(nav.getBoundingClientRect().width),
+                pages: [...side.querySelectorAll('a')].filter(vis).map((a) => a.dataset.test),
                 current: [...nav.querySelectorAll('[aria-current=page]')].filter(vis).map((a) => a.dataset.test),
-                summary: [Math.round(summaryBox.height), Math.min(...painted.map((r) => r.left)), Math.max(...painted.map((r) => r.right))],
+                summaryVisible: vis(summary),
+                summary: [Math.round(summaryBox.height), painted.length ? Math.min(...painted.map((r) => r.left)) : 0, painted.length ? Math.max(...painted.map((r) => r.right)) : 0],
                 links,
             };
         }
@@ -323,50 +325,43 @@ test('the admin nav: groups on top, only the active group\'s pages below, the wh
             $page->goto(ComputeUrl::from(route('locale.switch', 'de', false)));
         }
 
-        // Tournaments: the longest group and page pair in English ("Tournaments / All tournaments").
         foreach (['disputes' => 'league', 'organizers' => 'people', 'tournaments' => 'tournaments'] as $key => $group) {
             navOpen($page, route('admin.'.$key, absolute: false), $problems);
 
             foreach ([1440, 375, 320] as $width) {
                 $page->setViewportSize($width, 900);
                 $page->evaluate(NAV_SETTLE);
-                // The chevron turns back for 150 ms after the map closed; a turning box is wider than the chevron.
                 $page->evaluate('() => Promise.all(document.querySelector("[data-test=admin-nav]").getAnimations({ subtree: true }).map((a) => a.finished)).then(() => true)');
                 $m = $page->evaluate($measure);
-                $widest = max(array_column($m['links'], 2) ?: [0]);
-                fwrite(STDERR, "\n[admin-nav] {$locale} {$key} @{$width} ".json_encode(array_diff_key($m, ['links' => true]))." widest link right edge {$widest}");
-                $short = array_filter($m['links'], fn (array $link): bool => $link[1] < 44);
-                $ok = $m['lang'] === $locale && $m['scroll'] <= $m['client'] && $short === [] && $m['summary'][0] >= 44
-                    && $m['summary'][1] >= 16 && $m['summary'][2] <= $m['client'] - 16;
+                fwrite(STDERR, "\n[admin-nav] {$locale} {$key} @{$width} ".json_encode(array_diff_key($m, ['links' => true])));
+                $ok = $m['lang'] === $locale && $m['scroll'] <= $m['client'];
 
                 if ($width === 1440) {
-                    $expected = array_map(fn (string $page): string => 'admin-nav-'.$page, array_keys(array_filter(AdminNavigation::PAGES, fn (string $g, string $p): bool => $g === $group && ($p !== 'scores' || Route::has('admin.scores')) && ($p !== 'blockfill' || Route::has('admin.blockfill')), ARRAY_FILTER_USE_BOTH)));
-                    // Two rows of 44 px and the hairline; as wide as the widest group, not as all eleven pages with their labels.
-                    $ok = $ok && $m['groups'] && $m['navHeight'] <= 89 && $m['pages'] === $expected && $m['current'] === ['admin-nav-'.$key]
-                        && $m['activeGroup'] === AdminNavigation::groupLabel($group) && $widest <= 640;
-                    // An open case waits in League: seen from another group, the League tab carries the count.
-                    if ($group !== 'league') {
-                        $ok = $ok && in_array(AdminNavigation::groupLabel('league').' 1 '.__('waiting'), array_column($m['links'], 0), true);
-                    }
+                    // The sidebar: 240 px, every admin page a row of 36 px (WCAG 2.5.8: at least 24), the page on screen marked, the open case beside Disputes.
+                    $short = array_filter($m['links'], fn (array $link): bool => $link[1] < 24);
+                    $ok = $ok && $m['side'] && ! $m['summaryVisible'] && $m['sideWidth'] === 240 && $short === []
+                        && $m['pages'] === array_map(fn (string $p): string => 'admin-nav-'.$p, $pages) && $m['current'] === ['admin-nav-'.$key]
+                        && in_array(__('Disputes').' 1 '.__('waiting'), array_column($m['links'], 0), true);
                 } else {
-                    $ok = $ok && ! $m['groups'] && $m['links'] === [];
+                    $ok = $ok && ! $m['side'] && $m['links'] === [] && $m['summaryVisible'] && $m['summary'][0] >= 44
+                        && $m['summary'][1] >= 16 && $m['summary'][2] <= $m['client'] - 16;
                 }
 
                 if (! $ok) {
                     $failures[] = "{$locale} {$key} @{$width}: ".json_encode($m);
                 }
 
-                if ($key === 'disputes' && $width !== 320) {
-                    navShot($page, "p17-admin-nav-{$locale}-{$width}");
+                if ($key === 'disputes' && $width !== 1440) {
+                    navShot($page, "p8-admin-nav-{$locale}-{$width}");
                     // The whole map opens from the one disclosure, every page a row of 44 px, and Escape closes it.
                     $page->locator('[data-test=admin-nav-menu] summary')->click();
                     $page->evaluate(NAV_SETTLE);
                     $map = $page->evaluate('() => [...document.querySelectorAll("[data-test=admin-nav-menu] a")].filter((a) => a.checkVisibility()).map((a) => Math.round(a.getBoundingClientRect().height))');
                     $fits = $page->evaluate(BrowserConsole::WIDTHS);
-                    navShot($page, "p17-admin-nav-{$locale}-{$width}-map");
+                    navShot($page, "p8-admin-nav-{$locale}-{$width}-map");
                     $page->locator('[data-test=admin-nav-menu] summary')->press('Escape');
                     $closed = $page->evaluate('() => !document.querySelector("[data-test=admin-nav-menu]").open && document.activeElement.tagName === "SUMMARY"');
-                    if (count($map) !== count(array_filter(array_keys(AdminNavigation::PAGES), fn (string $p): bool => ($p !== 'scores' || Route::has('admin.scores')) && ($p !== 'blockfill' || Route::has('admin.blockfill')))) || min($map ?: [0]) < 44 || $fits[0] > $fits[1] || ! $closed) {
+                    if (count($map) !== count($pages) || min($map ?: [0]) < 44 || $fits[0] > $fits[1] || ! $closed) {
                         $failures[] = "{$locale} map @{$width}: ".json_encode([$map, $fits, $closed]);
                     }
                 }
@@ -385,7 +380,7 @@ test('the admin nav: groups on top, only the active group\'s pages below, the wh
     expect($failures)->toBe([])->and($problems)->toBe([]);
 });
 
-test('Blockfill\'s replays: a tab of its context bar and its tab bar, marked on the replays page, on a replay and on a shared moment, at 375 and 1440 px', function () {
+test('Blockfill\'s replays: a tab of its context bar and of the phone\'s More sheet, marked on the replays page, on a replay and on a shared moment, at 375 and 1440 px', function () {
     BlockfillOn::play();
     leagueWeeksApproved(Blockfill::SLUG);
     $player = User::factory()->create(['name' => 'Replay Walker']);
@@ -399,11 +394,17 @@ test('Blockfill\'s replays: a tab of its context bar and its tab bar, marked on 
 
         foreach (['replays' => route('stacker.replays', absolute: false), 'replay' => route('stacker.replay', $run, false), 'moment' => route('stacker.moment', $run->id, false)] as $key => $url) {
             navOpen($page, $url, $problems);
+            if ($width < 1024) {
+                // Phones: the game's own pages are in the More sheet (the tab bar is the same five places everywhere, Header.dc.html).
+                $page->locator('[data-test=tab-more]')->click();
+                BrowserWait::until($page, '() => document.getElementById("more-sheet").checkVisibility()', 5_000);
+                $page->evaluate('() => Promise.all(document.getElementById("more-sheet").getAnimations().map((a) => a.finished)).then(() => true)');
+            }
             // [the bar shown, its Replays link: href, aria-current, height, left, right; how many links of the bar are current]
             $bar = $page->evaluate(<<<'JS'
                 () => {
-                    const shown = [...document.querySelectorAll('[data-test=context-bar], [data-test=tab-bar]')].find((bar) => bar.checkVisibility());
-                    const link = shown?.querySelector('[data-test=ctx-replays], [data-test=tab-replays]');
+                    const shown = [...document.querySelectorAll('[data-test=context-bar], [data-test=more-game]')].find((bar) => bar.checkVisibility());
+                    const link = shown?.querySelector('[data-test=ctx-replays], [data-test=more-replays]');
                     const r = link?.getBoundingClientRect();
                     return link ? [shown.dataset.test, link.getAttribute('href'), link.getAttribute('aria-current'), Math.round(r.height), Math.round(r.left), Math.round(r.right),
                         shown.querySelectorAll('a[aria-current=page]').length, document.documentElement.scrollWidth <= document.documentElement.clientWidth] : null;
@@ -412,7 +413,7 @@ test('Blockfill\'s replays: a tab of its context bar and its tab bar, marked on 
             fwrite(STDERR, "\n[nav-replays] {$width}px {$key}: ".json_encode($bar));
 
             expect($bar)->not->toBeNull("{$key} at {$width}px: no Replays in the shown bar")
-                ->and($bar[0])->toBe($width >= 1024 ? 'context-bar' : 'tab-bar')
+                ->and($bar[0])->toBe($width >= 1024 ? 'context-bar' : 'more-game')
                 ->and($bar[1])->toBe(route('stacker.replays'))
                 ->and($bar[2])->toBe('page')
                 ->and($bar[3])->toBeGreaterThanOrEqual(44)
@@ -425,7 +426,11 @@ test('Blockfill\'s replays: a tab of its context bar and its tab bar, marked on 
 
         // From the game page the Replays tab leads to the replays page.
         navOpen($page, route('stacker.play', absolute: false), $problems);
-        $page->locator($width >= 1024 ? '[data-test=ctx-replays]' : '[data-test=tab-replays]')->click();
+        if ($width < 1024) {
+            $page->locator('[data-test=tab-more]')->click();
+            BrowserWait::until($page, '() => document.getElementById("more-sheet").checkVisibility()', 5_000);
+        }
+        $page->locator($width >= 1024 ? '[data-test=ctx-replays]' : '[data-test=more-replays]')->click();
         BrowserWait::until($page, '() => location.pathname === "/blockfill/replays" && document.readyState === "complete"', 10_000);
         expect($page->evaluate('() => !! document.querySelector("[data-test=replays-page]")'))->toBeTrue();
     }

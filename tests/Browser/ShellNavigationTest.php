@@ -33,36 +33,28 @@ beforeEach(function () {
     Http::fake(fn () => Http::response([]));
 });
 
-test('the game hub opens with a click, filters and toggles, pins your games in order and closes with Esc, focus back on its button', function () {
+test('the games menu opens with a click, lists the browser games then the own-copy games, keeps the focus inside and closes with Esc, focus back on its button', function () {
     $player = shellPlayer();
     $problems = [];
     $page = shellPage($player, 1440);
     shellOpen($page, '/clans', $problems);
 
-    // Your games first, by the last match: Rocket League, then chess, then the rest in registry order.
-    expect($page->evaluate('() => [...document.querySelectorAll(".gtab:not(.gtab-hub)")].map((el) => el.dataset.test)'))
-        ->toBe(['game-tab-rocket-league', 'game-tab-chess', 'game-tab-ea-sports-fc-27']);
+    // Row 1 has no game tabs (Header.dc.html): the games menu carries every game (GamesMenu.dc.html).
+    expect($page->evaluate('() => document.querySelectorAll(".gtab").length'))->toBe(0);
 
     $page->locator('[data-test=games-menu]')->click();
-    BrowserWait::until($page, '() => document.getElementById("game-hub").checkVisibility() && document.activeElement?.id === "hub-filter"', 5_000);
-    expect($page->evaluate('() => [...document.querySelectorAll("[data-test^=hub-game-]:has([data-test=hub-yours])")].map((el) => el.dataset.test)'))
-        ->toBe(['hub-game-rocket-league', 'hub-game-chess']);
+    BrowserWait::until($page, '() => document.getElementById("game-hub").checkVisibility() && document.getElementById("game-hub").contains(document.activeElement)', 5_000);
+    // Below 13 games no filter row (GamesMenu.dc.html); the registry's order, split in two (rule R19).
+    expect($page->evaluate('() => document.getElementById("hub-filter")'))->toBeNull()
+        ->and($page->evaluate('() => [...document.querySelectorAll("#game-hub [data-test=hub-browser] [data-hub-game]")].map((el) => el.dataset.hubGame)'))->toBe(['chess'])
+        ->and($page->evaluate('() => [...document.querySelectorAll("#game-hub [data-test=hub-own] [data-hub-game]")].map((el) => el.dataset.hubGame)'))
+        ->toBe(['rocket-league', 'ea-sports-fc-27', 'ea-sports-fc-26', 'age-of-empires-2']);
     $hub = $page->evaluate('() => { const r = document.getElementById("game-hub").getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height), Math.round(r.left), Math.round(r.right)]; }');
     fwrite(STDERR, "\n[shell-hub] 5 games @1440 top/height/left/right ".json_encode($hub));
     shellShot($page, 'shell-player-1440-hub');
 
-    // The filter: "rock" leaves Rocket League; the toggle "1v1" hides no real game (every one has a 1v1 ladder).
-    $page->locator('#hub-filter')->fill('rock');
-    BrowserWait::until($page, '() => [...document.querySelectorAll("[data-test^=hub-game-]")].filter((el) => el.checkVisibility()).length === 1', 5_000);
-    $page->locator('#hub-filter')->fill('zzz');
-    BrowserWait::until($page, '() => document.querySelector("[data-test=hub-empty]").checkVisibility()', 5_000);
-    $page->locator('#hub-filter')->fill('');
-    $page->locator('[data-test=hub-kind-solo]')->click();
-    BrowserWait::until($page, '() => document.querySelector("[data-test=hub-kind-solo]").getAttribute("aria-pressed") === "true"', 5_000);
-    expect($page->evaluate('() => [...document.querySelectorAll("[data-test^=hub-game-]")].filter((el) => el.checkVisibility()).length'))->toBe(5);
-
-    // Tab stays inside, Esc closes and gives the focus back to "All 5 games".
-    foreach (range(1, 40) as $step) {
+    // Tab stays inside, Esc closes and gives the focus back to the menu button.
+    foreach (range(1, 30) as $step) {
         $page->locator(':focus')->press('Tab');
     }
     expect($page->evaluate('() => document.getElementById("game-hub").contains(document.activeElement)'))->toBeTrue();
@@ -80,174 +72,100 @@ test('the game hub opens with a click, filters and toggles, pins your games in o
     // The keydown handler binds on mount; under host load, press() can land
     // before it is bound (or before focus() settles), reading an empty
     // activeElement.id if the check runs only once. Poll the real condition.
-    BrowserWait::until($page, '() => document.activeElement?.id === "site-search"', 5_000);
-    expect($page->evaluate('() => document.activeElement?.id'))->toBe('site-search');
+    // From lg the field stands in row 1 (Header.dc.html).
+    BrowserWait::until($page, '() => document.activeElement?.id === "site-search-inline"', 5_000);
+    expect($page->evaluate('() => document.activeElement?.id'))->toBe('site-search-inline');
 
     expect($problems)->toBe([]);
 });
 
 /**
- * The open hub: its rect, whether the tile list scrolls, how much of the
- * panel's inner width the first row of cards spans, how many cards that row
- * holds and how tall they are, and where the filter row sits.
+ * The open games menu: its rect, whether the list scrolls, and every game row whose name or line is cut (a row
+ * clamps both to two lines, GamesMenu.dc.html `.cl2`: a cut one has more content than its box).
  */
 const HUB_MEASURE = <<<'JS'
     () => {
         const hub = document.getElementById('game-hub');
         const r = hub.getBoundingClientRect();
         const list = hub.querySelector('[x-ref=hubTiles]');
-        const cards = [...hub.querySelectorAll('[data-test^=hub-game-]')].filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
-        const top = Math.min(...cards.map((c) => c.top));
-        const row = cards.filter((c) => Math.abs(c.top - top) < 2);
-        const span = Math.max(...row.map((c) => c.right)) - Math.min(...row.map((c) => c.left));
+        const rows = [...hub.querySelectorAll('[data-hub-game]')].filter((el) => el.checkVisibility());
+        const cut = rows.flatMap((row) => [...row.querySelectorAll('b, .rv-m')].filter((el) => el.scrollHeight > el.clientHeight + 1 || el.getBoundingClientRect().right > row.getBoundingClientRect().right + 1).map((el) => row.dataset.hubGame + ': ' + el.textContent.trim()));
         return {
-            top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height), width: Math.round(r.width),
-            scrollHeight: list.scrollHeight, clientHeight: list.clientHeight,
-            fill: Math.round((span / hub.clientWidth) * 1000) / 1000,
-            columns: row.length,
-            heights: [...new Set(row.map((c) => Math.round(c.height)))],
-            filterTop: Math.round(hub.querySelector('#hub-filter').getBoundingClientRect().top),
+            top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height), left: Math.round(r.left), right: Math.round(r.right),
+            scrollHeight: list.scrollHeight, clientHeight: list.clientHeight, rows: rows.length, cut,
         };
     }
     JS;
 
-/**
- * Every visible hub card title: its box width against its natural (max-content) width, and its right
- * edge against its card and the list. An ellipsis leaves scrollWidth equal to clientWidth, so only the
- * natural width shows a cut title. `(shrink)`: the title and the modes get the flex values of 9dfb9b55
- * first (title may shrink, modes shrink 100×) — the positive control that this check sees an ellipsis.
- * Chromium ellipsises at any shortage ("Rocket Leag…" was short by less than half a pixel), so the
- * tolerance is 0.05 px on widths kept to 0.001 px.
- */
-const HUB_TITLES = <<<'JS'
-    (shrink = false) => {
-        const list = document.querySelector('#game-hub [x-ref=hubTiles]').getBoundingClientRect();
-        return [...document.querySelectorAll('#game-hub [data-test^=hub-game-]')].filter((card) => card.checkVisibility()).map((card) => {
-            const b = card.querySelector('.hub-tile-main b');
-            if (shrink) { b.style.flex = '0 1 auto'; b.style.minWidth = '0'; b.nextElementSibling.style.flex = '0 100 auto'; }
-            const clone = b.cloneNode(true);
-            clone.style.cssText = 'position:absolute;visibility:hidden;width:max-content;max-width:none';
-            b.parentElement.append(clone);
-            const natural = clone.getBoundingClientRect().width;
-            clone.remove();
-            const r = b.getBoundingClientRect();
-            const c = card.getBoundingClientRect();
-            const out = Math.max(r.right - c.right, r.right - list.right);
-            if (shrink) { b.style.cssText = ''; b.nextElementSibling.style.cssText = ''; }
-            return { slug: card.dataset.test.replace('hub-game-', ''), box: Math.round(r.width * 1000) / 1000, natural: Math.round(natural * 1000) / 1000, out: Math.round(out) };
-        });
-    }
-    JS;
-
-/**
- * The cut or outside titles of a HUB_TITLES result.
- *
- * @param  list<array{slug: string, box: float, natural: float, out: int}>  $titles
- * @return list<string>
- */
-function hubTitlesWrong(array $titles): array
-{
-    return array_values(array_map(fn (array $t): string => $t['slug'].' '.$t['box'].'<'.$t['natural'].' out '.$t['out'],
-        array_filter($titles, fn (array $t): bool => $t['natural'] > $t['box'] + 0.05 || $t['out'] > 0)));
-}
-
-test('the hub spends its width on one card grid and does not scroll with the 5 games of the registry or 4 games at 1280, 1440 and 1920 px', function () {
+test('the games menu shows every game whole and does not scroll with the registry\'s games at 1280, 1440 and 1920 px, nor run past a phone', function () {
     $player = shellPlayer();
     $problems = [];
     $sizes = [];
 
-    // The real registry (chess, Rocket League, two EA Sports FC, Age of Empires II): one row of five from xl.
-    // Its first four: the four-game layout, one row of four, unchanged.
-    foreach ([5, 4] as $count) {
-        app()->forgetInstance(GameRegistry::class);
+    foreach ([1280 => 800, 1440 => 900, 1920 => 1080] as $width => $height) {
+        $page = shellPage($player, $width, $height);
+        shellOpen($page, '/clans', $problems);
+        $page->locator('[data-test=games-menu]')->click();
+        BrowserWait::until($page, '() => document.getElementById("game-hub").checkVisibility()', 5_000);
+        $page->evaluate(SHELL_SETTLE);
+        $m = $sizes["5@{$width}"] = $page->evaluate(HUB_MEASURE);
+        shellShot($page, "shell-player-{$width}-hub");
 
-        if ($count === 4) {
-            app()->instance(GameRegistry::class, new GameRegistry(array_slice(array_values(app(GameRegistry::class)->all()), 0, 4)));
-        }
-
-        foreach ([1280 => 800, 1440 => 900, 1920 => 1080] as $width => $height) {
-            $page = shellPage($player, $width, $height);
-            shellOpen($page, '/clans', $problems);
-            $page->locator('[data-test=games-menu]')->click();
-            BrowserWait::until($page, '() => document.getElementById("game-hub").checkVisibility()', 5_000);
-            $page->evaluate(SHELL_SETTLE);
-            $m = $sizes["{$count}@{$width}"] = $page->evaluate(HUB_MEASURE);
-            // Every title whole and inside its card and the list (P9: "Age of Empires II: Definitiv" ran 99 px past its card at 1280, then "Rocket Leag…").
-            $m['titles'] = $sizes["{$count}@{$width}"]['titles'] = $page->evaluate(HUB_TITLES);
-
-            if ($count === 5 && $width === 1280) {
-                // Positive control: with the flex values of 9dfb9b55 the same check sees both ellipses ("Age of Empires …", "Rocket Leag…").
-                $sizes['control'] = hubTitlesWrong($page->evaluate(HUB_TITLES, true));
-                expect(array_map(fn (string $wrong): string => strtok($wrong, ' '), $sizes['control']))
-                    ->toContain('age-of-empires-2', 'rocket-league');
-            }
-            shellShot($page, "shell-player-{$width}-hub-{$count}games");
-
-            expect($m['scrollHeight'])->toBeLessThanOrEqual($m['clientHeight'], "inner scroll {$count}@{$width}: ".json_encode($m))
-                ->and($m['bottom'])->toBeLessThanOrEqual($height)
-                ->and($m['fill'])->toBeGreaterThanOrEqual(0.9, "first row fill {$count}@{$width}: ".json_encode($m))
-                ->and(hubTitlesWrong($m['titles']))->toBe([], "titles {$count}@{$width}: ".json_encode($m['titles']))
-                ->and($m['columns'])->toBe($count)
-                ->and($m['heights'])->toHaveCount(1);
-        }
-
-        // Your games first, marked; each card leads with its primary action.
-        expect($page->evaluate('() => [...document.querySelectorAll("#game-hub [data-test^=hub-game-]")].map((el) => el.dataset.test.replace("hub-game-", "") + (el.querySelector("[data-test=hub-yours]") ? "*" : ""))'))
-            ->toBe([...['rocket-league*', 'chess*', 'ea-sports-fc-27', 'ea-sports-fc-26'], ...($count === 5 ? ['age-of-empires-2'] : [])])
-            ->and($page->evaluate('() => ["chess", "rocket-league"].map((slug) => document.querySelector(`[data-test=hub-game-${slug}] .hub-action`).innerText.trim())'))
-            ->toBe(['Play live', 'Challenge a clan']);
+        expect($m['scrollHeight'])->toBeLessThanOrEqual($m['clientHeight'], "inner scroll @{$width}: ".json_encode($m))
+            ->and($m['bottom'])->toBeLessThanOrEqual($height)
+            ->and($m['right'])->toBeLessThanOrEqual($width)
+            ->and($m['rows'])->toBe(5)
+            ->and($m['cut'])->toBe([], "cut rows @{$width}");
     }
 
-    app()->forgetInstance(GameRegistry::class);
-
-    // The phone's sheet stacks title and modes: every title whole there too.
+    // The phone's sheet: one column above the tab bar, every row whole.
     $page = shellPage($player, 375, 667);
     shellOpen($page, '/clans', $problems);
-    $page->locator('[data-test=mobile-games-menu]')->click();
+    $page->locator('[data-test=tab-games]')->click();
     BrowserWait::until($page, '() => document.getElementById("game-hub").checkVisibility()', 5_000);
     $page->evaluate(SHELL_SETTLE);
-    $sizes['5@375']['titles'] = $page->evaluate(HUB_TITLES);
-    expect($sizes['5@375']['titles'])->toHaveCount(5)
-        ->and(hubTitlesWrong($sizes['5@375']['titles']))->toBe([], 'titles 5@375: '.json_encode($sizes['5@375']['titles']));
+    $m = $sizes['5@375'] = $page->evaluate(HUB_MEASURE);
+    expect($m['rows'])->toBe(5)->and($m['cut'])->toBe([])->and($m['right'])->toBeLessThanOrEqual(375);
 
     fwrite(STDERR, "\n[shell-hub-grid] ".json_encode($sizes));
     expect($problems)->toBe([]);
 });
 
-test('row 2 follows the game of the page, and a page of every game keeps the game opened last', function () {
+test('row 2 shows on the pages of a game only, with that game\'s links', function () {
     $player = User::factory()->create();
     $problems = [];
     $page = shellPage($player, 1280);
-    $state = '() => ({ game: document.querySelector("[data-test=context-bar]").dataset.game, current: document.querySelector(".gtab[aria-current]")?.dataset.test ?? null, how: document.querySelector(".gtab[aria-current]")?.getAttribute("aria-current") ?? null, links: [...document.querySelectorAll("[data-test=context-bar] a")].map((a) => a.dataset.test) })';
+    $state = '() => ({ game: document.querySelector("[data-test=context-bar]")?.dataset.game ?? null, links: [...document.querySelectorAll("[data-test=context-bar] a")].map((a) => a.dataset.test) })';
 
-    // No history: the first registered game.
+    // A page of no game: one row (Header.dc.html).
     shellOpen($page, '/clans', $problems);
-    expect($page->evaluate($state))->toMatchArray(['game' => 'chess', 'current' => 'game-tab-chess', 'how' => 'true']);
+    expect($page->evaluate($state))->toMatchArray(['game' => null]);
 
+    // A game's own pages carry its game bar with the fixed tabs (template T1/T5, rule R5).
     shellOpen($page, route('games.rocket-league', absolute: false), $problems);
     $rl = $page->evaluate($state);
-    expect($rl)->toMatchArray(['game' => 'rocket-league', 'current' => 'game-tab-rocket-league', 'how' => 'page'])
-        ->and($rl['links'])->toBe(['ctx-prizes', 'ctx-play', 'ctx-matches', 'ctx-challenge', 'ctx-ladder', 'ctx-strongest']);
+    expect($rl['game'])->toBe('rocket-league')
+        ->and($rl['links'])->toBe(['ctx-play', 'ctx-matches', 'ctx-ladder', 'ctx-tournaments', 'ctx-rules']);
     shellShot($page, 'shell-player-1280-rocket-league');
-
-    shellOpen($page, '/clans', $problems);
-    expect($page->evaluate($state))->toMatchArray(['game' => 'rocket-league', 'how' => 'true']);
 
     shellOpen($page, route('ladder.show', ['chess', 'blitz'], false), $problems);
     $chess = $page->evaluate($state);
-    expect($chess)->toMatchArray(['game' => 'chess', 'how' => 'page'])
-        ->and($chess['links'])->toBe(['ctx-play', 'ctx-daily', 'ctx-challenge', 'ctx-watch', 'ctx-matches', 'ctx-ladder', 'ctx-strongest', 'ctx-settings']);
+    expect($chess['game'])->toBe('chess')
+        ->and($chess['links'])->toBe(['ctx-play', 'ctx-matches', 'ctx-ladder', 'ctx-tournaments', 'ctx-rules']);
+
+    // A page the revamp has not drawn yet keeps the header's row 2 with the game's links (the match list of a game).
+    shellOpen($page, route('matches.index', ['game' => 'rocket-league'], false), $problems);
+    expect($page->evaluate($state)['game'])->toBe('rocket-league');
 
     expect($problems)->toBe([]);
 });
 
-test('the hub with 8 and 12 games (a test-only registry): 8 fit without scrolling, 12 scroll under a filter row that stays, at 1440 and 375 px', function () {
+test('the games menu with 8 and 13 games (a test-only registry): from 13 a search and kind chips that stay while the list scrolls, at 1440 and 375 px', function () {
     $admin = shellAdmin();
     $problems = [];
     $sizes = [];
 
-    // Five: the real registry (chess, Rocket League, two EA Sports FC, Age of Empires II).
-    foreach ([5, 8, 12] as $count) {
+    foreach ([8, 13] as $count) {
         // FakeGame::registry() builds on the bound registry: the real one each time, not the last fake.
         app()->forgetInstance(GameRegistry::class);
         app()->instance(GameRegistry::class, FakeGame::registry($count));
@@ -255,21 +173,35 @@ test('the hub with 8 and 12 games (a test-only registry): 8 fit without scrollin
         foreach ([1440 => 900, 375 => 667] as $width => $height) {
             $page = shellPage($admin, $width, $height);
             shellOpen($page, '/rules', $problems);
-            $page->locator($width === 1440 ? '[data-test=games-menu]' : '[data-test=mobile-games-menu]')->click();
+            $page->locator($width === 1440 ? '[data-test=games-menu]' : '[data-test=tab-games]')->click();
             BrowserWait::until($page, '() => document.getElementById("game-hub").checkVisibility()', 5_000);
             $page->evaluate(SHELL_SETTLE);
             $m = $page->evaluate(HUB_MEASURE);
-            $m['tiles'] = $page->evaluate('() => document.querySelectorAll("#game-hub [data-test^=hub-game-]").length');
+            $m['filter'] = $page->evaluate('() => !!document.getElementById("hub-filter")');
             $m['tabbarTop'] = $page->evaluate('() => Math.round(document.querySelector("[data-test=tab-bar]").getBoundingClientRect().top)');
-            expect($m['tiles'])->toBe($count)
+            expect($m['rows'])->toBe($count)
+                ->and($m['filter'])->toBe($count >= 13)
                 ->and($m['bottom'])->toBeLessThanOrEqual($width === 375 ? $m['tabbarTop'] : $height);
             shellShot($page, "shell-admin-{$width}-hub-{$count}games");
 
-            // Scrolled to its end, the list leaves the filter row where it was.
-            if ($m['scrollHeight'] > $m['clientHeight']) {
-                $page->evaluate('() => { const list = document.querySelector("#game-hub [x-ref=hubTiles]"); list.scrollTop = list.scrollHeight; }');
-                $m['filterTopScrolled'] = $page->evaluate('() => Math.round(document.getElementById("hub-filter").getBoundingClientRect().top)');
-                expect($m['filterTopScrolled'])->toBe($m['filterTop']);
+            if ($count >= 13) {
+                // The search narrows the rows, a kind chip too, and nothing found says so.
+                $page->locator('#hub-filter')->fill('rock');
+                BrowserWait::until($page, '() => [...document.querySelectorAll("#game-hub [data-hub-game]")].filter((el) => el.checkVisibility()).length === 1', 5_000);
+                $page->locator('#hub-filter')->fill('zzz');
+                BrowserWait::until($page, '() => document.querySelector("[data-test=hub-empty]").checkVisibility()', 5_000);
+                $page->locator('#hub-filter')->fill('');
+                $page->locator('[data-test=hub-kind-series]')->click();
+                BrowserWait::until($page, '() => document.querySelector("[data-test=hub-kind-series]").getAttribute("aria-pressed") === "true"', 5_000);
+                // x-show settles after the pressed state: wait for the rows themselves.
+                BrowserWait::until($page, '() => { const shown = [...document.querySelectorAll("#game-hub [data-hub-game]")].filter((el) => el.checkVisibility()).map((el) => el.dataset.hubGame); return shown.includes("rocket-league") && ! shown.includes("chess"); }', 5_000);
+
+                // Scrolled to its end, the list leaves the filter row where it was.
+                if ($m['scrollHeight'] > $m['clientHeight']) {
+                    $top = $page->evaluate('() => Math.round(document.getElementById("hub-filter").getBoundingClientRect().top)');
+                    $page->evaluate('() => { const list = document.querySelector("#game-hub [x-ref=hubTiles]"); list.scrollTop = list.scrollHeight; }');
+                    expect($page->evaluate('() => Math.round(document.getElementById("hub-filter").getBoundingClientRect().top)'))->toBe($top);
+                }
             }
             $sizes["{$count}@{$width}"] = $m;
         }
@@ -277,14 +209,10 @@ test('the hub with 8 and 12 games (a test-only registry): 8 fit without scrollin
 
     app()->forgetInstance(GameRegistry::class);
     fwrite(STDERR, "\n[shell-hub] ".json_encode($sizes));
-
-    expect($sizes['8@1440']['scrollHeight'])->toBeLessThanOrEqual($sizes['8@1440']['clientHeight'])
-        ->and($sizes['12@1440']['scrollHeight'])->toBeGreaterThan($sizes['12@1440']['clientHeight'])
-        ->and($sizes['12@375']['scrollHeight'])->toBeGreaterThan($sizes['12@375']['clientHeight'])
-        ->and($problems)->toBe([]);
+    expect($problems)->toBe([]);
 });
 
-test('on a phone: game chips, the tab bar, the More sheet and the hub sheet; the match dock sits above the tab bar; a guest sees "Log in" whole', function () {
+test('on a phone: the tab bar, the More sheet and the hub sheet; the match dock sits above the tab bar; a guest sees "Log in" whole', function () {
     $player = shellPlayer();
     $problems = [];
 
@@ -303,26 +231,27 @@ test('on a phone: game chips, the tab bar, the More sheet and the hub sheet; the
     BrowserWait::until($guest, '() => document.getElementById("more-sheet").checkVisibility()', 5_000);
     shellShot($guest, 'shell-guest-375-more');
 
-    // "New here?": dismissed, it stays away on the next page.
+    // "New here?" (not on home and login, which carry their own way in): dismissed, it stays away on the next page.
     $guest->locator(':focus')->press('Escape');
     BrowserWait::until($guest, '() => !document.getElementById("more-sheet").checkVisibility() && document.activeElement?.dataset.test === "tab-more"', 5_000);
-    $guest->locator('[data-test=first-steps-dismiss]')->click();
+    expect($guest->evaluate('() => !!document.querySelector("[data-test=first-steps]")'))->toBeFalse();
     shellOpen($guest, '/rules', $problems);
+    $guest->locator('[data-test=first-steps-dismiss]')->click();
+    shellOpen($guest, '/clans', $problems);
     expect($guest->evaluate('() => document.querySelector("[data-test=first-steps]").checkVisibility()'))->toBeFalse();
 
     $page = shellPage($player, 375, 667);
     shellOpen($page, route('games.rocket-league', absolute: false), $problems);
-    $rects = '() => { const r = (s) => { const el = document.querySelector(s); if (!el || !el.checkVisibility()) return null; const b = el.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom), Math.round(b.left), Math.round(b.right)]; }; return { dock: r("[data-test=dock-mobile-bar]"), tabbar: r("[data-test=tab-bar]"), chip: r("#game-chips [aria-current]"), chips: r("#game-chips"), tabs: [...document.querySelectorAll("[data-test=tab-bar] .tab")].map((t) => t.textContent.trim() + " " + Math.round(t.getBoundingClientRect().height)) }; }';
+    $rects = '() => { const r = (s) => { const el = document.querySelector(s); if (!el || !el.checkVisibility()) return null; const b = el.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom), Math.round(b.left), Math.round(b.right)]; }; return { dock: r("[data-test=dock-mobile-bar]"), tabbar: r("[data-test=tab-bar]"), tabs: [...document.querySelectorAll("[data-test=tab-bar] .rv-pb-item")].map((t) => t.textContent.trim().replace(/\\s+/g, " ") + " " + Math.round(t.getBoundingClientRect().height)) }; }';
     $m = $page->evaluate($rects);
     fwrite(STDERR, "\n[shell-mobile] player 375x667 ".json_encode($m));
 
-    // shellPlayer() has an accepted series, so the More tab carries its screen-reader hint (the count of upcoming matches, 93653e8a).
-    expect($m['tabs'])->toBe(['Play 63', 'Matches 63', 'Ladder 63', 'Tournaments 63', 'More, 1 upcoming match or event 63'])
-        ->and($m['dock'])->not->toBeNull()
-        ->and($m['dock'][1])->toBeLessThanOrEqual($m['tabbar'][0] - 8)
-        // The active game's chip is inside the row's visible part.
-        ->and($m['chip'][2])->toBeGreaterThanOrEqual(0)
-        ->and($m['chip'][3])->toBeLessThanOrEqual(375);
+    // The same five places on every page (Header.dc.html "Handy"); the game's own pages are in the More sheet.
+    expect(array_map(fn (string $tab): string => preg_replace('/\s*\d+$/', '', preg_replace('/ \d+ (\d+)$/', ' $1', $tab)), $m['tabs']))->toBe(['Game list', 'Tournaments', 'Mempool', 'Actions', 'You'])
+        ->and(array_map(fn (string $tab): int => (int) substr(strrchr($tab, ' '), 1), $m['tabs']))->each->toBeGreaterThanOrEqual(44)
+        // A lobby floats nothing above the bar (rule R3, its ways to play stay free): the tab bar's "Aktionen" opens the dock.
+        ->and($m['dock'])->toBeNull()
+        ->and($page->evaluate('() => !!document.querySelector("#more-sheet [data-test=more-game]")'))->toBeTrue();
     shellShot($page, 'shell-player-375-rocket-league');
 
     $page->locator('[data-test=tab-more]')->click();
@@ -338,14 +267,14 @@ test('on a phone: game chips, the tab bar, the More sheet and the hub sheet; the
     $page->locator(':focus')->press('Escape');
     BrowserWait::until($page, '() => !document.getElementById("more-sheet").checkVisibility()', 5_000);
 
-    $page->locator('[data-test=mobile-games-menu]')->click();
+    $page->locator('[data-test=tab-games]')->click();
     BrowserWait::until($page, '() => document.getElementById("game-hub").checkVisibility()', 5_000);
     shellShot($page, 'shell-player-375-hub');
 
     expect($problems)->toBe([]);
 });
 
-test('/play lists every game for a guest and a player, your games first', function () {
+test('/play lists every game for a guest and a player, in the registry\'s order (rule R19)', function () {
     $player = shellPlayer();
     $problems = [];
 
@@ -358,9 +287,7 @@ test('/play lists every game for a guest and a player, your games first', functi
             expect($m['games'])->toHaveCount(count(app(GameRegistry::class)->all()))
                 ->and($m['login'])->toBe($role === 'guest')
                 ->and($m['widths'][0])->toBeLessThanOrEqual($m['widths'][1]);
-            if ($role === 'player') {
-                expect(array_slice($m['games'], 0, 2))->toBe(['rocket-league', 'chess']);
-            }
+            expect(array_slice($m['games'], 0, 2))->toBe(['chess', 'rocket-league']);
             shellShot($page, "shell-{$role}-{$width}-play");
         }
     }

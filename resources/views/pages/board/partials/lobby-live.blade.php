@@ -1,7 +1,7 @@
 {{--
     "Live now" in a board game's lobby, as in the chess lobby
     (pages/chess/partials/lobby-live): the running blitz boards of this board
-    game with both players' ratings, then who is online (presence channel
+    game, then its running cup games, with both players' ratings, then who is online (presence channel
     `online`, components/lobby/online-now) with "Looking to play" for this
     board game and an invite for each player who looks for it.
 --}}
@@ -10,10 +10,10 @@
     $liveRatings = $this->liveRatings;
 @endphp
 
-<section aria-labelledby="live-h" class="flex flex-col gap-4 rounded-lg bg-card px-4 py-4 lg:col-span-5 lg:px-5 xl:max-2xl:col-span-7" data-test="lobby-live">
+<section aria-labelledby="live-h" class="gp-panel flex flex-col gap-4 px-4 py-4" data-test="lobby-live">
     <div class="flex flex-col gap-2" data-test="now-playing">
         <span class="flex items-baseline justify-between gap-3">
-            <h2 id="live-h" class="m-0 flex items-center gap-2 text-[15px] font-bold"><span @class(['size-2 rounded-full', 'animate-live bg-btc' => $liveGames->isNotEmpty(), 'bg-edge' => $liveGames->isEmpty()]) aria-hidden="true"></span>{{ __('Live now') }} <b class="text-ink-2" data-test="live-count">{{ $this->liveCount }}</b></h2>
+            <h2 id="live-h" class="gp-h flex items-center gap-2"><span @class(['size-2 rounded-full', 'animate-live bg-btc' => $liveGames->isNotEmpty(), 'bg-edge' => $liveGames->isEmpty()]) aria-hidden="true"></span>{{ __('Live now') }} <b class="text-ink-2" data-test="live-count">{{ $this->liveCount }}</b></h2>
             <a href="{{ route('matches.index', ['game' => $slug]) }}" class="inline-flex min-h-11 items-center text-xs text-ink lg:min-h-6" data-test="all-matches">{{ __('All matches') }}</a>
         </span>
         @if ($liveGames->isEmpty())
@@ -34,7 +34,8 @@
                             </span>
                             <span class="flex flex-col items-end gap-1 text-xs text-ink-2">
                                 <span class="inline-flex items-center gap-1.5 text-ink"><x-icon name="eye" :size="14" />{{ __('Watch') }}</span>
-                                <span>{{ __('move :n', ['n' => intdiv($live->ply, 2) + 1]) }}</span>
+                                {{-- A cup's game plays one move a day: the row says so beside its move. --}}
+                                <span>@if ($live->tournament_match_id !== null)<span class="text-btc" data-test="live-game-cup">{{ __('Cup game') }}</span> · @endif{{ __('move :n', ['n' => intdiv($live->ply, 2) + 1]) }}</span>
                             </span>
                         </a>
                     </li>
@@ -43,7 +44,8 @@
         @endif
     </div>
 
-    {{-- Correspondence only: a row's action is "Challenge", the correspondence page with that player picked (P3). --}}
+    {{-- Correspondence only: a row's action is "Challenge", the correspondence page with that player picked (P3). With live modes
+         (Blockli) "Invite" plays the live mode the tiles opened (Alpine liveMode). --}}
     <x-lobby.online-now :user="$user" :looking-key="$slug.'/'.$this->lobbyMode" :looking-tag="__('looking: :game', ['game' => $name])" :can-invite="! $active" :show-elo="false"
-                        :challenge-url="$this->lobbyMode === 'correspondence' ? route('board.correspondence', $slug) : null" />
+                        :challenge-url="app(\App\Games\GameRegistry::class)->mode($slug, 'correspondence') !== null ? route('board.correspondence', $slug) : null" :invite-mode="$this->liveModes !== [] ? 'liveMode' : null" />
 </section>

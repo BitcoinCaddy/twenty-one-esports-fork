@@ -1,11 +1,14 @@
 <?php
 
+use App\Enums\BoardGameStatus;
 use App\Enums\TournamentFormat;
 use App\Enums\TournamentResultsMode;
 use App\Enums\TournamentStatus;
 use App\Models\Admin;
+use App\Models\BoardGame;
 use App\Models\SeriesMatch;
 use App\Models\Tournament;
+use App\Models\TournamentMatch;
 use App\Models\TournamentParticipant;
 use App\Models\User;
 use App\Support\Series\SeriesService;
@@ -18,6 +21,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Pest\Browser\Playwright\Page;
 use Pest\Browser\Support\ComputeUrl;
+use Tests\Support\BlockliOn;
 use Tests\Support\BrowserConsole;
 use Tests\Support\BrowserLogin;
 use Tests\Support\BrowserWait;
@@ -349,3 +353,144 @@ function liveStates2(Tournament $tournament): array
 
     return [$series->refresh()];
 }
+
+test('the matrix shows every pairing of a group with its light, the follow-up list and the counts, at 390 to 1920 as an admin in German', function () {
+    // User 2026-10-15: "Eine Matrix aller Spiele … mit Ampel-System, wo was steht und wo nachhak-Bedarf besteht".
+    BlockliOn::play();
+    $admin = User::factory()->create(['locale' => 'de']);
+    Admin::query()->create(['pubkey' => $admin->pubkey]);
+    $tournament = Tournament::factory()->create([
+        'game' => 'blockli', 'mode' => 'correspondence', 'format' => TournamentFormat::RoundRobin, 'name' => 'Blockli Matrix Cup',
+        'options' => FormatOptions::fromArray([], GameProfile::for('blockli', 'correspondence'))->toArray(),
+        'capacity' => 5, 'results_mode' => TournamentResultsMode::Players, 'status' => TournamentStatus::Running, 'slug' => 'blockli-matrix-cup',
+    ]);
+    foreach (['Anna', 'Bert der Allerlängste Name Im Ganzen Cup', 'Cleo', 'DerCaddy', 'Eva'] as $index => $name) {
+        $user = User::factory()->create();
+        TournamentParticipant::query()->create(['tournament_id' => $tournament->id, 'user_id' => $user->id, 'name' => $name, 'rating' => 1500 - $index, 'seed' => $index + 1, 'members' => [$user->id]]);
+    }
+    app(TournamentBrackets::class)->generate($tournament, str_repeat('ab', 32));
+    app(TournamentRunner::class)->sync($tournament);
+    // One game without a first move for seven hours: red.
+    BoardGame::query()->where('status', BoardGameStatus::Active)->orderBy('id')->firstOrFail()->forceFill(['created_at' => now()->subHours(7)])->save();
+    $url = ComputeUrl::from(route('tournaments.live', $tournament, false));
+    $probe = '() => { const m = document.querySelector("[data-test=live-matrix]"); m.scrollIntoView(); const cells = [...m.querySelectorAll("[data-test=matrix-cell]")]; const scroll = m.querySelector("[data-test=matrix-scroll]"); const tiles = [...m.querySelectorAll("[data-test=matrix-tile]")]; const words = [...m.querySelectorAll("th, li, a, span")].filter((e) => e.children.length === 0 && !e.classList.contains("sr-only") && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== "ellipsis").map((e) => e.innerText.slice(0, 30)); return { cells: cells.length, red: cells.filter((c) => c.dataset.state === "red").length, minH: Math.min(...cells.map((c) => Math.round(c.getBoundingClientRect().height))), minW: Math.min(...cells.map((c) => Math.round(c.getBoundingClientRect().width))), counts: [...m.querySelectorAll("[data-test=matrix-count]")].map((c) => c.innerText.trim().replace(/\\s+/g, " ")), tiles: tiles.map((t) => t.innerText.trim().replace(/\\s+/g, " ")), tileMinH: Math.min(...tiles.map((t) => Math.round(t.getBoundingClientRect().height))), tileMinW: Math.min(...tiles.map((t) => Math.round(t.getBoundingClientRect().width))), firstTile: tiles[0]?.dataset.state, timed: cells.filter((c) => /^\\d+(m|h\\d*)/.test(c.innerText.trim())).length, toMove: cells.filter((c) => c.hasAttribute("data-to-move")).length, clockH: Math.round(m.querySelector("[data-test=matrix-clock]").getBoundingClientRect().height), squeezed: [...m.querySelectorAll("[data-test=matrix-count], [data-test=matrix-legend] span")].filter((e) => { const r = e.getBoundingClientRect(); return r.width < 240 && r.height > 60 && e.innerText.trim().split(/\\s+/).length > 6; }).length, scroll: scroll.scrollWidth - scroll.clientWidth, tableW: Math.round(scroll.querySelector("table").getBoundingClientRect().width), overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, spill: words, wide: [...document.querySelectorAll("body *")].filter((e) => { const r = e.getBoundingClientRect(); if (r.right <= innerWidth + 1 || r.width === 0) return false; for (let p = e.parentElement; p; p = p.parentElement) { const o = getComputedStyle(p).overflowX; if (o === "auto" || o === "scroll" || o === "hidden" || o === "clip") return false; } return true; }).slice(0, 6).map((e) => (e.dataset.test || e.tagName) + ":" + Math.round(e.getBoundingClientRect().right) + ":" + (e.className.baseVal ?? e.className).slice(0, 60)), top: Math.round(m.getBoundingClientRect().top + scrollY), without: (() => { m.style.display = "none"; const o = document.documentElement.scrollWidth - document.documentElement.clientWidth; m.style.display = ""; return o; })(), widest: (() => { let best = null; for (const e of document.querySelectorAll("body *")) { const r = e.getBoundingClientRect(); if (r.width && (!best || r.right > best[1])) best = [(e.dataset.test || e.tagName) + "." + String(e.className.baseVal ?? e.className).slice(0, 50), Math.round(r.right)]; } return best; })() }; }';
+
+    $webpage = visit(BrowserLogin::url($admin));
+    $page = $webpage->page();
+    $page->context()->addInitScript(BrowserConsole::COLLECTOR);
+
+    foreach ([[390, 844], [1024, 768], [1440, 900], [1920, 1080]] as [$width, $height]) {
+        $page->setViewportSize($width, $height);
+        $page->goto($url);
+        BrowserWait::until($page, '() => !!document.querySelector("[data-test=live-matrix]")', 10_000);
+        $m = $page->evaluate($probe);
+        fwrite(STDERR, PHP_EOL."[matrix {$width}] ".json_encode($m, JSON_UNESCAPED_UNICODE).PHP_EOL);
+
+        expect($m['cells'])->toBe(20)
+            ->and($m['red'])->toBe(2)
+            ->and($m['minH'])->toBeGreaterThanOrEqual(44)
+            ->and($m['minW'])->toBeGreaterThanOrEqual(44)
+            ->and($m['counts'][0])->toBe('1 Kritisch')
+            // The red pairing first, filled up to four with the next deadlines; every cell under way shows its time left, one dot per game.
+            ->and($m['tiles'])->toHaveCount(4)
+            ->and($m['firstTile'])->toBe('red')
+            ->and($m['tileMinH'])->toBeGreaterThanOrEqual(44)
+            ->and($m['timed'])->toBe(20)
+            ->and($m['toMove'])->toBe(10)
+            // The tiles never push the tables down by more than two rows' worth.
+            ->and($m['clockH'])->toBeLessThanOrEqual(180, "{$width}: deadline tiles too tall")
+            ->and($m['squeezed'])->toBe(0, "{$width}: squeezed follow-up row")
+            ->and($m['spill'])->toBe([], "{$width}: spilled words")
+            ->and($m['overflow'])->toBeLessThanOrEqual(0, "{$width}: page scrolls sideways")
+            ->and($page->evaluate('() => window.__errors'))->toBe([], "{$width}: console")
+            ->and($page->evaluate(BrowserConsole::BAD_RESPONSES))->toBe([], "{$width}: responses");
+    }
+});
+
+test('the no-show counter on the live page stays inside its cards at 390 and 1440 px in German; clean console (user, 2026-10-25)', function () {
+    config(['esports.tournaments.auto_disqualify_noshows' => 2]);
+    $admin = User::factory()->create(['name' => 'satsjaeger', 'locale' => 'de']);
+    Admin::query()->create(['pubkey' => $admin->pubkey]);
+    $tournament = runningChess(TournamentFormat::Swiss, 8, TournamentResultsMode::Players);
+    $matches = TournamentMatch::query()->where('tournament_id', $tournament->id)->with('slots.participant')->orderBy('id')->take(3)->get();
+    foreach ($matches as $match) {
+        $match->forceFill(['result' => ['winner' => 0, 'games_won' => [1, 0], 'points' => [], 'forfeit' => true, 'label' => 'forfeit', 'by' => 'players'], 'status' => 'done'])->save();
+    }
+    $matches[0]->slots->firstWhere('slot', 1)->participant->forceFill(['name' => 'Ein sehr langer Spielername mit vierzig Zeichen'])->save();
+    $matches[2]->slots->firstWhere('slot', 1)->participant->forceFill(['disqualified_at' => now()])->save();
+
+    $webpage = visit(BrowserLogin::url($admin));
+    $page = $webpage->page();
+    $page->context()->addInitScript(BrowserConsole::COLLECTOR);
+    $measured = [];
+
+    foreach ([[390, 844], [1440, 900]] as [$width, $height]) {
+        $page->setViewportSize($width, $height);
+        $page->goto(ComputeUrl::from(route('tournaments.live', $tournament)));
+        BrowserWait::until($page, '() => document.querySelector("[data-test=live-noshows]") !== null && document.readyState === "complete"', 10_000);
+        $probe = $page->evaluate('() => ({
+            scroll: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
+            cards: [...document.querySelectorAll("[data-test=live-noshow]")].map((card) => { const r = card.getBoundingClientRect(), n = card.querySelector("[data-test=live-noshow-count]").getBoundingClientRect(), name = card.querySelector("[data-test=live-noshow-name]");
+                return { w: Math.round(r.width), h: Math.round(r.height), left: Math.round(r.left), right: Math.round(r.right), countH: Math.round(n.height), countInside: n.right <= r.right && n.left >= r.left, nameW: Math.round(name.getBoundingClientRect().width), text: card.innerText }; }),
+            top: Math.round(document.querySelector("[data-test=live-noshows]").getBoundingClientRect().top + scrollY),
+        })');
+        tournamentLiveShot($page, "live-noshows-{$width}");
+        $measured[$width] = array_map(fn (array $card): array => array_diff_key($card, ['text' => 1]), $probe['cards']) + ['top' => $probe['top']];
+
+        expect($probe['cards'])->toHaveCount(3)
+            ->and($probe['scroll'][0])->toBeLessThanOrEqual($probe['scroll'][1])
+            ->and(array_filter($probe['cards'], fn (array $card): bool => ! $card['countInside'] || $card['right'] > $width || $card['nameW'] <= 0))->toBe([])
+            ->and(min(array_column($probe['cards'], 'countH')))->toBeGreaterThanOrEqual(36)
+            ->and(implode("\n", array_column($probe['cards'], 'text')))->toContain('Nächster No-Show disqualifiziert')->toContain('Disqualifiziert');
+        $webpage->assertNoJavaScriptErrors();
+    }
+
+    expect($page->evaluate('() => window.__errors'))->toBe([])
+        ->and($page->evaluate(BrowserConsole::BAD_RESPONSES))->toBe([]);
+
+    // Positive control: a thrown error reaches the collector.
+    $page->evaluate('() => { setTimeout(() => { throw new Error("positive control"); }); }');
+    BrowserWait::until($page, '() => window.__errors.length >= 1', 10_000);
+    expect(implode("\n", $page->evaluate('() => window.__errors')))->toContain('positive control');
+
+    fwrite(STDERR, "\n[noshows] ".json_encode($measured)."\n");
+});
+
+test('a disqualified entry\'s row stays inside the standings table at 390 and 1440 px; clean console (user, 2026-10-25)', function () {
+    $tournament = runningChess(TournamentFormat::Swiss, 8, TournamentResultsMode::Players);
+    $tournament->forceFill(['published_at' => now()])->save();
+    TournamentParticipant::query()->where('tournament_id', $tournament->id)->orderBy('seed')->firstOrFail()
+        ->forceFill(['disqualified_at' => now(), 'name' => 'Ein sehr langer Spielername mit vierzig Zeichen'])->save();
+    $viewer = User::factory()->create(['locale' => 'de']);
+
+    $webpage = visit(BrowserLogin::url($viewer));
+    $page = $webpage->page();
+    $page->context()->addInitScript(BrowserConsole::COLLECTOR);
+    $measured = [];
+
+    foreach ([[390, 844], [1440, 900]] as [$width, $height]) {
+        $page->setViewportSize($width, $height);
+        $page->goto(ComputeUrl::from(route('tournaments.show', $tournament)));
+        BrowserWait::until($page, '() => document.querySelector("[data-test=standings-out]") !== null && document.readyState === "complete"', 10_000);
+        $probe = $page->evaluate('() => { const tag = document.querySelector("[data-test=standings-out]"), row = tag.closest("tr"), table = row.closest("table"), box = (el) => el.getBoundingClientRect();
+            return { scroll: [document.documentElement.scrollWidth, document.documentElement.clientWidth], tag: Math.round(box(tag).width), tagRight: Math.round(box(tag).right), rowRight: Math.round(box(row).right), tableRight: Math.round(box(table).right), last: row === table.querySelector("tbody tr:last-child"), text: row.innerText }; }');
+        $page->evaluate('() => document.querySelector("[data-test=standings-out]").scrollIntoView({ block: "center" })');
+        tournamentLiveShot($page, "standings-out-{$width}");
+        $measured[$width] = array_diff_key($probe, ['text' => 1]);
+
+        expect($probe['last'])->toBeTrue()
+            ->and($probe['scroll'][0])->toBeLessThanOrEqual($probe['scroll'][1])
+            ->and($probe['tagRight'])->toBeLessThanOrEqual($probe['tableRight'])
+            ->and($probe['tableRight'])->toBeLessThanOrEqual($width)
+            ->and($probe['tag'])->toBeGreaterThan(20)
+            ->and($probe['text'])->toContain($width < 640 ? 'DQ' : 'Disqualifiziert');
+        $webpage->assertNoJavaScriptErrors();
+    }
+
+    expect($page->evaluate('() => window.__errors'))->toBe([])->and($page->evaluate(BrowserConsole::BAD_RESPONSES))->toBe([]);
+    $page->evaluate('() => { setTimeout(() => { throw new Error("positive control"); }); }');
+    BrowserWait::until($page, '() => window.__errors.length >= 1', 10_000);
+    expect(implode("\n", $page->evaluate('() => window.__errors')))->toContain('positive control');
+
+    fwrite(STDERR, "\n[standings-out] ".json_encode($measured)."\n");
+});

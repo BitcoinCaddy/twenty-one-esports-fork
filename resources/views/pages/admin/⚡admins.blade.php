@@ -104,6 +104,10 @@ new #[Title('Admins')] #[Layout('layouts::app', ['section' => 'admin'])] class e
 @php($me = auth()->user()?->pubkey)
 
 <x-admin.page active="admins" :title="__('Admins')" :lead="__('Admins decide disputes, send payouts and release seasons. Board members are always admins.')" data-test="admin-admins">
+    <x-slot:readout>
+        <span class="flex items-baseline gap-2"><span class="rv-m">{{ __('Board') }}</span><span class="rv-num text-base text-ink">{{ count($this->board) }}</span></span><span class="flex items-baseline gap-2"><span class="rv-m">{{ __('added here') }}</span><span class="rv-num text-base text-ink" data-test="readout-value">{{ $this->admins->count() }}</span></span>
+    </x-slot:readout>
+
     <x-admin.panel :title="__('Board')" :meta="__('from the configuration, not editable here')" flush>
         <ul class="m-0 flex list-none flex-col p-0">
             @foreach (\App\Support\Board::pubkeys() as $pubkey)
@@ -117,7 +121,7 @@ new #[Title('Admins')] #[Layout('layouts::app', ['section' => 'admin'])] class e
         <form wire:submit="add" class="flex flex-col gap-1.5">
             <span class="flex flex-wrap items-end gap-2">
                 <x-player-picker id="admin-key" wire:model="key" allow-npub :label="__('Player or npub')" :exclude="$this->adminUserIds" class="min-w-0 grow basis-[16rem] lg:max-w-[560px]" />
-                <x-button type="submit" variant="quiet">{{ __('Add admin') }}</x-button>
+                <x-button type="submit" data-test="admin-add">{{ __('Add admin') }}</x-button>
             </span>
             @error('key')<span class="text-xs text-loss" role="alert" data-test="admin-key-error">{{ $message }}</span>@enderror
         </form>

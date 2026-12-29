@@ -195,7 +195,7 @@ new class extends Component {
     $leagueKey = LeagueKey::fromConfig() !== null;
     $zone = PreSeason::timezoneFor(auth()->user());
     $sats = fn (int $value): string => PreSeason::formatSats($value);
-    $date = fn ($at): string => CarbonImmutable::instance($at)->setTimezone($zone)->locale(app()->getLocale())->translatedFormat('D j M Y, H:i');
+    $date = fn ($at): string => \App\Support\Formats::date(CarbonImmutable::instance($at), true, $zone);
     $payouts = $this->payouts;
     $pending = $payouts->where('status', PayoutStatus::Pending);
     $claimEnds = SeasonSettlement::claimEndsAt($season);
@@ -234,6 +234,8 @@ new class extends Component {
             </div>
         @endforeach
     </div>
+    {{-- What no block mined (`season-chain-v2`: rounding, a game that closed, the season's end): shown, never paid out. --}}
+    <p class="m-0 text-[13px] text-ink-2" data-test="settlement-rest">{{ __('Rest of the supply that no block mined: :sats sats. It is paid to nobody and stays in the league reserve.', ['sats' => PreSeason::formatSats($review['rest'])]) }}</p>
 
     @if (! $approved)
         <div class="relative overflow-x-auto">
@@ -256,7 +258,7 @@ new class extends Component {
                                 @if ($row['heights'] === [])
                                     {{ $row['blocks'] }}
                                 @else
-                                    <details><summary class="cursor-pointer">{{ $row['blocks'] }}</summary><span class="text-xs text-ink-2">{{ collect($row['heights'])->map(fn ($h) => '#'.$h)->implode(' ') }}</span></details>
+                                    <details wire:ignore.self><summary class="cursor-pointer">{{ $row['blocks'] }}</summary><span class="text-xs text-ink-2">{{ collect($row['heights'])->map(fn ($h) => '#'.$h)->implode(' ') }}</span></details>
                                 @endif
                             </td>
                             <td class="py-2.5 pr-3 text-right whitespace-nowrap">{{ $sats($row['mined']) }}</td>

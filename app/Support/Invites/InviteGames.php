@@ -36,8 +36,8 @@ use App\Support\Stacker\StackerRuns;
  */
 final class InviteGames
 {
-    /** The board game modes a link can start, in the order offered (correspondence first, as daily chess). */
-    public const BOARD_MODES = [BoardGame::CORRESPONDENCE, 'blitz'];
+    /** The board game modes a link can start, in the order offered (correspondence first, as daily chess; then rapid and blitz, as chess's links). */
+    public const BOARD_MODES = [BoardGame::CORRESPONDENCE, 'rapid', 'blitz'];
 
     /** The chess link modes, in the order offered (the module made daily links before the picker; rapid before blitz, plan "Schach Rapid und Clan"). */
     public const CHESS_MODES = ['daily', 'rapid', 'blitz'];
@@ -78,6 +78,39 @@ final class InviteGames
         }
 
         return $games;
+    }
+
+    /**
+     * The games as the picker lists them: a group of games (Go's sizes) is one entry under the group's name, its home;
+     * the panel of the picked game offers the other members (members()).
+     *
+     * @return array<string, InviteGame>
+     */
+    public function listed(): array
+    {
+        $games = $this->all();
+        $listed = [];
+
+        foreach ($games as $slug => $game) {
+            // The first member that takes invites stands for its group.
+            $entry = $this->members($slug)[0] ?? $slug;
+
+            if ($entry === $slug) {
+                $listed[$slug] = [...$game, 'name' => GameNames::listed($slug)];
+            }
+        }
+
+        return $listed;
+    }
+
+    /**
+     * The games of this game's group a player can invite to, in registry order; the game alone when it has no group.
+     *
+     * @return list<string>
+     */
+    public function members(string $slug): array
+    {
+        return array_values(array_intersect($this->registry->covered($slug), array_keys($this->all())));
     }
 
     /** @return InviteGame|null */

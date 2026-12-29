@@ -43,12 +43,16 @@
             <template x-for="m in visible" :key="m.id">
                 <li class="flex max-w-[85%] flex-col gap-1 rounded-md px-3 py-2" :class="[m.from === 'me' ? 'self-end bg-btc-press' : 'self-start bg-well', m.manager ? 'shadow-[inset_0_0_0_1px_var(--color-btc)]' : '']" :data-from="m.from" :data-manager="m.manager ? '1' : '0'">
                     <span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]" :class="m.from === 'me' ? 'text-btc-hi' : 'text-ink-2'">
-                        <span x-text="m.name + ', ' + time(m.at)"></span>
+                        <span><span x-text="m.name + ', '"></span><span class="whitespace-nowrap" x-text="time(m.at)"></span></span>
                         <span x-show="m.manager" class="inline-flex h-5 items-center gap-1 rounded-xs bg-btc-chip px-1.5 font-bold text-btc-hi" data-test="desk-direction"><x-icon name="shield-check" :size="12" /><span x-text="t.direction"></span></span>
+                        {{-- Written in another Nostr client into a slightly different group: shown, never lost, but marked. --}}
+                        <span x-show="m.otherRoom" class="inline-flex h-5 items-center rounded-xs bg-raised px-1.5 text-ink-3" data-test="desk-other-room" x-text="t.otherRoom"></span>
                     </span>
                     <span class="break-words" x-text="m.text"></span>
                 </li>
             </template>
+            {{-- Tagged for this desk by someone who is no member: hidden, never silently. --}}
+            <li x-show="hidden > 0" x-cloak class="self-center text-xs text-ink-3" data-test="desk-hidden" x-text="hidden === 1 ? t.hiddenOne : t.hiddenMany.replace(':count', hidden)"></li>
             <li x-show="status === 'live' && messages.length === 0" class="text-ink-3">{{ __('No messages yet. Ask the tournament direction anything.') }}</li>
             <li x-show="status === 'starting'" class="text-ink-3">{{ __('Connecting to the chat …') }}</li>
             <li x-show="status === 'needs-signer'" class="flex flex-col items-start gap-2 text-ink-2">
@@ -67,7 +71,7 @@
 
     <form x-show="status === 'live'" x-on:submit.prevent="send()" class="flex shrink-0 gap-2 border-t border-hairline px-4 pt-3 pb-4 lg:px-5" data-test="desk-form">
         <label for="deskchat" class="sr-only">{{ __('Message to the tournament desk') }}</label>
-        <input id="deskchat" x-ref="input" x-model="input" placeholder="{{ __('Message') }}" autocomplete="off" maxlength="500" class="h-11 min-w-0 grow rounded-lg border border-edge bg-ground px-3.5 text-sm text-ink placeholder:text-ink-3">
+        <input id="deskchat" x-ref="input" x-model="input" placeholder="{{ __('Message') }}" autocomplete="off" class="h-11 min-w-0 grow rounded-lg border border-edge bg-ground px-3.5 text-sm text-ink placeholder:text-ink-3">
         <button type="submit" aria-label="{{ __('Send message') }}" :disabled="sending" class="btn-w inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-line bg-well text-ink disabled:opacity-50" data-test="desk-send"><x-icon name="send" :size="16" /></button>
     </form>
 </section>

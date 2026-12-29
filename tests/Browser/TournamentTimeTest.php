@@ -138,7 +138,7 @@ function eveningStart(int $days): CarbonImmutable
     return CarbonImmutable::now(LeagueTime::zone())->addDays($days)->setTime(20, 0)->utc();
 }
 
-test('the when block sits above the fold at 375 and 1440 px in both languages, holds still, and its calendar file is UTC', function () {
+test('the when block names the start at 375 and 1440 px in both languages, the hero\'s data line above the fold, holds still, and its calendar file is UTC', function () {
     $tournament = openTournament(['name' => 'Einundzwanzig Fifa 2026', 'starts_at' => eveningStart(5),
         'description' => 'Sixteen seats, one evening, one final on the big screen. Bring your own controller.'], rocketLeague: true);
     $iso = $tournament->starts_at->utc()->format('Y-m-d\TH:i:s\Z');
@@ -169,14 +169,9 @@ test('the when block sits above the fold at 375 and 1440 px in both languages, h
                 ->and($state['startsIn'])->toMatch($locale === 'de' ? '/^startet in [45] T \d+ Std$/' : '/^starts in [45] d \d+ h$/')
                 ->and([$locale, $width, $state['overflow'], $state['shifts'], $state['errors'], $state['bad']])->toBe([$locale, $width, 0, [], [], []]);
 
-            if ($width >= 1024) {
-                // Above the fold, measured at the top of the page: the whole block, the time included.
-                expect($state['when']['bottom'])->toBeLessThanOrEqual($height);
-            } else {
-                // Below lg the call to action comes first, right under the name (user 2026-10-03: Sign up in the phone's first screen), and a game played in
-                // the player's own copy puts its "You need your own copy" box in front of the button. The block is the next thing after that card.
-                expect($state['when']['top'] - $state['cta']['bottom'])->toBeGreaterThanOrEqual(0)->toBeLessThanOrEqual(40);
-            }
+            // The start's own block sits with the tournament's rules (TournamentDetail.dc.html, P6 of plan "Refactor und
+            // Design-Revamp"); the hero's data line names the start above the fold.
+            expect($page->evaluate('() => { const r = document.querySelector("[data-test=tournament-format]").getBoundingClientRect(); return r.bottom <= innerHeight && r.top >= 0; }'))->toBeTrue();
 
             // The viewer's-time line appears exactly when the browser's zone runs on another offset at the start and is not one a privacy browser reports instead of the real one (P53, SPOOFED_ZONES).
             $differs = $page->evaluate('(at) => { const o = (z) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: z, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }).formatToParts(new Date(at)).map((x) => [x.type, x.value])); return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute) - at; }; const own = Intl.DateTimeFormat().resolvedOptions().timeZone; return !["UTC", "Etc/UTC", "Etc/GMT", "GMT", "Etc/Universal", "Etc/Zulu", "Universal", "Zulu", "Atlantic/Reykjavik"].includes(own) && o(own) !== o("Europe/Berlin"); }', $tournament->starts_at->getTimestampMs());
@@ -195,8 +190,9 @@ test('the when block sits above the fold at 375 and 1440 px in both languages, h
         ->and($ics['body'])->toContain('DTSTART:'.$tournament->starts_at->utc()->format('Ymd\THis\Z'));
 
     // Positive control of the shift probe: moving the zone chip once the fonts are in counts as a shift of this page.
-    $moved = $page->evaluate('async () => { await document.fonts.ready; await new Promise((r) => setTimeout(r, 200)); document.querySelector("[data-test=when-time]").style.paddingLeft = "40px"; await new Promise((r) => setTimeout(r, 300)); return window.__shifts; }');
-    expect($moved)->not->toBe([])->and($moved[0])->toContain('SPAN[when-zone]');
+    $moved = $page->evaluate('async () => { document.querySelector("[data-test=tournament-when]").scrollIntoView({ block: "center" }); await document.fonts.ready; await new Promise((r) => setTimeout(r, 400)); document.querySelector("[data-test=when-time]").style.paddingLeft = "40px"; await new Promise((r) => setTimeout(r, 300)); return window.__shifts; }');
+    // The block sits further down the page now: the shift lands on the row and the lines after it.
+    expect($moved)->not->toBe([])->and(implode(' | ', $moved))->toContain('[when-');
 
     // Positive control: a thrown error and a broken image reach the collector.
     $page->evaluate('() => { setTimeout(() => { throw new Error("positive control"); }); const img = new Image(); img.src = "/__missing-positive-control.png"; document.body.append(img); }');
@@ -217,16 +213,23 @@ test('the admin preview follows the typed start live, names MEZ or MESZ, refuses
     $page->context()->addInitScript(BrowserConsole::COLLECTOR);
     $measured = [];
 
-    foreach ([[375, 812], [1440, 900]] as [$width, $height]) {
+    foreach ([[375, 812], [1440, 900], [1920, 1080]] as [$width, $height]) {
         $page->setViewportSize($width, $height);
         $page->goto(ComputeUrl::from($url));
         BrowserWait::until($page, '() => document.querySelector("[data-test=edit-starts-at] [data-preview]") !== null && window.Alpine !== undefined', 10_000);
         $state = $page->evaluate(PREVIEW_STATE);
         $measured[$width] = [...$state['box'], 'tops' => $state['tops']];
 
-        // At 1440 name, start and sign-up close sit in one row: their inputs share one top edge.
-        if ($width === 1440) {
-            expect(array_unique($state['tops']))->toHaveCount(1);
+        // Order E (jury 2026-11-05): start and sign-up close stand in "When", near the top, side by side from 640 px of the
+        // admin column (1136 px at 1440, 1616 at 1920), each wide enough for its preview line (330 px, E1); on a phone one under
+        // the other. The name follows further down in "Name and description".
+        [$nameTop, $startTop, $closeTop] = $state['tops'];
+        if ($width === 375) {
+            expect($closeTop)->toBeGreaterThan($startTop)->and($nameTop)->toBeGreaterThan($closeTop);
+        } else {
+            expect($startTop)->toBe($closeTop)
+                ->and($nameTop)->toBeGreaterThan($startTop)
+                ->and($state['box']['width'])->toBeGreaterThanOrEqual(330);
         }
 
         // The browser's first frame is the server's, word for word.
@@ -236,6 +239,8 @@ test('the admin preview follows the typed start live, names MEZ or MESZ, refuses
             ->and($state['zone'])->toBe(LeagueTime::zoneLabel($state['value']))
             ->and([$width, $state['overflow'], $state['errors']])->toBe([$width, 0, []]);
     }
+
+    fwrite(STDERR, "\n[admin-preview] ".json_encode($measured)."\n");
 
     // Typing changes the preview without a round trip: count Livewire requests around it.
     $page->evaluate('() => { window.__requests = 0; const f = window.fetch; window.fetch = (...a) => { window.__requests++; return f(...a); }; }');
@@ -291,14 +296,15 @@ test('the admin preview follows the typed start live, names MEZ or MESZ, refuses
         ->and($german['zone'])->toBe('Zeitzone: Europa/Berlin (MEZ, UTC+1)')
         ->and($german['errors'])->toBe([]);
 
-    // The create page uses the same field: clean, lined up with the name, no overflow.
+    // The create page uses the same field: clean, no overflow, and in order E's "When" beside the time you have from 900 px
+    // of the admin column (1136 at 1440), under it on a phone; the name follows further down.
     foreach ([[375, 812], [1440, 900]] as [$width, $height]) {
         $page->setViewportSize($width, $height);
         $page->goto(ComputeUrl::from(route('admin.tournaments.create')));
         BrowserWait::until($page, '() => document.querySelector("[data-test=create-starts-at] [data-preview]") !== null && window.Alpine !== undefined', 10_000);
         timeShot($page, "admin-create-de-{$width}");
         $create = $page->evaluate('() => ({
-            tops: ["[data-test=tournament-name]", "[data-test=create-starts-at] input"].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().top)),
+            tops: ["[data-test=tournament-name]", "[data-test=create-starts-at]", "#win-l"].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().top + scrollY)),
             preview: document.querySelector("[data-test=create-starts-at] [data-preview]").innerText.trim(),
             overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
             errors: window.__errors,
@@ -307,9 +313,9 @@ test('the admin preview follows the typed start live, names MEZ or MESZ, refuses
         expect($create['preview'])->toStartWith('= ')->toContain(' UTC')
             ->and([$width, $create['overflow'], $create['errors']])->toBe([$width, 0, []]);
 
-        if ($width === 1440) {
-            expect(array_unique($create['tops']))->toHaveCount(1);
-        }
+        [$nameTop, $startTop, $windowTop] = $create['tops'];
+        expect($nameTop)->toBeGreaterThan(max($startTop, $windowTop));
+        $width === 1440 ? expect($windowTop)->toBe($startTop) : expect($windowTop)->toBeGreaterThan($startTop);
     }
 
     // Positive control on this page too.

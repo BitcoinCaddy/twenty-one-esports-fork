@@ -13,6 +13,7 @@ use App\Models\Tournament;
 use App\Models\TournamentMatch;
 use App\Models\TournamentStage;
 use App\Models\User;
+use App\Support\GameNames;
 use Illuminate\Support\Collection;
 
 /**
@@ -94,7 +95,7 @@ final class TournamentGameEnd
      * Turnierspiel handelt"): the tournament, its round, the game of a duel
      * ("Game 2 of 3") and what is at stake. Null when it is no tournament game.
      *
-     * @return array{tournament: string, round: string, step: string|null, stake: string, url: string, cup: bool}|null
+     * @return array{tournament: string, round: string, step: string|null, stake: string, url: string, cup: bool, tournamentId: int, games: list<array{n: int, href: string, text: string, current: bool, live: bool}>}|null
      */
     public static function banner(ChessGame|BoardGame|SeriesMatch $played): ?array
     {
@@ -112,13 +113,73 @@ final class TournamentGameEnd
         return [
             'tournament' => $tournament->title(),
             'round' => (string) __('Round :number', ['number' => $match->round->number]),
-            'step' => $pair->count() > 1 && $index !== false ? (string) __('Game :n of :total', ['n' => $index + 1, 'total' => $pair->count()]) : null,
+            'step' => $pair->count() > 1 && $index !== false ? (string) __('Game :n of :total', ['n' => $index + 1, 'total' => $pair->count()])
+                : self::legsStep($match, $tournament),
             'stake' => $cup ? (string) __('Cup game — counts for the tournament') : (string) __('Tournament game — counts for the tournament'),
             'url' => route('tournaments.show', $tournament),
             'cup' => $cup,
             // The tournament desk's button (TournamentDesk::for(), per viewer, in the banner component).
             'tournamentId' => $tournament->id,
+            // A combined tournament's chess game lists its pairing's games too (FormatOptions::$pairGame).
+            'games' => $played instanceof BoardGame || ($played instanceof ChessGame && $tournament->formatOptions()->pairGame !== null) ? self::pairingGames($match, $played) : [],
         ];
+    }
+
+    /**
+     * The other games of a board game's pairing, to switch between them on its page (DerCaddy 2026-10-30: from
+     * game 2 the first leg was only one way away, over the bracket): each game's number, its board, how it ended in
+     * words, and which one this is. Empty for a pairing of one game.
+     *
+     * @return list<array{n: int, href: string, text: string, current: bool, live: bool}>
+     */
+    private static function pairingGames(TournamentMatch $match, BoardGame|ChessGame $played): array
+    {
+        $first = $match->slots->firstWhere('slot', 0)?->participant;
+
+        // A combined tournament (FormatOptions::$pairGame): each game names its game, "Game 2 (Chess) · under way".
+        $combined = $match->tournament->formatOptions()->pairGame !== null;
+        $playedKind = $played instanceof ChessGame ? 'chess' : 'board';
+
+        return array_map(function (array $game) use ($match, $played, $combined, $playedKind): array {
+            $name = $game['won'] === null ? null : (string) ($match->slots->firstWhere('slot', $game['won'])?->participant->name ?? '?');
+            $n = $combined ? $game['n'].' ('.GameNames::game($game['game']).')' : $game['n'];
+
+            return [
+                'n' => $game['n'],
+                'href' => $game['href'],
+                'text' => $name !== null ? (string) __('Game :n · won by :name', ['n' => $n, 'name' => $name])
+                    : ($game['score'] !== null ? (string) __('Game :n · drawn', ['n' => $n])
+                        : ($game['live'] ? (string) __('Game :n · under way', ['n' => $n]) : (string) __('Game :n of the pairing', ['n' => $n]))),
+                'current' => $game['id'] === (int) $played->id && ($game['game'] === 'chess' ? 'chess' : 'board') === $playedKind,
+                'live' => $game['live'],
+            ];
+        }, TournamentView::pairingGames($match, $first?->memberIds() ?? [], null, $combined ? $match->tournament : null));
+    }
+
+    /**
+     * The banner's step of a two-leg pairing under way (Blockli): who leads after the finished legs, from the
+     * leader's side, or that it is level, and the game on now; null before the first leg ended.
+     */
+    private static function legsStep(TournamentMatch $match, Tournament $tournament): ?string
+    {
+        $legs = TournamentRunner::legsSoFar($match, $tournament);
+
+        if ($legs === null) {
+            return null;
+        }
+
+        [$a, $b] = $legs['points'];
+
+        if ($a === $b) {
+            return (string) __('Level :score · game :n under way', ['score' => $legs['label'], 'n' => $legs['game']]);
+        }
+
+        $leader = $a > $b ? 0 : 1;
+        $parts = explode('–', $legs['label']);
+        $score = $leader === 0 ? $legs['label'] : ($parts[1] ?? '').'–'.$parts[0];
+        $name = (string) ($match->slots->firstWhere('slot', $leader)?->participant->name ?? '?');
+
+        return (string) __(':name leads :score · game :n under way', ['name' => $name, 'score' => $score, 'n' => $legs['game']]);
     }
 
     private static function matchOf(ChessGame|BoardGame|SeriesMatch $played): ?TournamentMatch
@@ -201,7 +262,7 @@ final class TournamentGameEnd
             return ['out', __('You are out'), $cup ? __('Thanks for playing! Follow the rest of the cup on the tournament page.') : __('Thanks for playing! Follow the rest of the tournament on the tournament page.')];
         }
 
-        if ($participantId !== null && self::playedOut($tournament, $match)) {
+        if ($participantId !== null && self::playedOut($tournament, $match, $participantId)) {
             return ['done', __('Your matches are done — waiting for the others'), __('The final standings come when the last games end.')];
         }
 
@@ -213,13 +274,16 @@ final class TournamentGameEnd
      * robin stores every round up front, so nothing ahead means all games are
      * played; Swiss pairs one round at a time, so only its planned count
      * tells the last round. A group stage is never the end: its knockout
-     * stage follows. The tournament page's hero (TournamentNow) reads it too.
+     * stage follows. A table's tie-break knockout (FirstPlaceTie) follows
+     * only for the tied: `$participantId` without a slot in it is done with
+     * the table. The tournament page's hero (TournamentNow) reads it too.
      */
-    public static function playedOut(Tournament $tournament, TournamentMatch $last): bool
+    public static function playedOut(Tournament $tournament, TournamentMatch $last, ?int $participantId = null): bool
     {
         $stage = $last->round->stage;
+        $lastStage = (int) TournamentStage::query()->where('tournament_id', $tournament->id)->max('number');
 
-        if ($stage->number < (int) TournamentStage::query()->where('tournament_id', $tournament->id)->max('number')) {
+        if ($stage->number < $lastStage && ! self::outsidePlayoff($tournament, $stage->number, $lastStage, $participantId)) {
             return false;
         }
 
@@ -228,6 +292,19 @@ final class TournamentGameEnd
             TournamentFormat::Swiss => $last->round->number >= app(TournamentRunner::class)->swissRounds($tournament),
             default => false,
         };
+    }
+
+    /** Whether every stage after `$stage` is a table's tie-break knockout (FirstPlaceTie) without a slot for the entry. */
+    private static function outsidePlayoff(Tournament $tournament, int $stage, int $lastStage, ?int $participantId): bool
+    {
+        if ($participantId === null || ! FirstPlaceTie::isPlayoffStage($tournament, $lastStage)) {
+            return false;
+        }
+
+        return ! TournamentMatch::query()->where('tournament_id', $tournament->id)
+            ->whereHas('round.stage', fn ($query) => $query->where('number', '>', $stage))
+            ->whereHas('slots', fn ($query) => $query->where('tournament_participant_id', $participantId))
+            ->exists();
     }
 
     /** Whether the match is a knockout of the last stage: an entry without a further match there is out. */

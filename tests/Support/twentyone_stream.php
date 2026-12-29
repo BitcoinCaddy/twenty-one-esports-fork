@@ -42,6 +42,8 @@ function twentyOneStreamUp(object $test): void
         'twentyone.stream.scene.work_dir' => $test->dir.'/work',
         'twentyone.stream.music.dir' => $test->dir.'/music',
         'twentyone.stream.music.instrumental_dir' => $test->dir.'/music/instrumental',
+        'twentyone.stream.music.plebrap_dir' => $test->dir.'/music/plebrap',
+        'twentyone.stream.music.wavlake_dir' => $test->dir.'/music/wavlake',
         // A socket directory of its own per test (parallel workers), short enough for sun_path (107 bytes);
         // no ACL, as there is no `forge` user here.
         'twentyone.stream.viewers.dir' => sys_get_temp_dir().'/tos-'.bin2hex(random_bytes(6)),
@@ -65,7 +67,7 @@ function twentyOneStreamDown(object $test): void
     is_link($viewerDir) ? unlink($viewerDir) : File::deleteDirectory($viewerDir);
     File::deleteDirectory($viewerDir.'-target');
 
-    foreach (['TWENTYONE_NOSTR_NSEC', 'TWENTYONE_TEST_API_TOKEN', 'FAKE_ENCODER_CAPTURE', 'FAKE_ENCODER_SEGMENTS', 'FAKE_ENCODER_DELAY', 'FAKE_ENCODER_EXIT_AFTER', 'FAKE_ENCODER_LOOP_EXIT_AFTER', 'FAKE_ENCODER_SCENE_DELAY'] as $name) {
+    foreach (['TWENTYONE_NOSTR_NSEC', 'TWENTYONE_TEST_API_TOKEN', 'FAKE_ENCODER_CAPTURE', 'FAKE_ENCODER_SEGMENTS', 'FAKE_ENCODER_DELAY', 'FAKE_ENCODER_EXIT_AFTER', 'FAKE_ENCODER_LOOP_EXIT_AFTER', 'FAKE_ENCODER_SCENE_DELAY', 'FAKE_ENCODER_TRACKS', 'FAKE_RELAY_LOG', 'FAKE_RELAY_EXIT_AFTER'] as $name) {
         putenv($name);
         unset($_SERVER[$name]);
     }

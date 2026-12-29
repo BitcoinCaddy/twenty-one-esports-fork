@@ -14,11 +14,15 @@ use Random\Randomizer;
  * because ffmpeg loops it (`-stream_loop -1`). Each pass plays every file
  * once, in a fresh order.
  *
- * Instrumentals (a folder of their own, same naming) alternate with the
- * vocal tracks: `interleave()` puts one after every vocal track.
+ * The stream plays the artist cycle (ArtistCycle, plan "Musik-Katalog"):
+ * one track of every artist per round, then the next round. `interleave()`
+ * and `priorityRuns()` are the older orders MusicTimeline still offers.
  */
 final class MusicPlaylist
 {
+    /** The one turn per round that every file without a credit shares. */
+    public const UNKNOWN_ARTIST = 'Unbekannt';
+
     /** Random walks tried per pass before giving up. */
     private const ATTEMPTS = 50;
 
@@ -181,6 +185,68 @@ final class MusicPlaylist
     }
 
     /**
+     * The artist a file is by for the artist cycle: its playlist (MusicCredits::playlist(): every PlebRap track is
+     * PlebRap's, one turn per round for all of them, while the card still names the track's own artist), else its
+     * credited artist
+     * (MusicCredits::forFile(); the house artist DJ Bitcoin is one artist like any other), or UNKNOWN_ARTIST for a
+     * file without a credit: all of those share one turn per round.
+     */
+    public static function artist(string $file): string
+    {
+        $artist = MusicCredits::playlist($file) ?? MusicCredits::forFile($file)['artist'] ?? null;
+
+        return is_string($artist) && $artist !== '' ? $artist : self::UNKNOWN_ARTIST;
+    }
+
+    /**
+     * A pass over the priority music with the rest in between (user 2026-10-13: "PlebRap 3 bis 5 Lieder, dann nur
+     * einmal eins der anderen, dann wieder PlebRap mit 3 bis 5 Liedern"): every priority file once in a random order
+     * (none again before all played), cut into runs of `$min` to `$max`, each run followed by exactly one file of
+     * `$rest`, drawn from a shuffled bag. No neighbours share a title where the rest allows it, also not the rest
+     * file and the run around it; a rest file that cannot avoid both neighbours is still played (the music never stops).
+     * Without priority files the rest plays in a no-repeat order (order()); without rest files only the runs.
+     *
+     * @param  list<string>  $priority
+     * @param  list<string>  $rest
+     * @return list<string>
+     */
+    public static function priorityRuns(array $priority, array $rest, int $min, int $max, Randomizer $random = new Randomizer): array
+    {
+        if ($priority === []) {
+            return self::order($rest, 1, $random);
+        }
+
+        $min = max(1, $min);
+        $max = max($min, $max);
+        $runs = $random->shuffleArray($priority);
+        $bag = [];
+        $list = [];
+
+        while ($runs !== []) {
+            $run = array_splice($runs, 0, $random->getInt($min, $max));
+            array_push($list, ...$run);
+
+            if ($rest === []) {
+                continue;
+            }
+
+            $previous = self::title($run[count($run) - 1]);
+            $next = $runs === [] ? null : self::title($runs[0]);
+
+            if ($bag === []) {
+                $bag = $random->shuffleArray($rest);
+            }
+
+            $key = array_key_first(array_filter($bag, fn (string $file): bool => ! in_array(self::title($file), [$previous, $next], true))) ?? array_key_first($bag);
+            $list[] = $bag[$key];
+            unset($bag[$key]);
+            $bag = array_values($bag);
+        }
+
+        return $list;
+    }
+
+    /**
      * No control characters: a newline would end the ffconcat `file` line
      * and start a directive of its own.
      */
@@ -191,24 +257,44 @@ final class MusicPlaylist
 
     /**
      * An ffconcat file for `-f concat -safe 0` with absolute paths; the first
-     * file starts `$inpoint` seconds in (MusicTimeline: a new encoder goes on
-     * where the music is).
+     * file starts `$inpoint` seconds into its sound (MusicTimeline: a new
+     * encoder goes on where the music is). `$points` (MusicTimeline, P17)
+     * trims a file's silent edges: it plays from `in` to `out` (null: to its end).
+     *
+     * The entries are written `$passes` times over (the inpoint only once):
+     * ffmpeg's `-stream_loop -1` cannot loop a concat list that has an
+     * inpoint or outpoint (ffmpeg 6.1.1 on prod, measured 2026-10-14: the
+     * seek back to the start fails and the input ends after one pass). The
+     * encoder's music then ended after the list's 14 h, and with it the audio
+     * track of every segment, while the video went on for seven hours.
      *
      * @param  list<string>  $files
+     * @param  list<array{in: float, out: float|null}>  $points  by the index of `$files`
      */
-    public static function ffconcat(array $files, float $inpoint = 0.0): string
+    public static function ffconcat(array $files, float $inpoint = 0.0, array $points = [], int $passes = 1): string
     {
         $lines = ['ffconcat version 1.0'];
 
-        foreach ($files as $index => $file) {
+        foreach ($files as $file) {
             if (! self::isSafePath($file)) {
                 throw new InvalidArgumentException('A music path with a control character cannot go into an ffconcat list.');
             }
+        }
 
-            $lines[] = "file '".str_replace("'", "'\\''", $file)."'";
+        for ($pass = 0; $pass < max(1, $passes); $pass++) {
+            foreach ($files as $index => $file) {
+                $lines[] = "file '".str_replace("'", "'\\''", $file)."'";
 
-            if ($index === 0 && $inpoint > 0) {
-                $lines[] = 'inpoint '.sprintf('%.3F', $inpoint);
+                $in = (float) ($points[$index]['in'] ?? 0.0) + ($pass === 0 && $index === 0 ? $inpoint : 0.0);
+                $out = $points[$index]['out'] ?? null;
+
+                if ($in > 0) {
+                    $lines[] = 'inpoint '.sprintf('%.3F', $in);
+                }
+
+                if ($out !== null && $out > $in) {
+                    $lines[] = 'outpoint '.sprintf('%.3F', $out);
+                }
             }
         }
 

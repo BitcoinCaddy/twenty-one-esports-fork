@@ -60,11 +60,10 @@ test('switched on, home, /play and the navigation lead to the lobby and the seas
         ->and(public_path('images/games/hyperbitcoinization-480.jpg'))->toBeFile();
 
     $home = $this->get(route('home'))->assertOk()->getContent();
-    $tile = (string) str($home)->after('data-test="play-tile" data-game="hyperbitcoinization"')->before('</li>');
-    $ladder = (string) str($home)->after('data-test="ladder-top" data-game="hyperbitcoinization"')->before('</li>');
+    $tile = (string) str($home)->after('data-test="game-tile" data-game="hyperbitcoinization"')->before('</a>');
 
-    expect($tile)->toContain('href="'.route('hyper.index').'"', 'data-game-cover="hyperbitcoinization"')
-        ->and($ladder)->toContain('href="'.route('hyper.ladder').'"')
+    expect($home)->toMatch('#href="'.preg_quote(route('hyper.index'), '#').'"(?:\s+wire:navigate)?\s+class="rv-gt" data-test="game-tile" data-game="hyperbitcoinization"#')
+        ->and($tile)->toContain('data-game-cover="hyperbitcoinization"')
         ->and($home)->not->toContain(route('chess.lobby').'"  class="hub-tile-main" data-test="games-menu-hyperbitcoinization"');
 
     $play = (string) str($this->get(route('play'))->assertOk()->getContent())->after('data-test="play-game-hyperbitcoinization"')->before('</li>');
@@ -74,18 +73,14 @@ test('switched on, home, /play and the navigation lead to the lobby and the seas
     $this->get(route('ladder.show', [Hyperbitcoinization::SLUG, 'live']))->assertRedirect(route('hyper.ladder'))->assertStatus(301);
 });
 
-test('home\'s ladder card shows the season\'s free-for-all leaders by points', function () {
+test('the season ladder shows the free-for-all leaders by points', function () {
     HyperOn::play();
     openSeason(ladders: false);
     [$a, $b, $c] = User::factory()->count(3)->sequence(['name' => 'Ada Points'], ['name' => 'Ben Points'], ['name' => 'Cid Points'])->create();
     HyperOn::finishTable(app(HyperMatches::class)->create([['user' => $a, 'faction' => 'bitcoiner'], ['user' => $b, 'faction' => 'fed'], ['user' => $c, 'faction' => 'ezb']], seed: 7, creator: $a), [0, 1, 2]);
 
-    $card = (string) str($this->get(route('home'))->assertOk()->getContent())->after('data-test="ladder-top" data-game="hyperbitcoinization"')->before('Full ladder');
-
-    // 3 players: 6 · 3 · 1 points.
-    expect($card)->toContain('Rated')
-        ->and(substr_count($card, 'data-test="ladder-row"'))->toBe(3);
-    $this->get(route('home'))->assertSeeInOrder(['Ada Points', '6 pts', 'Ben Points', '3 pts', 'Cid Points', '1 pts']);
+    // 3 players: 6 · 3 · 1 points (home no longer carries ladder cards: plan "Refactor und Design-Revamp", board Main).
+    $this->get(route('hyper.ladder'))->assertOk()->assertSeeInOrder(['Ada Points', '6', 'Ben Points', '3', 'Cid Points', '1']);
 });
 
 test('/matches lists a match once a player won it, the winner alone, never a running one; row and cube open a new tab (user 2026-10-09)', function () {
@@ -93,8 +88,10 @@ test('/matches lists a match once a player won it, the winner alone, never a run
     ['done' => $done, 'live' => $live, 'daily' => $daily] = hyperSurfaceMatches();
 
     $all = $this->get(route('matches.index'))->assertOk()->getContent();
-    preg_match_all('#<a href="([^"]+)" target="_blank" wire:key="h-\d+" data-test="hyper-row"#', $all, $rows);
-    $cubes = array_map(fn (string $cube): string => preg_match('#<a href="([^"]+)"\s+target="_blank"#', $cube, $link) === 1 ? $link[1] : 'no new tab', array_slice(explode('data-test="strip-cube" data-game="hyperbitcoinization"', $all), 1));
+    preg_match_all('#<a href="([^"]+)"(?=[^>]*target="_blank")(?=[^>]*data-test="hyper-row")#', $all, $rows);
+    // The chain's cubes (x-ui.mempool-chain): each cube's own anchor, with its target.
+    preg_match_all('#<a ([^>]*data-test="chain-cube" data-game="hyperbitcoinization"[^>]*)>#', $all, $found);
+    $cubes = array_map(fn (string $tag): string => str_contains($tag, 'target="_blank"') && preg_match('#href="([^"]+)"#', $tag, $link) === 1 ? $link[1] : 'no new tab', $found[1]);
 
     preg_match('#data-test="hyper-row".*?</a>#s', $all, $row);
 
@@ -108,7 +105,7 @@ test('/matches lists a match once a player won it, the winner alone, never a run
     $mine = $this->get(route('matches.index', ['game' => Hyperbitcoinization::SLUG]))->assertOk();
     $mine->assertSee('data-test="hyper-row"', false)->assertDontSee('data-test="chess-row"', false);
     $doneTable = Livewire\Livewire::withQueryParams(['game' => Hyperbitcoinization::SLUG])->test('pages::matches.index')->call('pickStatus', 'done')->html();
-    preg_match_all('#<a href="([^"]+)" target="_blank" wire:key="h-\d+" data-test="hyper-row"#', $doneTable, $finished);
+    preg_match_all('#<a href="([^"]+)"(?=[^>]*target="_blank")(?=[^>]*data-test="hyper-row")#', $doneTable, $finished);
     expect($finished[1])->toBe([route('hyper.match', $done)]);
 });
 
@@ -133,7 +130,7 @@ test('/rules explains the game: phases, units, cards, teams, season and forfeit,
 
     app()->setLocale('de');
     $german = $this->get(route('rules', ['lang' => 'de']))->assertOk()->getContent();
-    expect($german)->toContain('Zentralbanken stürzen', 'Hyperbitcoinization-Season-Punkte');
+    expect($german)->toContain('Zentralbanken stürzen', 'Hyperbitcoinization: Season-Punkte');
 });
 
 test('the lobby, the ladder, a match and its replay carry their own link preview, drawn for every state', function () {
@@ -334,7 +331,9 @@ test('the lobby counts down to the bots taking the free seats, every second, and
     expect((int) $seconds[1])->toBe(300)
         ->and($html)->toContain('setInterval(', 'Bots fill the free seats in 5:00.')
         ->and($html)->not->toContain('@js(')
-        ->and(substr_count($html, 'grid grid-cols-3 gap-2 min-[480px]:grid-cols-4 sm:grid-cols-7'))->toBe(2);
+        // The lobby's faction grid, and the quick match's in the right column of the lobby template (T1, HyperIndex.dc.html).
+        ->and(substr_count($html, 'grid grid-cols-3 gap-2 min-[480px]:grid-cols-4 sm:grid-cols-7'))->toBe(1)
+        ->and(substr_count($html, 'grid grid-cols-4 gap-2'))->toBe(1);
 });
 
 test('the strip and /matches ask the same number of queries for one and four finished clan matches', function () {

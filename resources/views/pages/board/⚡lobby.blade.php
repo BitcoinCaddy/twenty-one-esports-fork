@@ -22,8 +22,10 @@ use App\Support\GameNames;
 use App\Support\PageMeta;
 use App\Support\Rating\Ratings;
 use App\Support\SeasonChain\Opponents;
+use App\Support\SeasonChain\RatedTrustGate;
 use App\Support\SeasonChain\Seasons;
 use App\Support\Series\Ladders;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
@@ -130,11 +132,45 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
     #[Locked]
     public int $renderedAt = 0;
 
+    /** The mode of the ladder card (its chips: every mode of the game, the lobby mode first shown). */
+    public string $ladderMode = '';
+
     public function mount(string $board): void
     {
         abort_unless(app(GameRegistry::class)->isBoard($board), 404);
 
         $this->slug = $board;
+        $this->ladderMode = $this->lobbyMode;
+    }
+
+    /**
+     * The modes this board game plays live with a clock (Blockli: blitz and rapid, user 2026-10-11), in the
+     * registry's order; none for a correspondence-only game.
+     *
+     * @return list<string>
+     */
+    #[Computed]
+    public function liveModes(): array
+    {
+        $definition = app(GameRegistry::class)->find($this->slug);
+
+        return $definition instanceof \App\Games\BoardGame ? $definition->liveModes() : [];
+    }
+
+    /** The ladder card's chip: one of the game's modes. */
+    public function showLadder(string $mode): void
+    {
+        if (app(GameRegistry::class)->mode($this->slug, $mode) !== null) {
+            $this->ladderMode = $mode;
+        }
+
+        unset($this->ladderTop);
+    }
+
+    /** A live mode the page may play: the one asked for, else the lobby mode. */
+    private function liveMode(?string $mode): string
+    {
+        return $mode !== null && in_array($mode, $this->liveModes, true) ? $mode : $this->lobbyMode;
     }
 
     /** The mode of the lobby's invite, "Looking to play", rating and ladder (blitz while offered, else correspondence). */
@@ -150,8 +186,8 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
     {
         $name = GameNames::game($this->slug);
         $view->title($name);
-        app(PageMeta::class)->describe($name, $this->lobbyMode === 'blitz'
-            ? __('Play :game blitz 5+3 live against Bitcoiners: find an opponent, invite a player and climb the casual ladder. The server checks every move.', ['game' => $name])
+        app(PageMeta::class)->describe($name, $this->liveModes !== []
+            ? __('Play :game live against Bitcoiners (:clocks) or one move a day: find an opponent, invite a player and climb the ladder. The server checks every move.', ['game' => $name, 'clocks' => implode(', ', array_map(fn (string $mode): string => GameNames::mode($this->slug, $mode), $this->liveModes))])
             : __('Play :game against Bitcoiners, one move a day: challenge a player, invite someone online and climb the ladder. The server checks every move.', ['game' => $name]))
             ->card(fn () => \App\Support\Cards\PageCard::page('board.'.$this->slug));
 
@@ -167,17 +203,36 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
         $this->canInvite = $this->activeGame === null;
     }
 
-    public function findOpponent(bool $rated = false): void
+    /** "Find opponent" in a live mode (the tile opened: blitz or rapid), casual or rated. */
+    public function findOpponent(bool $rated = false, ?string $mode = null): void
     {
-        $this->attempt(function (User $user) use ($rated): void {
-            $refusal = $rated ? $this->ratedRefusal : null;
+        $mode = $this->liveMode($mode);
+
+        $this->attempt(function (User $user) use ($rated, $mode): void {
+            // A correspondence-only game (nine men's morris, checkers) has no queue: its games are challenges.
+            if ($this->liveModes === []) {
+                throw new BoardRuleViolation('no_live_mode');
+            }
+
+            $refusal = $rated ? ($this->ratedRefusals[$mode] ?? $this->ratedRefusal) : null;
 
             if ($refusal !== null) {
                 throw new BoardRuleViolation('rated_not_open', $refusal);
             }
 
-            $this->goTo(app(BoardQueue::class)->join($user, $this->slug, rated: $rated));
+            $this->goTo(app(BoardQueue::class)->join($user, $this->slug, $mode, rated: $rated));
         });
+    }
+
+    /**
+     * Why this player cannot search a rated game in each live mode now, or null (ratedRefusal() per mode).
+     *
+     * @return array<string, string|null>
+     */
+    #[Computed]
+    public function ratedRefusals(): array
+    {
+        return collect($this->liveModes)->mapWithKeys(fn (string $mode): array => [$mode => $this->refusalIn($mode)])->all();
     }
 
     /** Whether the page offers a rated search at all (the rated queue switch, P6). */
@@ -195,25 +250,97 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
     #[Computed]
     public function ratedRefusal(): ?string
     {
+        return $this->refusalIn($this->lobbyMode);
+    }
+
+    private function refusalIn(string $mode): ?string
+    {
+        return $this->reasonIn($mode)['message'] ?? null;
+    }
+
+    /**
+     * The refusals with their class, as the chess lobby's ratedReasons()
+     * (plan "Season vs. Casual", P3): the word on the Rated option names the
+     * kind of reason (`badge`), the line under the choice says what to do
+     * (`line`), with a link where a page helps (`href`, `cta`). `message`
+     * stays the full sentence a refused search answers with.
+     *
+     * @return array<string, array{kind: string, badge: string, message: string, line: string, href: string|null, cta: string|null}|null>
+     */
+    #[Computed]
+    public function ratedReasons(): array
+    {
+        return collect($this->liveModes)->mapWithKeys(function (string $mode): array {
+            $reason = $this->reasonIn($mode);
+
+            return [$mode => $reason === null ? null : [
+                ...$reason,
+                'badge' => match ($reason['kind']) {
+                    'login' => __('log in first'),
+                    'season' => __('from Block 0'),
+                    'later' => __('opens later'),
+                    'barred' => __('barred'),
+                    'standard' => __('profile not ready'),
+                    'held' => __('account being checked'),
+                    'trust' => __('Trusted needed'),
+                    'opponent' => __('opponent missing'),
+                    default => __('not open yet'),
+                },
+                'line' => match ($reason['kind']) {
+                    'trust' => __('Rated from trust rank :minimum. It rises when members or Trusted players list you as an opponent.', ['minimum' => RatedTrustGate::minimum()]),
+                    'opponent' => __('Rated needs an opponent who adds you back.'),
+                    default => $reason['message'],
+                },
+                'href' => match ($reason['kind']) {
+                    'login' => route('login'),
+                    'trust' => route('settings.opponents').'#trust',
+                    'opponent' => route('settings.opponents'),
+                    'standard' => route('settings.opponents').'#rated-standard',
+                    default => null,
+                },
+                'cta' => match ($reason['kind']) {
+                    'login' => __('Log in'),
+                    'trust', 'opponent' => __('Your opponents'),
+                    'standard' => __('What is missing'),
+                    default => null,
+                },
+            ]];
+        })->all();
+    }
+
+    /**
+     * Why this player cannot search a rated game in this mode now, with its
+     * kind (RatedBoard::reason(), plus `login` for a guest and `opponent`
+     * for a player who lists each other with nobody), or null.
+     *
+     * @return array{kind: string, message: string}|null
+     */
+    private function reasonIn(string $mode): ?array
+    {
         $user = auth()->user();
+
+        // A guest is asked to log in first, also while the rated queue is off (third review: "not open yet" had taken its place).
+        if (! RatedBoard::offered() && Ladders::isOpen($this->slug, $mode) && $user instanceof User) {
+            return ['kind' => 'closed', 'message' => __('Rated :game is not open yet. Games are casual for now.', ['game' => GameNames::game($this->slug)])];
+        }
 
         if (! $user instanceof User) {
             return match (true) {
-                Ladders::isOpen($this->slug, 'blitz') => __('Log in to play rated games.'),
+                Ladders::isOpen($this->slug, $mode) => ['kind' => 'login', 'message' => __('Log in to play rated games.')],
                 // A season live since before the board games joined: their ladder opens with the board's next rule change.
-                Seasons::live() !== null => __('Rated :game starts when the board adds it to the running season.', ['game' => GameNames::game($this->slug)]),
-                default => Seasons::restMessage(),
+                Seasons::live() !== null => ['kind' => 'later', 'message' => __('Rated :game starts when the board adds it to the running season.', ['game' => GameNames::game($this->slug)])],
+                default => ['kind' => 'season', 'message' => Seasons::restMessage()],
             };
         }
 
-        $refusal = app(RatedBoard::class)->refusal($user, $this->slug, 'blitz');
+        $reason = app(RatedBoard::class)->reason($user, $this->slug, $mode);
 
-        if ($refusal !== null) {
-            return $refusal;
+        if ($reason !== null) {
+            return $reason;
         }
 
         return $this->mutualOpponents === 0
-            ? __('Rated play needs a player you list each other with. Add opponents on their player pages; they add you back.')
+            ? ['kind' => 'opponent', 'message' => __('Rated play needs a player you list each other with. Add opponents on their player pages; they add you back.')]
             : null;
     }
 
@@ -260,15 +387,16 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
     /** P57: leave the rated search and search casual, which pairs with anyone. */
     public function searchCasualInstead(): void
     {
+        $mode = $this->entry?->mode;
         $this->attempt(fn (User $user) => app(BoardQueue::class)->leave($user));
-        $this->findOpponent(false);
+        $this->findOpponent(false, $mode);
     }
 
     /** P57: an accept from the searching card; the next poll can pair the two. */
     #[On('opponent-list-changed')]
     public function opponentListChanged(): void
     {
-        unset($this->ratedQueue, $this->mutualOpponents, $this->ratedRefusal);
+        unset($this->ratedQueue, $this->mutualOpponents, $this->ratedRefusal, $this->ratedRefusals, $this->ratedReasons);
     }
 
     public function cancelSearch(): void
@@ -343,9 +471,10 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
         ]));
     }
 
-    public function invite(int $userId): void
+    /** An invite from "Online now" (or "Your follows here"), in the live mode the tiles opened, else the lobby mode. */
+    public function invite(int $userId, ?string $mode = null): void
     {
-        $this->attempt(fn (User $user) => $this->goTo(app(BoardInvites::class)->invite($user, User::query()->findOrFail($userId), $this->slug, $this->lobbyMode)->boardGame));
+        $this->attempt(fn (User $user) => $this->goTo(app(BoardInvites::class)->invite($user, User::query()->findOrFail($userId), $this->slug, $this->liveMode($mode))->boardGame));
     }
 
     public function withdrawInvite(): void
@@ -436,7 +565,7 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
             : collect();
     }
 
-    /** How many players search a game of this board game right now (the Blitz tile). */
+    /** How many players search a game of this board game right now (all live modes). */
     #[Computed]
     public function searching(): int
     {
@@ -444,23 +573,47 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
     }
 
     /**
-     * The live games of this board game, newest first: three boards, as in
-     * the chess lobby.
+     * How many search in each live mode (the tiles' counts).
+     *
+     * @return array<string, int>
+     */
+    #[Computed]
+    public function searchingByMode(): array
+    {
+        return BoardQueueEntry::query()->where('game', $this->slug)->groupBy('mode')->selectRaw('mode, count(*) as n')->pluck('n', 'mode')->map(fn ($n): int => (int) $n)->all();
+    }
+
+    /**
+     * The games of this board game to watch now, three boards as in the chess
+     * lobby: the live ones first, then the running cup games, which play one
+     * move a day (DerCaddy 2026-10-15: a cup's games were nowhere to watch);
+     * newest first within each.
      *
      * @return Collection<int, BoardGame>
      */
     #[Computed]
     public function liveGames(): Collection
     {
-        return BoardGame::query()->live()->where('game', $this->slug)->where('status', BoardGameStatus::Active)
-            ->with(['white', 'black'])->latest('id')->limit(3)->get();
+        return $this->watchable()->with(['white', 'black'])
+            ->orderByRaw('case when mode = ? then 1 else 0 end', [BoardGame::CORRESPONDENCE])->latest('id')->limit(3)->get();
     }
 
-    /** Every running live game of this board game, not only the three boards shown. */
+    /** Every game of this board game to watch now, not only the three boards shown. */
     #[Computed]
     public function liveCount(): int
     {
-        return BoardGame::query()->live()->where('game', $this->slug)->where('status', BoardGameStatus::Active)->count();
+        return $this->watchable()->count();
+    }
+
+    /**
+     * Running games of this board game that are live or a cup's: a casual correspondence game stays the two players' own.
+     *
+     * @return Builder<BoardGame>
+     */
+    private function watchable(): Builder
+    {
+        return BoardGame::query()->where('game', $this->slug)->where('status', BoardGameStatus::Active)
+            ->where(fn (Builder $query) => $query->where('mode', '!=', BoardGame::CORRESPONDENCE)->orWhereNotNull('tournament_match_id'));
     }
 
     /**
@@ -478,7 +631,7 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
 
         foreach ($this->liveGames->groupBy(fn (BoardGame $game): string => Ratings::pool($game->rated)) as $pool => $games) {
             $ids = $games->flatMap(fn (BoardGame $game): array => [$game->white_id, $game->black_id])->filter()->unique()->values()->all();
-            $now = Ratings::forUsers($ids, $this->slug, 'blitz', (string) $pool);
+            $now = collect($games->groupBy('mode'))->flatMap(fn ($inMode, string $mode): array => Ratings::forUsers($ids, $this->slug, $mode, (string) $pool))->all();
             $none = Ratings::summary(null, (string) $pool)['rating'];
 
             foreach ($games as $game) {
@@ -498,9 +651,10 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
     #[Computed]
     public function ladderTop(): array
     {
-        $season = Ratings::season(Rating::RATED, $this->slug, $this->lobbyMode);
+        $mode = app(GameRegistry::class)->mode($this->slug, $this->ladderMode) !== null ? $this->ladderMode : $this->lobbyMode;
+        $season = Ratings::season(Rating::RATED, $this->slug, $mode);
         $top = fn (string $pool, string $season): Collection => Rating::query()
-            ->where(['pool' => $pool, 'season' => $season, 'game' => $this->slug, 'mode' => $this->lobbyMode])
+            ->where(['pool' => $pool, 'season' => $season, 'game' => $this->slug, 'mode' => $mode])
             ->where('results', '>', 0)->whereNotNull('user_id')->with('user')
             ->orderByDesc('rating')->orderByDesc('results')->orderBy('id')->limit(5)->get();
 
@@ -556,10 +710,9 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
             return [];
         }
 
-        $pool = Ratings::headline(null, $this->slug, BoardGame::CORRESPONDENCE)['pool'];
         $ids = $games->map(fn (BoardGame $game): ?int => $game->opponentOf($user)?->id)->filter()->unique()->values()->all();
 
-        return array_map(fn (array $rating): int => $rating['rating'], Ratings::forUsers($ids, $this->slug, BoardGame::CORRESPONDENCE, $pool));
+        return array_map(fn (array $rating): int => $rating['rating'], Ratings::shownForUsers($ids, $this->slug, BoardGame::CORRESPONDENCE));
     }
 
     /**
@@ -654,72 +807,82 @@ new #[Layout('layouts::app', ['realtime' => true, 'scripts' => ['resources/js/ga
     $active = $this->activeGame;
 @endphp
 
+{{-- The lobby template T1 (x-game.page, GameLobby.dc.html "Brettspiel-Lobby (Blockli)"): the chess lobby's slots in the chess lobby's places. --}}
 <div class="flex grow flex-col" data-server-now="{{ now()->getTimestampMs() }}" @if ($this->waiting) data-check-at="{{ $this->checkAt }}" @endif
-     x-data="boardLobby(@js(['userId' => $user?->id, 'lookingKey' => $slug.'/'.$this->lobbyMode, 'looking' => $user?->looking_to_play === $slug.'/'.$this->lobbyMode, 'fallback' => $this::FALLBACK_SECONDS]))"
+     x-data="boardLobby(@js(['userId' => $user?->id, 'lookingKey' => $slug.'/'.$this->lobbyMode, 'looking' => $user?->looking_to_play === $slug.'/'.$this->lobbyMode, 'fallback' => $this::FALLBACK_SECONDS, 'liveMode' => $this->entry?->mode ?? ($this->liveModes[0] ?? null)]))"
      data-test="board-lobby" data-game="{{ $slug }}">
-    <div class="chat-rail-host flex flex-col gap-6 px-4 pb-8 lg:gap-8 lg:px-12 lg:pb-10">
-        {{-- The title below lg, with the rating and the rules; from lg the header's context bar names the page and links the rules. --}}
-        <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 lg:hidden" data-test="lobby-title">
-            <div class="min-w-0">
-                <h1 class="m-0 font-display text-2xl leading-tight font-bold">{{ $name }}</h1>
-                <x-game-credit :game="$slug" />
-            </div>
-            <span class="flex items-baseline gap-3 text-[13px]">
-                @auth<x-rating :rating="Ratings::headline($user->id, $slug, $this->lobbyMode)" :label="$this->lobbyMode === 'blitz' ? __('Blitz') : __('Correspondence')" class="text-ink-2" data-test="lobby-rating" />@endauth
-                <a href="{{ route('rules') }}#{{ $slug }}" class="inline-flex min-h-11 items-center text-ink underline decoration-edge underline-offset-4 hover:decoration-btc" data-test="lobby-rules">{{ __('Rules') }}</a>
-            </span>
-        </div>
-        <h1 class="sr-only max-lg:hidden">{{ $name }}</h1>
+    @php
+        $next = $this->nextTournament;
+        $seats = $next !== null && $next->capacity > 0 ? $next->signups()->count() : null;
+        // The live modes by name (Blockli: "Blitz 5+3, Rapid 10+5"), else correspondence.
+        $liveNames = implode(', ', array_map(fn (string $mode): string => GameNames::mode($slug, $mode), $this->liveModes));
+        $modeName = $this->liveModes !== [] ? $liveNames : __('Correspondence');
+        $season = \App\Support\SeasonChain\Seasons::live();
+    @endphp
+    <x-game.page :game="$slug" :mode="$modeName" :play-label="$this->liveModes !== [] ? __('Play: find :mode', ['mode' => GameNames::mode($slug, $this->liveModes[0])]) : __('Play correspondence')"
+                 :lede="__($this->liveModes !== [] ? ':mode or 1 move a day. :season' : ':mode, 1 move a day. :season', ['mode' => $modeName, 'season' => $season === null ? __('Rated from Block 0.') : __(':season is live', ['season' => \App\Support\Badges\BadgeCopy::season($season->slug)])])"
+                 :stat="$seats !== null ? $seats.'/'.$next->capacity : $this->liveCount" :stat-live="$seats === null && $this->liveCount > 0"
+                 :stat-label="$seats !== null ? __('in :tournament', ['tournament' => \App\Support\Engagement\HomeBoard::shortName($next)]) : trans_choice('game running|games running', $this->liveCount)">
+        <x-slot:primary>
+            @if ($this->liveModes !== [])
+                <button type="button" class="rv-b" x-on:click="const row = document.querySelector('[data-test=play-{{ $this->liveModes[0] }}]'); row?.getAttribute('aria-expanded') === 'true' || row?.click()" data-test="game-primary">{{ __('Play') }}</button>
+            @else
+                <a href="{{ route('board.correspondence', $slug) }}" @navigate(route('board.correspondence', $slug)) class="rv-b" data-test="game-primary">{{ __('Play correspondence') }}</a>
+            @endif
+        </x-slot:primary>
 
-        @if ($error || $this->incoming->isNotEmpty())
-            <div class="flex flex-col gap-2 empty:hidden">
-                @if ($error)
-                    <p role="alert" class="m-0 rounded-lg bg-loss-tint px-4 py-3 text-[13px] text-loss" data-test="lobby-error">{{ $error }}</p>
-                @endif
-
-                {{-- Invites received: they expire in minutes, so they come before everything else. --}}
-                @foreach ($this->incoming as $invite)
-                    <div wire:key="invite-{{ $invite->id }}" class="flex flex-col gap-3 rounded-lg bg-card p-3 shadow-ring-btc lg:flex-row lg:items-center lg:px-4" data-test="incoming-invite">
-                        <span class="flex min-w-0 grow items-center gap-3">
-                            <x-player-link :user="$invite->inviter" class="shrink-0"><x-avatar :user="$invite->inviter" :size="40" class="rounded-md" /></x-player-link>
-                            <span class="flex min-w-0 flex-col gap-0.5">
-                                <b class="truncate text-[15px]">{{ __(':name invites you', ['name' => $invite->inviter->displayName()]) }}</b>
-                                <span class="text-xs text-ink-2">{{ $invite->mode === BoardGame::CORRESPONDENCE ? __('1 move a day · Casual · colours drawn at random') : __('Blitz 5+3 · Casual · colours drawn at random') }}</span>
-                            </span>
+        <x-slot:top>
+            @if ($error)
+                <p role="alert" class="m-0 rounded-[4px] bg-loss-tint px-4 py-3 text-[13px] text-loss" data-test="lobby-error">{{ $error }}</p>
+            @endif
+            {{-- Invites received: they expire in minutes, so they come before everything else. --}}
+            @foreach ($this->incoming as $invite)
+                <div wire:key="invite-{{ $invite->id }}" class="flex flex-col gap-3 rounded-[4px] bg-card p-3 shadow-ring-btc lg:flex-row lg:items-center lg:px-4" data-test="incoming-invite">
+                    <span class="flex min-w-0 grow items-center gap-3">
+                        <x-player-link :user="$invite->inviter" class="shrink-0"><x-avatar :user="$invite->inviter" :size="40" class="rounded-[4px]" /></x-player-link>
+                        <span class="flex min-w-0 flex-col gap-0.5">
+                            <b class="truncate text-[15px]">{{ __(':name invites you', ['name' => $invite->inviter->displayName()]) }}</b>
+                            <span class="text-xs text-ink-2">{{ $invite->mode === BoardGame::CORRESPONDENCE ? __('1 move a day · Casual · colours drawn at random') : __(':mode · Casual · colours drawn at random', ['mode' => GameNames::mode($invite->game, $invite->mode)]) }}</span>
                         </span>
-                        <span class="grid grid-cols-2 gap-2 lg:flex">
-                            <x-button variant="quiet" wire:click="declineInvite({{ $invite->id }})" data-test="decline-invite">{{ __('Decline') }}</x-button>
-                            <x-button icon="shield-check" wire:click="acceptInvite({{ $invite->id }})" data-test="accept-invite">{{ __('Accept') }}</x-button>
-                        </span>
-                    </div>
-                @endforeach
-            </div>
-        @endif
+                    </span>
+                    <span class="grid grid-cols-2 gap-2 lg:flex">
+                        <x-button variant="quiet" wire:click="declineInvite({{ $invite->id }})" data-test="decline-invite">{{ __('Decline') }}</x-button>
+                        <x-button icon="shield-check" wire:click="acceptInvite({{ $invite->id }})" data-test="accept-invite">{{ __('Accept') }}</x-button>
+                    </span>
+                </div>
+            @endforeach
+        </x-slot:top>
 
-        @include('pages.board.partials.lobby-play', ['user' => $user, 'entry' => $entry, 'outgoing' => $outgoing, 'name' => $name])
+        <x-slot:lead>
+            @include('pages.board.partials.lobby-play', ['user' => $user, 'entry' => $entry, 'outgoing' => $outgoing, 'name' => $name])
+        </x-slot:lead>
 
-        {{-- The global chat of this board game (P1 of plan brettspiel-chat-und-follows), as chess's: right under the way to play, from xl the side column. --}}
-        <div class="chat-rail"><livewire:game-channel :game="$slug" :wire:key="'game-channel-'.$slug" /></div>
+        @include('pages.board.partials.lobby-games', ['user' => $user, 'active' => $active, 'name' => $name])
+        @include('pages.board.partials.lobby-live', ['user' => $user, 'active' => $active, 'name' => $name])
+        {{-- Every mode its own ladder (Blockli: blitz, rapid, correspondence), by the card's chips. --}}
+        @include('pages.chess.partials.lobby-ladder', ['ladderGame' => $slug, 'ladderMode' => $this->ladderMode, 'ladderModes' => count($this->liveModes) > 0 ? array_keys(app(\App\Games\GameRegistry::class)->get($slug)->modes()) : []])
 
-        {{-- The next tournament of this board game open for sign-up, then its casual cups, as on every game page. --}}
-        @if ($this->nextTournament)
-            <x-tournaments.poster :tournament="$this->nextTournament" heading-id="lobby-next-h" />
-        @else
-            <x-tournaments.next-empty :game="$slug" heading-id="lobby-next-h" />
-        @endif
-        <x-tournaments.cup-mentions :game="$slug" titled />
+        <x-slot:next>
+            {{-- The next tournament of this board game open for sign-up, then its casual cups, as on every game page. --}}
+            @if ($next)
+                <x-tournaments.poster :tournament="$next" heading-id="lobby-next-h" />
+            @else
+                <x-tournaments.next-empty :game="$slug" heading-id="lobby-next-h" />
+            @endif
+            <x-tournaments.cup-mentions :game="$slug" titled />
+        </x-slot:next>
 
-        {{-- The player's own business and the live lobby. Below lg in reading order: your games, live, ladder. From xl to 2xl, beside the chat column, 5 | 7 with the ladder under both. --}}
-        <div class="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-5">
-            @include('pages.board.partials.lobby-games', ['user' => $user, 'active' => $active, 'name' => $name])
-            @include('pages.board.partials.lobby-live', ['user' => $user, 'active' => $active, 'name' => $name])
-            @include('pages.chess.partials.lobby-ladder', ['ladderGame' => $slug, 'ladderMode' => $this->lobbyMode])
-        </div>
+        <x-slot:secondary>
+            <x-game.secondary>
+                {{-- Plan brettspiel-chat-und-follows, P2: who of the player's Nostr follows plays here, to invite or challenge, as in chess. --}}
+                <livewire:follows-here context="board" :subject="$slug" :wire:key="'follows-here-'.$slug" />
+                <x-weekly-events :events="app(App\Support\Engagement\WeeklySlots::class)->upcoming(4)" heading-id="lobby-weekly-h" />
+            </x-game.secondary>
+        </x-slot:secondary>
 
-        {{-- Plan brettspiel-chat-und-follows, P2: who of the player's Nostr follows plays here, to invite or challenge, as in chess --}}
-        <livewire:follows-here context="board" :subject="$slug" :wire:key="'follows-here-'.$slug" />
-
-        {{-- Weekly events (P10): the next dates of the recurring slots, all games. --}}
-        <x-weekly-events :events="app(App\Support\Engagement\WeeklySlots::class)->upcoming(4)" heading-id="lobby-weekly-h" class="rounded-lg bg-card px-4 py-5 lg:px-6" />
-    </div>
+        <x-slot:chat>
+            {{-- The global chat of this board game (P1 of plan brettspiel-chat-und-follows): the right column, sticky (rule R6). --}}
+            <livewire:game-channel :game="$slug" :wire:key="'game-channel-'.$slug" />
+        </x-slot:chat>
+    </x-game.page>
 </div>

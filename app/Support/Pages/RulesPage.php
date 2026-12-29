@@ -5,15 +5,23 @@ namespace App\Support\Pages;
 use App\Enums\TournamentFormat;
 use App\Games\Blockfill;
 use App\Games\Blockli;
+use App\Games\Blockspace;
 use App\Games\GameMode;
 use App\Games\GameRegistry;
+use App\Games\Go;
+use App\Games\Go13;
+use App\Games\Go19;
+use App\Games\Go9;
 use App\Games\Hyperbitcoinization;
 use App\Games\NineMensMorris;
 use App\Games\ProofOfPong;
 use App\Games\TrackmaniaNationsForever;
 use App\Models\Tournament;
+use App\Support\Badges\BadgeCopy;
 use App\Support\Board\BlockliRules;
+use App\Support\Board\BlockspaceRules;
 use App\Support\Board\CheckersRules;
+use App\Support\Board\GoRules;
 use App\Support\Board\NineMensMorrisRules;
 use App\Support\Chess\ChessModes;
 use App\Support\Chess\ChessTeamMatches;
@@ -36,9 +44,12 @@ use App\Support\Series\LobbyRules;
 use App\Support\Settings\LeagueSettings;
 use App\Support\Stacker\BlockfillRules;
 use App\Support\Tournaments\CasualCups;
+use App\Support\Tournaments\FormatOptions;
 use App\Support\Tournaments\Lobbies;
+use App\Support\Tournaments\NoShowDisqualifier;
 use App\Support\Tournaments\TournamentDeadlines;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 
 /**
  * Every sentence of the rules page (P28, /rules) in one place, so its
@@ -52,7 +63,7 @@ use Illuminate\Support\Facades\Route;
  * as short sentences), `table` (head and rows) and `links` (label and URL
  * into the pages where the rule applies).
  *
- * @phpstan-type Section array{id: string, title: string, game?: string, lead: string, facts?: list<array{0: string, 1: string}>, items?: list<string>, table?: array{head: list<string>, rows: list<list<string>>, covers?: list<string>}, links?: list<array{0: string, 1: string}>}
+ * @phpstan-type Section array{id: string, title: string, nav?: string, game?: string, lead: string, facts?: list<array{0: string, 1: string}>, items?: list<string>, table?: array{head: list<string>, rows: list<list<string>>, covers?: list<string>}, links?: list<array{0: string, 1: string}>}
  */
 final class RulesPage
 {
@@ -79,6 +90,8 @@ final class RulesPage
             ...self::nineMensMorris(),
             ...self::checkers(),
             ...self::blockli(),
+            ...self::blockspace(),
+            ...self::go(),
             self::tournaments(),
             self::cups(),
             self::prizes(),
@@ -131,7 +144,7 @@ final class RulesPage
             'title' => __('Casual and rated'),
             'lead' => $season === null
                 ? __('Right now no season is live, so every match is casual.')
-                : __('Season :season is live: rated matches count for its ladders.', ['season' => $season]),
+                : __(':season is live: rated matches count for its ladders.', ['season' => BadgeCopy::season($season)]),
             'facts' => [
                 [__('Start rating'), (string) $rating['start']],
                 [__('Rating change (K)'), (string) $rating['k']],
@@ -142,7 +155,7 @@ final class RulesPage
                 __('Casual matches move only the casual rating. They never count for a season, a rank, Block Height or Clan Hashrate.'),
                 __('Rated play opens with Block 0, the start of a season. Before Block 0 and between seasons every match is casual.'),
                 __('A match stays what it was when it started: casual stays casual, even if it ends in a season.'),
-                __('Rated play needs a Trusted account. Casual games with members, and players who list you back as an opponent, raise your trust.'),
+                __('Rated play needs a Trusted account. Your trust rises when members or Trusted players list you as an opponent.'),
                 __('The same two opponents count for a rated ladder at most :count times a day.', ['count' => (int) $rating['daily_pair_limit']]),
             ],
             'links' => [[__('The season and mining'), route('mining')], [__('How results are verified'), route('protocol')]],
@@ -165,7 +178,7 @@ final class RulesPage
         $rules = ChainDraft::inForce();
         $supply = $live->supply ?? PreSeason::potSats();
         $subsidy = $live->subsidy ?? $draft['subsidy'];
-        $days = intdiv($live->halving_seconds ?? $draft['halving_days'] * 86400, 86400);
+        $eras = $live->eras ?? $draft['eras'];
         $facts = [];
 
         if ($supply !== null) {
@@ -173,13 +186,13 @@ final class RulesPage
         }
 
         $facts[] = [__('Reward per win in era 1, at weight 1'), __(':sats sats', ['sats' => PreSeason::formatSats($subsidy)])];
-        $facts[] = [__('Era length'), trans_choice(':count day|:count days', $days)];
+        $facts[] = [__('Eras'), (string) $eras];
         $facts[] = [__('Minimum moves (chess, board games)'), (string) $rules->moves];
         $rows = [];
 
         foreach ($rules->weights as $key => $milli) {
             [$game] = explode('/', $key, 2);
-            $rows[] = [ChainOverview::keyLabel($key), SeasonRelease::factor($milli), ($rules->shares[$rules->shareKey($game)] ?? 100).' %', (string) ($rules->daily[$rules->shareKey($game)] ?? '–')];
+            $rows[] = [ChainOverview::keyLabel($key), SeasonRelease::factor($milli), ($rules->shares[$rules->shareKey($game)] ?? 0).' %', (string) ($rules->daily[$rules->shareKey($game)] ?? '–')];
         }
 
         return [
@@ -189,16 +202,16 @@ final class RulesPage
                 ? __('Before Block 0 these are the values the board plans for the next season. Block 0 fixes them.')
                 : __('Every fair rated win of the live season mines a block. These are the values in force.'),
             'facts' => $facts,
-            'table' => ['head' => [__('Game and mode'), __('Weight'), __('Share of an era'), __('Blocks per player a day')], 'rows' => $rows],
+            'table' => ['head' => [__('Game and mode'), __('Weight'), __('Share of the supply'), __('Blocks per player a day')], 'rows' => $rows],
             'items' => [
-                __('Rewards halve every era. The sats are paid once, after the season review, to the Lightning address of each player.'),
+                __('The halving: the reward of a game halves each time that game has mined half of what its share still holds, by sats mined and never by a date. The sats are paid once, after the season review, to the Lightning address of each player.'),
                 // The board games' share group only while one of them is switched on (plan "Mühle und Dame", P6).
                 app(GameRegistry::class)->boards() === []
                     ? __('A game and mode without a weight does not mine. Both EA Sports FC editions share one share and one daily limit.')
                     : __("A game and mode without a weight does not mine. Both EA Sports FC editions share one share and one daily limit, and so do the board games nine men's morris and checkers."),
                 __('The board can change weights, shares and limits during a season; a change only counts for blocks after it.'),
             ],
-            'links' => [[__('The season and mining'), route('mining')]],
+            'links' => [[__('The season and mining'), route('mining.chain')]],
         ];
     }
 
@@ -311,18 +324,34 @@ final class RulesPage
      * 9.22): rapid only, 2 or 3 boards, the lineup lock, the board order, the
      * first-move window with its floor on a late start, board forfeit and
      * void, the team draw, friendlies and the pair limit; every number from
-     * config (App\Support\Chess\ChessTeamMatches).
+     * config (App\Support\Chess\ChessTeamMatches). Blockli plays them by the
+     * same rules while it is switched on (NIP rev. 9.25): one more sentence;
+     * so does Go, in rapid on each size switched on (NIP rev. 9.28).
      *
      * @return Section
      */
     private static function teamMatches(): array
     {
         $lock = ChessTeamMatches::lockMinutes();
+        $teamModes = app(GameRegistry::class)->teamMatchModes();
+        $blockli = in_array('rapid', $teamModes[Blockli::SLUG] ?? [], true);
+        // Go (NIP rev. 9.28): a size switched on plays them in rapid, each size with its own lineup and ladder.
+        $mode = ['mode' => ChessModes::label('rapid')];
+        // Go 19 x 19 rapid runs 15+10, so with Go the lead says "rapid" and the Go sentence names every size's clock.
+        $goSlugs = collect([Go9::SLUG, Go13::SLUG, Go19::SLUG])->filter(fn (string $slug): bool => in_array('rapid', $teamModes[$slug] ?? [], true));
+        $goMode = ['mode' => ChessModes::short('rapid')];
+        $goClocks = $goSlugs->map(fn (string $slug): string => GameNames::game($slug).' '.Str::after(GameNames::mode($slug, 'rapid'), ' '))->join(', ');
+        $go = $goSlugs->isNotEmpty();
 
         return [
             'id' => 'clan-team-match',
             'title' => __('Clan team match'),
-            'lead' => __('Two clans play chess on 2 or 3 boards at the same time, all in :mode. The board points decide the team match.', ['mode' => ChessModes::label('rapid')]),
+            'lead' => match (true) {
+                $blockli && $go => __('Two clans play chess, Blockli or Go on 2 or 3 boards at the same time, all in :mode. The board points decide the team match.', $goMode),
+                $go => __('Two clans play chess or Go on 2 or 3 boards at the same time, all in :mode. The board points decide the team match.', $goMode),
+                $blockli => __('Two clans play chess or Blockli on 2 or 3 boards at the same time, all in :mode. The board points decide the team match.', $mode),
+                default => __('Two clans play chess on 2 or 3 boards at the same time, all in :mode. The board points decide the team match.', $mode),
+            },
             'facts' => [
                 [__('Boards'), '2 / 3'],
                 [__('Lineup lock'), __(':time before the start', ['time' => self::minutes($lock)])],
@@ -332,13 +361,17 @@ final class RulesPage
             'items' => [
                 __('Team matches are played in rapid only. The challenging captain picks 2 or 3 boards.'),
                 __('Each captain names one player per board until :time before the start. A clan without a full lineup at the lock loses the whole team match by forfeit; if neither clan named one, it is void.', ['time' => self::minutes($lock)]),
-                __('At the lock the league orders each side by rapid Elo: the strongest player plays board 1. The challenging clan has White on boards 1 and 3.'),
+                $go
+                    ? __('At the lock the league orders each side by rapid Elo: the strongest player plays board 1. In chess and Blockli the challenging clan has White on boards 1 and 3.')
+                    : __('At the lock the league orders each side by rapid Elo: the strongest player plays board 1. The challenging clan has White on boards 1 and 3.'),
                 __('Every board starts on its own at the agreed time. The side to move has :seconds for the first move, or loses that board by forfeit. A board the league starts late still gives at least :floor from its actual start.', ['seconds' => self::seconds(ChessTeamMatches::firstMoveSeconds()), 'floor' => self::seconds(ChessTeamMatches::lateStartFloorSeconds())]),
                 __('A board forfeit counts one point for the side that showed up. A board where neither side moved is void and counts for nobody.'),
                 __('A win is 1 point, a draw ½. The clan with more board points wins the team match and its +5 hashrate bonus. Equal points are a team draw: each clan keeps the hashrate of its boards, without a bonus.'),
                 __('In a rated team match every board is a rated solo game on the rapid ladder. A friendly is unrated and earns no hashrate.'),
                 __('Two clans play one rated team match per :time. Friendlies are not limited.', ['time' => self::minutes((int) config('esports.team_matches.rated_pair_days', 7) * 1440)]),
                 __('From the lock until the end the named players cannot start any other game.'),
+                ...($blockli ? [__('Blockli team matches follow the same rules with a Blockli rapid lineup: the boards are ordered by Blockli rapid Elo, the challenging clan has the first move on boards 1 and 3, and in a rated team match every board is a rated solo game on the Blockli rapid ladder.')] : []),
+                ...($go ? [__('Go team matches follow the same rules with one rapid lineup per board size, each board on that size\'s rapid clock (:clocks): the boards are ordered by that size\'s rapid Elo, the challenging clan has the first move, Black, on boards 1 and 3, and in a rated team match every board is a rated solo game on that size\'s rapid ladder.', ['clocks' => $goClocks])] : []),
             ],
             'links' => [[__('Clans'), route('clans.index')], [__('Matches'), route('matches.index', ['game' => 'team'])]],
         ];
@@ -413,6 +446,8 @@ final class RulesPage
         ], [
             'id' => Hyperbitcoinization::SLUG.'-points',
             'title' => __('Hyperbitcoinization season points'),
+            // The sidebar names it under "Hyperbitcoinization", the entry right above: "Season-Punkte" holds one line in 224 px.
+            'nav' => __('Season points'),
             'lead' => __('Points of a rated match of everyone for themselves, by place.'),
             'table' => ['head' => [__('Table'), __('Places 1, 2, 3 …')], 'rows' => $points],
         ]];
@@ -505,6 +540,7 @@ final class RulesPage
                 __('You lose when you have no piece or no move left.'),
                 __('A draw by agreement, by the same position with the same side to move for the third time, or after :moves moves of each side with only kings moving and nothing captured.', ['moves' => intdiv(CheckersRules::QUIET_PLY_LIMIT, 2)]),
                 __('Squares are named as in chess, a1 in White\'s bottom left corner. A step reads c3-d4, a capture c3xe5xc7.'),
+                ...self::takeBack(),
                 self::correspondence(),
                 __('Every game ends: men only step forward and every capture takes pieces off, so the quiet moves above run out.'),
             ],
@@ -530,8 +566,9 @@ final class RulesPage
             'game' => Blockli::SLUG,
             'lead' => __('A race on 9 × 9: bring your pawn to the far side first, and block the other pawn\'s way.'),
             'facts' => [
-                // Correspondence only (user, 2026-10-07: fast modes are for chess).
-                [__('Time control'), __('1 move a day')],
+                // Blitz and rapid as chess has them, and one move a day (user, 2026-10-11).
+                [__('Time control'), implode(', ', [__('Blitz 5+3'), __('Rapid 10+5'), __('1 move a day')])],
+                [__('First move'), self::seconds((int) config('esports.board_games.first_move_seconds'))],
             ],
             'items' => [
                 __('White starts on e1 and wins on rank 9, Black starts on e9 and wins on rank 1. White moves first.'),
@@ -539,8 +576,96 @@ final class RulesPage
                 __('The pawn steps one square up, down, left or right, never through a block. Facing the other pawn, it jumps straight over it; with a block or the edge behind that pawn, it steps beside it instead.'),
                 __('A block is two squares long and lies in the groove between squares. It may not overlap or cross another block, and it may not cut either pawn off from its goal.'),
                 __('Tap a marked square to move. For a block tap a groove, or Set a block: it shows where it lands. Tap it again or press Confirm; Rotate turns it.'),
-                __('A draw by agreement, by the same position with the same side to move for the third time, or after :moves moves of each side without a new block. These draw rules are the league\'s, the published rules have none.', ['moves' => intdiv(BlockliRules::QUIET_PLY_LIMIT, 2)]),
+                ...self::takeBack(),
+                // 21 times, not three: a pawn cannot pass, so moving to and fro to wait is play (DerCaddy, 2026-10-09).
+                __('A draw by agreement, when the same position with the same side to move has stood there :times times (the board warns one time before), or after :moves moves of each side without a new block. These draw rules are the league\'s, the published rules have none.', ['times' => BlockliRules::REPETITIONS, 'moves' => intdiv(BlockliRules::QUIET_PLY_LIMIT, 2)]),
+                // The race standing (BlockliRules::standing()), with the decimal mark of the page's language.
+                __('Beside the board the race is counted: each side has the steps its pawn still needs to its goal, minus :rate for every block it has left; the lower count leads.', ['rate' => app()->getLocale() === 'de' ? str_replace('.', ',', (string) BlockliRules::BLOCK_STEPS) : (string) BlockliRules::BLOCK_STEPS]),
                 __('Squares are named as in chess, a1 in White\'s bottom left corner. A pawn move reads e2, a block e3h or e3v after the square left below its middle.'),
+                self::correspondence(),
+            ],
+        ]];
+    }
+
+    /**
+     * Blockspace, only while it is switched on: the rules of BlockspaceRules, its numbers read from there.
+     *
+     * @return list<Section>
+     */
+    private static function blockspace(): array
+    {
+        if (app(GameRegistry::class)->find(Blockspace::SLUG) === null) {
+            return [];
+        }
+
+        return [[
+            'id' => Blockspace::SLUG,
+            'title' => GameNames::game(Blockspace::SLUG),
+            'game' => Blockspace::SLUG,
+            'lead' => __('Two miners fill one block of 9 × 21 cells from the mempool. Whoever collects the higher yield wins.'),
+            'facts' => [
+                [__('Time control'), implode(', ', [__('Blitz 5+3'), __('Rapid 10+5'), __('1 move a day')])],
+                [__('First move'), self::seconds((int) config('esports.board_games.first_move_seconds'))],
+            ],
+            'items' => [
+                __('The mempool holds each of the 21 forms of one to five cells twice, in a hidden order. :rungs of them stand on the ladder, the oldest on top.', ['rungs' => BlockspaceRules::RUNGS]),
+                __('A transaction brings its size plus its rung: :bonus from the oldest to the newest. Everything behind what you take moves up a rung, and the next one comes in.', ['bonus' => implode(', ', BlockspaceRules::BONUS)]),
+                __('The sides move Orange, Blue, Blue, Orange, again and again.'),
+                __('Your first stones cover your start cell: e2 for Orange, e20 for Blue. After that your new stones touch your own at a corner and never along an edge. The other side\'s stones only take their cells.'),
+                __('You may pass: the oldest transaction falls out and the turn goes on.'),
+                __('A side with nothing to set sits its turn out. Nothing falls out for it, and it is back as soon as a transaction fits one of its corners. The move list notes every turn sat out.'),
+                __('Blitz adds the fuse: at every second turn the oldest transaction falls out by itself. A glowing line along the bottom of the top transaction shows it is burning: it is gone after the turn being played, unless that player takes it.'),
+                __('The game ends when the ladder is empty, when neither side can set, or after :passes passes in a row. The higher yield wins, an equal yield is a draw.', ['passes' => BlockspaceRules::PASS_LIMIT]),
+                __('Take a transaction, turn it and set it. With a mouse: left click takes and sets, right click turns, a long right click mirrors. The board shows no places, finding them is the game.'),
+                __('While transactions are still to come a move cannot be taken back: the next one would be known.'),
+                __('Yield counts in sat, the points of this game. No real sats change hands.'),
+                self::correspondence(),
+            ],
+        ]];
+    }
+
+    /**
+     * Go (DerCaddy, 2026-10-27), one section for the sizes switched on: the
+     * rules of GoRules, its numbers read from there; the time controls of each
+     * size from its modes.
+     *
+     * @return list<Section>
+     */
+    private static function go(): array
+    {
+        $registry = app(GameRegistry::class);
+        $sizes = array_keys($registry->members(Go::GROUP));
+
+        if ($sizes === []) {
+            return [];
+        }
+
+        $facts = array_map(function (string $slug) use ($registry): array {
+            $modes = array_map(fn (string $mode): string => $mode === 'correspondence' ? __('1 move a day') : GameNames::mode($slug, $mode), array_keys($registry->find($slug)?->modes() ?? []));
+
+            return [__('Time control').' · '.GameNames::game($slug), implode(', ', $modes)];
+        }, $sizes);
+        $komi = app()->getLocale() === 'de' ? str_replace('.', ',', (string) GoRules::KOMI) : (string) GoRules::KOMI;
+
+        return [[
+            'id' => 'go',
+            'title' => 'Go',
+            'lead' => __('The old game of surrounding: on 9 × 9, 13 × 13 or 19 × 19, played out and then counted.'),
+            'facts' => [
+                ...$facts,
+                [__('Komi for White'), $komi],
+                [__('First move'), self::seconds((int) config('esports.board_games.first_move_seconds'))],
+            ],
+            'items' => [
+                __('Black moves first. In turn each side puts a stone on an empty intersection, or passes.'),
+                __('Stones of one colour joined along the lines form a group. A group without an empty neighbouring point (a liberty) is captured and comes off the board.'),
+                __('No stone may go where its group would have no liberty, unless it captures. A single stone just captured in a ko may not be taken back at once: play elsewhere first.'),
+                __('Two passes in a row end the game. It is counted as it stands, with nothing marked dead: each side has its stones and the empty points that touch only its stones; White adds a komi of :komi. So capture dead stones before you pass: a stone in your own area costs you nothing.', ['komi' => $komi]),
+                __('The same stones with the same side to move a third time draw the game; so does a draw by agreement. A game that reaches :limit moves per point of the board is drawn too, it is not counted.', ['limit' => GoRules::MOVE_LIMIT]),
+                __('Beside the board the count as it stands is shown all the time, so you see what passing would mean. Show area marks each side\'s empty points.'),
+                __('Tap a point: your stone shows there, tap it again or press Set stone. With a mouse a click places it. Before your first pass of a game and when your opponent has just passed, Pass asks once more, with the count the game would end in.'),
+                __('Points are named as on a go board: files A to T without I, ranks from the bottom. The board stays the same way round for both players.'),
+                ...self::takeBack(),
                 self::correspondence(),
             ],
         ]];
@@ -575,10 +700,23 @@ final class RulesPage
                 __('A side left with two men loses, and so does a side that cannot move.'),
                 __('The same position a third time is a draw, and so are :moves moves each without a mill.', ['moves' => intdiv(NineMensMorrisRules::QUIET_PLY_LIMIT, 2)]),
                 __('To move, click your man and then the point. After a mill, click the man you remove.'),
+                ...self::takeBack(),
                 self::correspondence(),
                 __('Every game ends: once all men are placed, every mill takes a man off, and the moves without a mill above run out.'),
             ],
         ]];
+    }
+
+    /**
+     * Taking a move back (BoardGameService::takeBack(); DerCaddy and the players, 2026-10-15), while the window is on.
+     *
+     * @return list<string>
+     */
+    private static function takeBack(): array
+    {
+        $seconds = (int) config('esports.board_games.take_back_seconds', 0);
+
+        return $seconds > 0 ? [__('Take back: for :seconds seconds after your move, until your opponent answers it, Take back undoes it, without asking. The time since your move counts as yours, your opponent\'s clock loses nothing.', ['seconds' => $seconds])] : [];
     }
 
     /**
@@ -633,9 +771,14 @@ final class RulesPage
             return [];
         }
 
+        // The sidebar's label is the game's short name ("AoE2", as on the mempool cube), not "Age of Empires II: Definitive
+        // Edition": 224 px hold it on one line, whole, and "…II-Turniere" no longer wraps at its hyphen.
+        $nav = GameNames::cube($slug);
+
         $sections = [[
             'id' => $slug,
             'title' => GameNames::game($slug),
+            'nav' => $nav,
             'lead' => __('The league\'s defaults for every Age of Empires II lobby, casual 1v1 and clan series. The host sets them when creating the lobby.'),
             'facts' => LobbyRules::facts($slug),
             'items' => LobbyRules::items($slug),
@@ -648,6 +791,7 @@ final class RulesPage
             $sections[] = [
                 'id' => $slug.'-tournaments',
                 'title' => __(':game tournaments', ['game' => GameNames::game($slug)]),
+                'nav' => __(':game tournaments', ['game' => $nav]),
                 'lead' => __('Every :game tournament and cup is one lobby match. The league sets each lobby at the draw; its settings follow its players.', ['game' => GameNames::game($slug)]),
                 'facts' => [
                     [__('Players per lobby'), __(':min to :max', ['min' => min(Lobbies::minEntries($slug), Lobbies::maxPlayers($slug)), 'max' => Lobbies::maxPlayers($slug)])],
@@ -805,7 +949,13 @@ final class RulesPage
                 __('Sign up on the tournament page before sign-up closes. Rules and prizes are fixed from then on.'),
                 __('Mixed teams and seeds are drawn from the hash of a Bitcoin block mined after sign-up closed, once it has :count confirmations. Anyone can check the draw.', ['count' => (int) config('esports.bitcoin.confirmations')]),
                 __('A side that misses its first move or does not show up loses the match by forfeit. Both missing: the higher seed advances in a knockout, both lose in Swiss and round robin.'),
+                __('In a board game only the side that moves first can miss the first move: the game starts once more with the same colours, and a second miss loses the pairing for that side.'),
+                ...(NoShowDisqualifier::threshold() > 0 ? [__('An entry that loses :count matches of a tournament by not showing up is disqualified by the league; its open matches go to the opponents.', ['count' => NoShowDisqualifier::threshold()])] : []),
                 __('A drawn knockout chess game is replayed with the colours swapped, at most :count times; then the higher seed advances.', ['count' => (int) $t['drawn_replays']]),
+                __('A Blockli pairing plays two games with the colours swapped. In a knockout a third game decides at 1:1; if that one is drawn too, the tournament page says what follows: the race standing of its final position, or replays as for chess. In Swiss and in a round robin 1:1 is a draw, with no third game.'),
+                __('In a Blockli round robin or round-robin group the organizer chooses one game per pairing or two, and whether the two count as one pairing (1:1 is a draw, no third game) or game by game (a win 1, a draw ½ each); the tournament page names both under Pairings.'),
+                // A combined tournament (FormatOptions::$games; DerCaddy 2026-11-11, user: "dynamisch konfigurierbar").
+                __('A combined tournament plays the games its organizer lined up, up to :count per pairing: chess and board games of one time control, a game may repeat, one game each, the colours alternating per game. In a knockout a level score goes to deciders, the games in turn or always the first, as the tournament page says under Pairings; in Swiss and a round robin it is a draw. Each game is rated on its own ladder.', ['count' => FormatOptions::maxSequence()]),
                 __('A report or a no-show claim the other side does not answer in time is decided by the league.'),
                 __('Players get reminders :list minutes before the league decides a waiting match.', ['list' => implode(', ', (array) $t['reminders'])]),
                 __('In a tournament run by its directors, the directors enter every result; players report nothing.'),
@@ -875,13 +1025,11 @@ final class RulesPage
             'lead' => __('A prize pot is the tournament’s own Lightning wallet. The league’s own wallet is never used for it.'),
             'facts' => [
                 [__('Default split'), implode(' / ', Tournament::DEFAULT_SPLIT).' %'],
-                [__('Fee reserve'), __(':percent %, at least :min sats', ['percent' => PrizePool::WALLET_FEE_PERCENT, 'min' => PrizePool::WALLET_FEE_MIN])],
                 [__('Places with a prize'), __('up to :count', ['count' => PrizePool::MAX_PLACES])],
             ],
             'items' => [
                 __('The pot shown is the pot as the tournament sets it, less what was already paid out.'),
                 __('Prizes are a share per place (for example :presets) or fixed sats per place. They cannot change after sign-up closed.', ['presets' => $presets]),
-                __('The fee reserve stays in the wallet for routing fees. With shares, the places split the pot less the reserve; with fixed sats, the pot must cover them plus the reserve.'),
                 __('Tied places share their prizes equally. A team’s prize is split equally among its roster. Rounding is down to whole sats; the rest stays in the pot.'),
                 __('After the tournament an admin checks the places and approves the payouts. Each player is paid to the Lightning address in their Nostr profile at that moment.'),
                 __('Without a Lightning address the payout waits until you add one and an admin approves it. A changed address also needs an admin’s approval.'),
@@ -911,6 +1059,11 @@ final class RulesPage
                 __('Admins decide disputes and can void or correct a result. Their decision is shown on the match.'),
                 __('If an admin rules a disputed result report false, the reporting side loses the match and the captain who reported gets a confirmed false report.'),
                 __(':count confirmed false reports within :days days mean no rated play for :lock days from the last one. Casual play stays open, and the page where rated play is refused says until when.', ['count' => FairPlay::threshold(), 'days' => FairPlay::windowDays(), 'lock' => FairPlay::lockDays()]),
+                __('Agreed or deliberately lost games cost their blocks at the season review and can lock rated play.'),
+                // Only while Hyperbitcoinization is switched on; the numbers are the settings in force (FairPlay).
+                ...(app(GameRegistry::class)->find(Hyperbitcoinization::SLUG) === null ? [] : [
+                    __('Leaving a rated Hyperbitcoinization match, or letting its turns run out, counts as a loss. From match no. :count you leave within :days days, rated play is locked in every game for :lock days.', ['count' => FairPlay::forfeitThreshold(), 'days' => FairPlay::forfeitWindowDays(), 'lock' => FairPlay::forfeitLockDays()]),
+                ]),
                 __('One player, one account in the league. An admin can link the accounts of one player: only the main account plays rated matches and wins prizes, and results between the accounts are void. Unlinking brings rated play and prizes back; voided results stay void.'),
             ],
             'links' => [[__('How results are verified'), route('protocol')]],
@@ -931,7 +1084,7 @@ final class RulesPage
                 [__('Pause between messages'), self::seconds(intdiv((int) config('esports.game_chat.cooldown_ms'), 1000))],
             ],
             'items' => [
-                __('The chats of a match room and of a chess game are end-to-end encrypted over Nostr: the league server never receives or stores these messages.'),
+                __('The chats of a match room and of a game are end-to-end encrypted over Nostr: the league server never receives or stores these messages.'),
                 __('The game channels and the stream chat are public Nostr messages. Anyone can read them.'),
                 __('Mute a player to hide their messages; the mute is yours alone.'),
                 __('Polls and votes in a game channel count only from members and players with a result in the league.'),

@@ -37,8 +37,9 @@ use Illuminate\Support\Facades\Storage;
  *
  * Zaps to the tournament's calendar event add on top (user, 2026-10-02:
  * „Diese zahlen oben drauf auf den Topf also +"): the pot shown is the pot
- * as set plus every zap with a verified receipt ({@see ZapSponsors}), split
- * like it. Sponsors entered by the organizer are part of the pot as set.
+ * as set plus every zap with a verified receipt and every anonymous top-up
+ * ({@see ZapSponsors::onTopSats()}, user 2026-10-23), split like it.
+ * Sponsors entered by the organizer are part of the pot as set.
  *
  * Two ways to set the prizes, both part of the rules players sign up under
  * (they change while the tournament is a draft or open for sign-up, never
@@ -86,7 +87,7 @@ final class PrizePool
      * The pot's sats: the pot as the tournament sets it (user, 2026-09-28:
      * „nicht die Zahl nehmen, die in der Wallet als Balance ist, sondern den
      * Pot, wie er im Turnier eingestellt ist“), the fixed prizes' sum or the
-     * target, plus the zaps on top; without either, what came in (booked in
+     * target, plus the zaps and top-ups on top; without either, what came in (booked in
      * the league wallet, zaps included, and paid outside it). Null without a
      * pot.
      */
@@ -97,27 +98,27 @@ final class PrizePool
         }
 
         if ($tournament->prizeMode() === Tournament::PRIZES_FIXED) {
-            return self::fixedTotal($tournament) + $this->zapSats($tournament);
+            return self::fixedTotal($tournament) + $this->onTopSats($tournament);
         }
 
         return $tournament->prize_target_sats === null
             ? $this->fundedSats($tournament) + self::paidOutsideSats($tournament)
-            : $tournament->prize_target_sats + $this->zapSats($tournament);
+            : $tournament->prize_target_sats + $this->onTopSats($tournament);
     }
 
     /**
      * The pot the payout splits: the pot as set (potSats(): the target, or what came in plus what sponsors paid
-     * outside the wallet; fixed prizes plus zaps), all of it, whatever the wallet holds (user, 2026-10-04).
+     * outside the wallet; fixed prizes plus what was paid in on top), all of it, whatever the wallet holds (user, 2026-10-04).
      */
     public function payoutPotSats(Tournament $tournament): int
     {
         return max(0, (int) $this->potSats($tournament));
     }
 
-    /** The sats zapped on top of the pot (verified receipts before it closed). */
-    public function zapSats(Tournament $tournament): int
+    /** The sats paid in on top of the pot before it closed: verified zaps and anonymous top-ups. */
+    public function onTopSats(Tournament $tournament): int
     {
-        return $this->zapSponsors->zapSats($tournament);
+        return $this->zapSponsors->onTopSats($tournament);
     }
 
     /**
@@ -170,7 +171,16 @@ final class PrizePool
     }
 
     /**
-     * What is still to be won: the pot as set less the prizes paid so far
+     * The prizes settled so far: paid out, or passed on to the next pot by their winner (user, 2026-10-23: a passed-on
+     * pot still read „16 800 von 16 800 sats noch zu gewinnen").
+     */
+    public static function settledSats(Tournament $tournament): int
+    {
+        return (int) $tournament->payouts()->whereIn('status', [PayoutStatus::Paid, PayoutStatus::Forwarded])->sum('amount_sats');
+    }
+
+    /**
+     * What is still to be won: the pot as set less the prizes settled so far
      * (user, 2026-09-28: „Keine Abhängigkeit zur Wallet Balance. Nur zu dem
      * was bisher ausgezahlt wurde“); null without a pot.
      */
@@ -178,7 +188,7 @@ final class PrizePool
     {
         $pot = $this->potSats($tournament);
 
-        return $pot === null ? null : max(0, $pot - self::paidSats($tournament));
+        return $pot === null ? null : max(0, $pot - self::settledSats($tournament));
     }
 
     /** The routing-fee reserve on an amount of sats. */
@@ -265,7 +275,7 @@ final class PrizePool
     public function projection(Tournament $tournament): array
     {
         if ($tournament->prizeMode() === Tournament::PRIZES_FIXED) {
-            $bonus = self::zapBonus($tournament->prizeFixed(), $this->zapSats($tournament));
+            $bonus = self::zapBonus($tournament->prizeFixed(), $this->onTopSats($tournament));
 
             return array_map(fn (int $sats, int $index): array => ['place' => $index + 1, 'percent' => null, 'sats' => $sats + $bonus[$index]],
                 $tournament->prizeFixed(), array_keys($tournament->prizeFixed()));
@@ -290,8 +300,8 @@ final class PrizePool
      */
     public function funding(Tournament $tournament): array
     {
-        // Fixed prizes are funded without the zaps on top: those are split on top of them.
-        $balance = $this->fundedSats($tournament) - ($tournament->prizeMode() === Tournament::PRIZES_FIXED ? $this->zapSats($tournament) : 0);
+        // Fixed prizes are funded without the sats on top: those are split on top of them.
+        $balance = $this->fundedSats($tournament) - ($tournament->prizeMode() === Tournament::PRIZES_FIXED ? $this->onTopSats($tournament) : 0);
 
         if ($tournament->prizeMode() === Tournament::PRIZES_FIXED) {
             $total = self::fixedTotal($tournament);
@@ -407,21 +417,37 @@ final class PrizePool
     }
 
     /**
-     * The prize pot of the tournament create and edit pages and the pool
-     * page: off (`$enabled` false) or on, booked in the league wallet, with
-     * its prizes. No wallet is asked for (user, 2026-10-02). A published
-     * tournament's pot is open at once, and the rules on Nostr get a new
-     * version when the pot or its prizes changed.
+     * Why a form's pot fields would be refused, or null when they would be saved: the target as typed (a whole number
+     * of sats in percent mode), then checkPot() with its authorization. Saves nothing (P1 gate M2).
      *
-     * The prizes (mode, split, fixed amounts) change only until sign-up
-     * closes; after the payouts were approved nothing changes.
-     *
-     * @param  array<int, mixed>  $split  percents per place (percent mode)
-     * @param  array<int, mixed>  $fixed  sats per place (fixed mode)
-     *
-     * @throws TournamentRuleViolation
+     * @param  array<int, mixed>  $split
+     * @param  array<int, mixed>  $fixed
      */
-    public function configurePot(Tournament $tournament, User $user, bool $enabled, ?int $targetSats, string $mode, array $split, array $fixed = []): Tournament
+    public function refusal(Tournament $tournament, User $user, bool $enabled, string $target, string $mode, array $split, array $fixed = []): ?string
+    {
+        $target = trim($target);
+
+        if ($enabled && $mode === Tournament::PRIZES_PERCENT && $target !== '' && ! ctype_digit($target)) {
+            return __('The target is a whole number of sats.');
+        }
+
+        try {
+            $this->checkPot($tournament, $user, $enabled, $enabled && $target !== '' && ctype_digit($target) ? (int) $target : null, $mode, $split, $fixed);
+        } catch (TournamentRuleViolation $violation) {
+            return $violation->getMessage();
+        }
+
+        return null;
+    }
+
+    /**
+     * The checks of configurePot() without writing anything (P1 gate M2): the edit page runs them before it saves the
+     * other fields, so a refused pot leaves the whole form unsaved. Throws TournamentRuleViolation like configurePot().
+     *
+     * @param  array<int, mixed>  $split
+     * @param  array<int, mixed>  $fixed
+     */
+    public function checkPot(Tournament $tournament, User $user, bool $enabled, ?int $targetSats, string $mode, array $split, array $fixed = []): void
     {
         $this->authorize($tournament, $user);
         $this->refuseWhenEnded($tournament);
@@ -447,6 +473,29 @@ final class PrizePool
         if ($prizesChanged && ($error = $mode === Tournament::PRIZES_FIXED ? self::fixedError($fixed) : self::splitError($split)) !== null) {
             throw new TournamentRuleViolation('split', $error);
         }
+    }
+
+    /**
+     * The prize pot of the tournament create and edit pages and the pool
+     * page: off (`$enabled` false) or on, booked in the league wallet, with
+     * its prizes. No wallet is asked for (user, 2026-10-02). A published
+     * tournament's pot is open at once, and the rules on Nostr get a new
+     * version when the pot or its prizes changed.
+     *
+     * The prizes (mode, split, fixed amounts) change only until sign-up
+     * closes; after the payouts were approved nothing changes.
+     *
+     * @param  array<int, mixed>  $split  percents per place (percent mode)
+     * @param  array<int, mixed>  $fixed  sats per place (fixed mode)
+     *
+     * @throws TournamentRuleViolation
+     */
+    public function configurePot(Tournament $tournament, User $user, bool $enabled, ?int $targetSats, string $mode, array $split, array $fixed = []): Tournament
+    {
+        $this->checkPot($tournament, $user, $enabled, $targetSats, $mode, $split, $fixed);
+        $split = array_map(fn ($value): int => is_numeric($value) ? (int) $value : 0, array_values($split));
+        $fixed = array_map(fn ($value): int => is_numeric($value) ? (int) $value : 0, array_values($fixed));
+        $prizesChanged = $enabled && $this->prizesDiffer($tournament, $mode, $split, $fixed);
 
         return DB::transaction(function () use ($tournament, $enabled, $targetSats, $mode, $split, $fixed, $prizesChanged): Tournament {
             $locked = Tournament::query()->whereKey($tournament->id)->lockForUpdate()->firstOrFail();

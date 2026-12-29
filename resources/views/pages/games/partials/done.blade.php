@@ -2,12 +2,16 @@
     A finished or aborted game (ChessGameDone.dc.html): result, facts, replay
     with the move list as buttons, the game file (PGN) to copy or download,
     and the Proof with the league's NIP-64 record. Each player's rating shows
-    with this game's change (casual Elo before Block 0, P7b); Hashrate says
-    what a rated game mined (P7e, ChessGameService::mining()) and stays
-    "does not count" for casual games.
+    with this game's change (casual Elo before Block 0, P7b); the result
+    banner says in one line what a rated game mined (the block and its sats,
+    or no block with the short reason; P7e, ChessGameService::mining()), the
+    "Season block" row keeps the full sentence and stays "does not count"
+    for casual games.
 
     Daily games add ChessStates "Deadline missed" when time ran out; a record
-    that is not on a relay yet shows ChessStates "Public record delayed".
+    that is not on a relay yet shows ChessStates "Public record delayed" while
+    nostr:republish still tries (RelayRetries); after that the Proof says
+    calmly that the league keeps the record, never "retrying" for good.
     The record of a rated game is signed by the league when it ends (NIP
     rev. 9.4; casual games get none);
     games that ended before carry a player's record or, daily, the last move's
@@ -20,6 +24,7 @@
     use App\Support\Chess\ChessGameService;
     use App\Support\Chess\ChessPgn;
     use App\Support\Nostr\NostrKeys;
+    use App\Support\Nostr\RelayRetries;
 
     $aborted = $game->status === ChessGameStatus::Aborted;
     $mining = app(ChessGameService::class)->mining($game);
@@ -56,7 +61,13 @@
     $viewerZone = auth()->user()->timezone ?? config('app.timezone');
     $days = $game->ended_at && $game->created_at ? max(1, (int) ceil($game->created_at->diffInHours($game->ended_at) / 24)) : 1;
     $missedDeadline = $daily && $game->end_reason === ChessEndReason::Timeout;
-    $publicState = $record === null ? 'unsigned' : ($configured === 0 ? 'no-relay' : ($accepted > 0 ? 'published' : 'retrying'));
+    $publicState = match (true) {
+        $record === null => 'unsigned',
+        $configured === 0 => 'no-relay',
+        $accepted > 0 => 'published',
+        RelayRetries::pending($record, $relays, config('esports.relays', []), now()) => 'retrying',
+        default => 'kept',
+    };
 @endphp
 
 <div @class(['flex flex-col gap-5 px-4 pb-8 lg:px-12 lg:pb-10', 'max-lg:pb-24' => $chat ?? null]) data-test="chess-game-done">
@@ -90,6 +101,16 @@
                     {{ $lastMove ? $moveCount.'. '.($game->ply % 2 === 0 ? '… ' : '').\App\Support\Chess\SanNotation::display($lastMove->san).' · ' : '' }}{{ $timeControl }} · {{ trans_choice(':count move|:count moves', $moveCount) }} · {{ __('time left :white vs :black', ['white' => $clock($game->white_ms), 'black' => $clock($game->black_ms)]) }}
                 @endif
             </span>
+            {{-- The mining moment (UX audit 2026-11-17, F4): the block and its sats, or no block with the short reason. --}}
+            @if ($mining !== null)
+                <span @class(['mt-1 flex items-start gap-2.5 self-start rounded-[4px] border px-3 py-2.5', 'border-btc-ring bg-btc-chip' => $mining['status'] === 'block', 'border-hairline bg-well' => $mining['status'] !== 'block']) data-test="done-block" data-status="{{ $mining['status'] }}">
+                    <x-icon name="mining" :size="18" class="mt-0.5 shrink-0 {{ $mining['status'] === 'block' ? 'text-btc' : 'text-ink-3' }}" />
+                    <span class="flex min-w-0 flex-col gap-0.5">
+                        <b @class(['text-base leading-tight', 'text-btc-hi' => $mining['status'] === 'block'])>{{ $mining['title'] }}</b>
+                        <span class="text-[13px] leading-normal text-ink-2">{{ $mining['detail'] }}</span>
+                    </span>
+                </span>
+            @endif
         </span>
         <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1.5 text-[13px]">
             @foreach (['w', 'b'] as $pc)
@@ -135,6 +156,11 @@
         </section>
     @endif
 
+    {{-- Plan "Season vs. Casual", P5: the opponent list grows here; add, accept, or "rated next time" (players only). --}}
+    @if ($rival)
+        <x-opponents.after-game :players="[$rival]" game="chess" :mode="$game->mode" :rated="(bool) $game->rated" class="lg:max-w-[720px]" />
+    @endif
+
     {{-- Deadline missed (ChessStates) --}}
     @if ($missedDeadline && $color !== null)
         @php($lost = $color !== $winner)
@@ -145,11 +171,11 @@
             </span>
             <span class="text-[13px] leading-normal text-ink-2">
                 {{ __(':number vs :name, you play :color.', ['number' => $game->number(), 'name' => $players[$color === 'w' ? 'b' : 'w']['name'], 'color' => $color === 'w' ? __('White') : __('Black')]) }}
-                {{ $lost ? __('Your time for move :n ran out :at.', ['n' => $moveCount + ($game->ply % 2 === 0 ? 1 : 0), 'at' => $game->ended_at?->timezone($viewerZone)->isoFormat('ddd YYYY-MM-DD HH:mm')]) : __('Their time ran out :at.', ['at' => $game->ended_at?->timezone($viewerZone)->isoFormat('ddd YYYY-MM-DD HH:mm')]) }}
+                {{ $lost ? __('Your time for move :n ran out :at.', ['n' => $moveCount + ($game->ply % 2 === 0 ? 1 : 0), 'at' => \App\Support\Formats::date($game->ended_at, true, $viewerZone)]) : __('Their time ran out :at.', ['at' => \App\Support\Formats::date($game->ended_at, true, $viewerZone)]) }}
             </span>
             <div class="flex flex-col">
                 <div class="grid h-10 grid-cols-[110px_minmax(0,1fr)] items-center border-b border-hairline text-[13px]"><span class="text-ink-2">{{ __('Daily Elo') }}</span><x-rating :rating="$players[$color]['rating']" :delta="$players[$color]['rating']['delta']" /></div>
-                <div class="grid min-h-10 grid-cols-[110px_minmax(0,1fr)] items-center border-b border-hairline py-1.5 text-[13px]"><span class="text-ink-2">{{ __('Hashrate') }}</span><span @class(['text-win' => ($mining['status'] ?? null) === 'block'])>{{ $mining['text'] ?? __('casual games do not count') }}</span></div>
+                <div class="grid min-h-10 grid-cols-[110px_minmax(0,1fr)] items-center border-b border-hairline py-1.5 text-[13px]"><span class="text-ink-2">{{ __('Season block') }}</span><span @class(['text-win' => ($mining['status'] ?? null) === 'block'])>{{ $mining['text'] ?? __('casual games do not count') }}</span></div>
             </div>
             @if ($lost)
                 <a href="{{ route('settings.notifications') }}" class="text-[13px] font-bold text-ink hover:text-btc-hi">{{ __('Turn on reminders before the deadline') }}</a>
@@ -161,7 +187,7 @@
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
         <div class="rounded-lg bg-card px-4 py-2 lg:px-6">
             @foreach ([
-                [__('Played'), ($game->created_at?->isoFormat('ddd YYYY-MM-DD · HH:mm') ?? '').($game->ended_at ? ' '.__('to').' '.($daily ? $game->ended_at->isoFormat('ddd YYYY-MM-DD · HH:mm') : $game->ended_at->isoFormat('HH:mm')) : '')],
+                [__('Played'), (\App\Support\Formats::date($game->created_at) ?? '').($game->ended_at ? ' '.__('to').' '.($daily ? \App\Support\Formats::date($game->ended_at) : $game->ended_at->isoFormat('HH:mm')) : '')],
                 [__('Time control'), $timeControl],
                 [__('Kind'), $game->rated ? __('Rated') : __('Casual · casual Elo only')],
                 [__('Ending'), $aborted ? __('Aborted before both first moves') : __(':reason, decided by the server', ['reason' => $reason])],
@@ -170,7 +196,7 @@
             @endforeach
         </div>
         <div class="rounded-lg bg-card px-4 py-2 lg:px-6">
-            @foreach ([[__('Rating'), $game->rated ? __('rated Elo with rank') : __('casual Elo, no rank')], [__('Hashrate'), $mining['text'] ?? __('casual games do not count')], [__('Moves'), trans_choice(':count half-move|:count half-moves', $game->ply)], [__('Game number'), $game->number()]] as [$key, $value])
+            @foreach ([[__('Rating'), $game->rated ? __('rated Elo with rank') : __('casual Elo, no rank')], [__('Season block'), $mining['text'] ?? __('casual games do not count')], [__('Moves'), trans_choice(':count half-move|:count half-moves', $game->ply)], [__('Game number'), $game->number()]] as [$key, $value])
                 <div class="grid min-h-11 grid-cols-[120px_minmax(0,1fr)] items-center border-b border-hairline py-2 text-sm last:border-0 lg:grid-cols-[180px_minmax(0,1fr)]"><span class="text-ink-2">{{ $key }}</span><span>{{ $value }}</span></div>
             @endforeach
         </div>
@@ -267,6 +293,7 @@
                                 @switch ($publicState)
                                     @case('published') {{ __('On :count of :total relays', ['count' => $accepted, 'total' => $configured]) }} @break
                                     @case('no-relay') {{ __('No relay configured here, so it is kept by the league only') }} @break
+                                    @case('kept') <span data-test="record-kept">{{ __('Not on a public relay. The league keeps the signed record, and the result stands.') }}</span> @break
                                     @default {{ __('Waiting for the relays, we retry on our own') }}
                                 @endswitch
                             </span>

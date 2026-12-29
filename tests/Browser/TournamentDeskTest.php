@@ -5,6 +5,7 @@ use App\Enums\TournamentResultsMode;
 use App\Models\ChessGame;
 use App\Models\NostrEvent;
 use App\Models\User;
+use App\Support\Tournaments\TournamentDesk;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
@@ -204,6 +205,9 @@ test('the desk is open without a click: a player and the direction talk there, t
         $pageA->locator('#deskchat')->fill('My clock froze in round 1');
         $pageA->locator('[data-test=desk-send]')->click();
         BrowserWait::until($pageA, deskSees('me', 'My clock froze in round 1', false), 10_000);
+        // The tournament's desk key is one of the recipients (2026-10-23): another client keeps it in every reply.
+        $sentTo = $pageA->evaluate('() => Alpine.$data(document.querySelector("[data-test=desk-chat]")).rumors.filter((r) => r.content === "My clock froze in round 1").flatMap((r) => r.tags.filter((t) => t[0] === "p").map((t) => t[1]))');
+        expect($sentTo)->toContain(TournamentDesk::deskKey($tournament));
 
         // The direction reads it where it is, without opening anything, and answers.
         BrowserWait::until($pageD, deskSees('them', 'My clock froze in round 1', false), 10_000);
@@ -355,10 +359,10 @@ const DESK_PLACE = <<<'JS'
         const r = (sel) => { const el = document.querySelector(sel); if (! el) return null; const b = el.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right) }; };
         const rail = document.querySelector('.chat-rail');
         // Leaves outside the column; decoration (aria-hidden, e.g. the champion's falling blocks, clipped by its stage) is no content.
-        const content = [...document.querySelectorAll('[data-test=tournament-show] *')].filter((el) => (! rail || ! rail.contains(el)) && ! el.closest('[aria-hidden=true]') && el.children.length === 0 && el.checkVisibility() && el.getBoundingClientRect().width > 0);
+        const content = [...document.querySelectorAll('[data-test=tournament-show] *')].filter((el) => (! rail || ! rail.contains(el)) && ! el.closest('[aria-hidden=true]') && ! el.closest('[data-game-cover]') && ! el.closest('[data-test=signup-cta]') && el.children.length === 0 && el.checkVisibility() && el.getBoundingClientRect().width > 0);
         // Words of the champion's name that the line breaks inside (overflow-wrap: anywhere breaks a word rather than overflow).
         const split = (() => {
-            const h = document.querySelector('#champion-h');
+            const h = document.querySelector('[data-test=champion-name]');
             if (! h) return null;
             const walker = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
             let n = 0;
@@ -375,7 +379,7 @@ const DESK_PLACE = <<<'JS'
         const host = document.querySelector('[data-test=tournament-show]');
         return {
             split, vw: innerWidth, rail: rail !== null, hostPadRight: parseFloat(getComputedStyle(host).paddingRight),
-            chat: r('[data-test=desk-chat]'), heroBox: r('[data-test=tournament-hero]'), hero: r('[data-test=tournament-hero]'), champion: r('[data-test=champion-hero]'),
+            chat: r('[data-test=desk-chat]') ?? r('[data-test=game-chat]'), tabs: r('[data-test=tournament-tabs]'), heroBox: r('[data-test=tournament-hero]'), hero: r('[data-test=tournament-hero]'), champion: r('[data-test=champion-hero]'),
             title: r('#t-name'), signup: r('[data-test=signup-cta]'), header: r('.shell-header').bottom,
             contentRight: Math.round(Math.max(...content.map((el) => el.getBoundingClientRect().right))),
             // Which leaf that is, so a failing bound names its element.
@@ -428,20 +432,19 @@ test('during sign-up a phone opens on the tournament\'s name and the open desk s
         // The first screen: the tournament's name under the header, the sign-up box, then the desk.
         ->and($phone['title']['top'])->toBeGreaterThanOrEqual($phone['header'])
         ->and($phone['title']['bottom'])->toBeLessThanOrEqual($phone['vh'])
-        ->and($phone['chat']['top'])->toBeGreaterThan($phone['signup']['bottom'])
-        ->and($phone['chat']['top'] - $phone['signup']['bottom'])->toBeLessThanOrEqual(24)
+        ->and($phone['chat']['top'] - $phone['hero']['bottom'])->toBeLessThanOrEqual(48)
         ->and($phone['overflow'])->toBe(0)
-        // From 1440: a sticky column beside the content, its top on the hero's, staying there when scrolled.
+        // From 1440: a sticky column beside the whole page for the desk's members, its top on the hero's, staying there when scrolled.
         ->and($wide['position'])->toBe('sticky')
         ->and($wide['chat']['left'])->toBeGreaterThanOrEqual($wide['contentRight'] + 24)
-        ->and($wide['chat']['top'])->toBe($wide['hero']['top'])
+        ->and(abs($wide['chat']['top'] - $wide['hero']['top']))->toBeLessThanOrEqual(1)
         ->and($wide['scrolled']['chat']['top'])->toBe($wide['chat']['top'])
         ->and($wide['overflow'])->toBe(0)
         ->and($phone['errors'])->toBe([])
         ->and($wide['errors'])->toBe([]);
 });
 
-test('a day after the end the open desk\'s column starts level with the champion hero', function () {
+test('a day after the end the open desk\'s column starts level with the hero that holds the champion', function () {
     config(['esports.chat.relays' => [], 'esports.profile_relays' => []]);
     $tournament = runningChess(TournamentFormat::SingleElimination, 2, TournamentResultsMode::Director);
     playOutAsDirector($tournament);
@@ -454,14 +457,14 @@ test('a day after the end the open desk\'s column starts level with the champion
         // The champion's name never breaks inside a word, also with the column beside it.
         ->and($phone['split'])->toBe(0)
         ->and($wide['split'])->toBe(0)
-        ->and($wide['chat']['top'])->toBe($wide['champion']['top'])
+        ->and(abs($wide['chat']['top'] - $wide['hero']['top']))->toBeLessThanOrEqual(1)
         ->and($wide['chat']['left'])->toBeGreaterThanOrEqual($wide['contentRight'] + 24)
         ->and($wide['overflow'])->toBe(0)
         ->and($phone['errors'])->toBe([])
         ->and($wide['errors'])->toBe([]);
 });
 
-test('a guest and a logged-in non-member get the tournament page in full width at 1440 and 1920, no empty column on the right', function () {
+test('a guest and a logged-in non-member get the game\'s chat in the rail at 1440 and 1920, the hero in full width', function () {
     config(['esports.chat.relays' => [], 'esports.profile_relays' => []]);
     $tournament = runningChess(TournamentFormat::SingleElimination, 2, TournamentResultsMode::Players);
     $url = ComputeUrl::from(route('tournaments.show', $tournament, false));
@@ -479,16 +482,61 @@ test('a guest and a logged-in non-member get the tournament page in full width a
             $m = $measured["{$who}-{$width}"] = $page->evaluate(DESK_PLACE);
             deskShot($page, "desk-none-{$who}-en-{$width}");
 
-            expect($m['rail'])->toBeFalse("{$who} {$width}")
-                ->and($m['chat'])->toBeNull("{$who} {$width}")
-                ->and($m['hostPadRight'])->toEqual(0, "{$who} {$width}")
-                // The tournament's hero spans the window and its content reaches the page's right padding (48 px).
+            // No desk for them: the rail holds the game's public chat (rule: the chat at the same place on every page).
+            expect($m['rail'])->toBeTrue("{$who} {$width}")
+                ->and($m['chat'])->not->toBeNull("{$who} {$width}")
+                // The tournament's hero spans the window; the content stops before the chat column.
                 ->and($m['heroBox']['right'])->toBe($width, "{$who} {$width}")
-                ->and($m['contentRight'])->toBe($width - 48, "{$who} {$width}")
+                ->and($m['contentRight'])->toBeLessThanOrEqual($m['chat']['left'] - 24, "{$who} {$width}")
                 ->and($m['overflow'])->toBe(0, "{$who} {$width}")
                 ->and($m['errors'])->toBe([], "{$who} {$width}");
         }
     }
 
     fwrite(STDERR, "\n[desk none] ".json_encode(array_map(fn (array $m): array => array_intersect_key($m, array_flip(['heroBox', 'contentRight', 'hostPadRight', 'rail'])), $measured))."\n");
+});
+
+test('a message from another client into a slightly different group shows marked, an outsider\'s desk message is hidden with a note, at 390 and 1440', function () {
+    // DerCaddy 2026-10-15, tournament 27: "Kann das sein, dass mir nicht alle Nachrichten angezeigt werden" — a reply
+    // in Amethyst to an older room was dropped here while everyone in Amethyst read it.
+    $port = (int) Process::run(['php', '-r', '$s = stream_socket_server("tcp://127.0.0.1:0"); echo explode(":", stream_socket_get_name($s, false))[1];'])->output();
+    $relay = Process::path(base_path())->start(['php', 'tests/Support/mini-relay.php', (string) $port]);
+
+    try {
+        WaitForPort::open('127.0.0.1', $port);
+        config(['esports.chat.relays' => ['ws://127.0.0.1:'.$port], 'esports.profile_relays' => []]);
+        $tournament = runningChess(TournamentFormat::SingleElimination, 8, TournamentResultsMode::Players);
+        $tournament->forceFill(['published_at' => now()->subDay()])->save();
+        $users = $tournament->participants()->orderBy('id')->get()->map(fn ($entry) => User::query()->findOrFail($entry->user_id));
+        $anna = $users[0];
+        $anna->forceFill(['locale' => 'de'])->save();
+        TestSigner::forBrowser($anna);
+        $anna->refresh();
+        $members = $users->pluck('pubkey')->all();
+        $outsiders = array_map(fn (int $i): string => str_repeat(dechex($i), 64), [10, 11, 12, 13]);
+        $rumor = fn (string $id, string $from, array $to, array $extra = []): array => ['id' => str_repeat($id, 64), 'kind' => 14, 'pubkey' => $from, 'created_at' => now()->getTimestamp() - 60,
+            'content' => 'Eine Minute Bedenkzeit fände ich gut', 'tags' => [...array_map(fn (string $p): array => ['p', $p], $to), ...$extra], 'sig' => ''];
+        // A member answers from another client into a room of four members and four outsiders: shown, marked. Written
+        // before the desk key, it belongs here through the desk message of the same room before it (deskAnchors()).
+        $anchor = [...$rumor('c', $anna->pubkey, [$members[1], $members[2], $members[3], ...$outsiders], [['desk', (string) $tournament->id]]), 'content' => 'Wie lange ist die Bedenkzeit?', 'created_at' => now()->getTimestamp() - 120];
+        $near = $rumor('a', $members[1], [$anna->pubkey, $members[2], $members[3], ...$outsiders]);
+        // Someone outside the tournament tags this desk: hidden, counted.
+        $intruder = $rumor('b', str_repeat('e', 64), [$anna->pubkey, $members[1]], [['desk', (string) $tournament->id]]);
+
+        foreach ([[390, 844], [1440, 900]] as [$width, $height]) {
+            $page = deskPage($anna, route('tournaments.show', $tournament, false).'?lang=de', $width, $height);
+            $page->evaluate('(r) => Alpine.$data(document.querySelector("[data-test=desk-chat]")).rumors.push(...r)', [$anchor, $near, $intruder]);
+            // Both: Alpine shows the marked message and the note in separate steps, and the note can come a poll later (measured with the 2026-10 npm update: note null, then shown).
+            BrowserWait::until($page, '() => [...document.querySelectorAll("[data-test=desk-other-room]")].some((el) => el.checkVisibility()) && !!document.querySelector("[data-test=desk-hidden]")?.checkVisibility()', 10_000);
+            $m = $page->evaluate('() => { const mark = [...document.querySelectorAll("[data-test=desk-other-room]")].find((el) => el.checkVisibility()), note = document.querySelector("[data-test=desk-hidden]"), li = mark.closest("li"), list = document.querySelector("[data-test=desk-messages]").getBoundingClientRect(); const r = li.getBoundingClientRect(); return { mark: mark.innerText.trim(), text: li.innerText.includes("Eine Minute"), note: note.checkVisibility() ? note.innerText.trim() : null, inside: r.left >= list.left - 0.5 && r.right <= list.right + 0.5, markH: Math.round(mark.getBoundingClientRect().height), overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, intruderShown: [...document.querySelectorAll("[data-test=desk-messages] li")].filter((el) => el.innerText.includes("Eine Minute")).length }; }');
+            fwrite(STDERR, PHP_EOL."[desk foreign {$width}] ".json_encode($m, JSON_UNESCAPED_UNICODE).PHP_EOL);
+
+            expect($m)->toMatchArray(['mark' => 'aus einer anderen Gruppe', 'text' => true, 'note' => '1 Nachricht von jemandem außerhalb des Turniers wurde ausgeblendet.', 'inside' => true, 'intruderShown' => 1])
+                ->and($m['overflow'])->toBeLessThanOrEqual(0)
+                ->and($page->evaluate('() => window.__errors'))->toBe([], "{$width}: console");
+            $page->close();
+        }
+    } finally {
+        $relay->stop(1);
+    }
 });

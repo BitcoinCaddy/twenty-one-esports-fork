@@ -1,6 +1,10 @@
 <?php
 
 use App\Enums\SeriesStatus;
+use App\Enums\TournamentFormat;
+use App\Enums\TournamentResultsMode;
+use App\Models\Admin;
+use App\Models\ChessGame;
 use App\Models\SeriesMatch;
 use App\Models\Tournament;
 use App\Support\Navigation\ShellNavigation;
@@ -9,6 +13,8 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Pest\Browser\Support\ComputeUrl;
+use Tests\Support\BrowserWait;
+use Tests\Support\TestSigner;
 
 pest()->group('browser');
 
@@ -54,9 +60,9 @@ test('row 1 and row 2 fit 1024, 1280 and 1440 px and the phone bars fit 320, 375
                 $failures[] = "{$role} @{$width}: small targets ".json_encode($m['small']);
             }
             if ($width >= 1024) {
-                // Row 1 (64) and row 2 (48); a guest's "New here?" strip comes on top until dismissed.
+                // One 56 px row on a page of no game (Header.dc.html); a guest's "New here?" strip comes on top until dismissed.
                 $rows = array_sum(array_map(fn (string $row): int => (int) substr(strrchr($row, ' '), 1), array_filter($m['rows'], fn (string $row) => ! str_starts_with($row, 'first-steps'))));
-                expect($rows)->toBeLessThanOrEqual(112, "{$role} @{$width}: chrome rows ".json_encode($m['rows']));
+                expect($rows)->toBeLessThanOrEqual(56, "{$role} @{$width}: chrome rows ".json_encode($m['rows']));
                 expect($m['tabbar'])->toBeNull();
             } else {
                 expect($m['tabbar'])->not->toBeNull()
@@ -70,27 +76,43 @@ test('row 1 and row 2 fit 1024, 1280 and 1440 px and the phone bars fit 320, 375
     }
 
     // German labels run longer ("Einstellungen", "Herausfordern"): the tightest desktop widths once more, as the admin.
+    // The footer's counts at a grown league's size (HomeBoard::stats, cached as it reads them): with them every footer item
+    // ran on two lines at 1024 in German (E2).
+    Cache::putMany(['footer.stats' => ['players' => 12345, 'clans' => 1234, 'games' => 123456], 'illuminate:cache:flexible:created:footer.stats' => now()->getTimestamp()], 3600);
     foreach ([1024 => 768, 1280 => 800, 1440 => 900] as $width => $height) {
         $page = shellPage($users['admin'], $width, $height);
         $page->goto(ComputeUrl::from(route('locale.switch', 'de', false)));
         shellOpen($page, '/rules', $problems);
         $m = $page->evaluate(SHELL_MEASURE);
-        fwrite(STDERR, "\n[shell] admin de @{$width}: ".json_encode($m));
+        // The footer's nine items, each on one line: at 1024 in German every one of them ran on two (E2, 2026-10-20).
+        $footer = $page->evaluate(SHELL_FOOTER);
+        fwrite(STDERR, "\n[shell] admin de @{$width}: ".json_encode($m + ['footer' => $footer]));
+        expect($footer)->toBeArray("@{$width}: the desktop footer row [data-test=footer-row] is missing or hidden");
         expect($m['lang'])->toBe('de')
             ->and($m['scroll'])->toBeLessThanOrEqual($m['client'])
-            ->and($m['squeezed'])->toBe([]);
+            ->and($m['squeezed'])->toBe([])
+            ->and($footer['items'])->toBe(9)
+            ->and($footer['wrapped'])->toBe([], "@{$width}: footer ".json_encode($footer))
+            ->and($footer['right'])->toBeLessThanOrEqual($width);
     }
 
     expect($failures)->toBe([])->and($problems)->toBe([]);
 });
 
-test('row 1 fits its widest real state: Tournaments with its sign-up count, a four-digit mempool count, 12 open cases on Admin and the LIVE badge with a three-digit count, at 1024, 1280, 1440, 1600, 1680 and 1920 px, in English and German, for a guest and an admin', function () {
+test('row 1 fits its widest real state: Tournaments with its sign-up count, a four-digit mempool count, 12 open cases on Admin, the LIVE badge with a three-digit count and the admin\'s live tournament game (cup badge and urgent Actions), at 1024, 1280, 1440, 1600, 1680 and 1920 px, in English and German, for a guest and an admin', function () {
     Tournament::factory()->signup()->count(2)->create(['signup_closes_at' => now()->addDays(2)]);
     // The widest counts row 1 must hold (plan "Mempool-Streifen", P4): four digits in the mempool, cached as the header
     // reads it, and two on Admin (12 disputed series). Without the cases an admin's row 1 looked 35 px roomier than it is.
     Cache::put(ShellNavigation::MEMPOOL_KEY, 1234, 3600);
     SeriesMatch::factory()->accepted()->count(12)->create(['status' => SeriesStatus::Disputed]);
-    $admin = shellAdmin();
+    // The admin plays a live tournament game (V1, 2026-10-20): the cup badge and Actions' urgent state ("Play now") stand
+    // in row 1 beside Admin and the account. With both labels row 1 ran 141 px past 1024 and 144 px past 1280 in German.
+    config(['esports.league.nsec' => (new TestSigner)->secret]);
+    $cup = runningChess(TournamentFormat::SingleElimination, 4, TournamentResultsMode::Players);
+    $cup->forceFill(['published_at' => now()])->save();
+    $admin = ChessGame::query()->with('white')->whereIn('tournament_match_id', $cup->matches()->select('id'))->orderBy('id')->firstOrFail()->white;
+    $admin->forceFill(['name' => 'Ada Admin'])->save();
+    Admin::query()->create(['pubkey' => $admin->pubkey]);
     $problems = [];
     $failures = [];
     $sizes = [];
@@ -103,7 +125,7 @@ test('row 1 fits its widest real state: Tournaments with its sign-up count, a fo
         file_put_contents($hls.'/stream.m3u8', "#EXTM3U\n");
         Cache::forget(LiveStatus::CACHE_KEY);
     };
-    $liveBadge = '() => { const b = [...document.querySelectorAll("[data-test=live-badge]")].find((el) => el.checkVisibility()); if (!b) return null; const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), !!b.closest("[data-test=game-tabs]")]; }';
+    $liveBadge = '() => { const b = [...document.querySelectorAll("[data-test=live-badge]")].find((el) => el.checkVisibility()); if (!b) return null; const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), !!b.closest("[data-test=main-nav]")]; }';
 
     // The guest first: the pages of one test share their cookies, so a guest after the login would not be one.
     foreach (['guest' => null, 'admin' => $admin] as $role => $user) {
@@ -113,6 +135,10 @@ test('row 1 fits its widest real state: Tournaments with its sign-up count, a fo
                 $page = shellPage($user, $width, $height);
                 $page->goto(ComputeUrl::from(route('locale.switch', $locale, false)));
                 shellOpen($page, '/rules', $problems);
+                if ($user !== null) {
+                    // The live game's two marks are on screen before row 1 is measured: the guard holds them, not an empty row.
+                    BrowserWait::until($page, '() => !! document.querySelector("[data-test=cup-badge]")?.checkVisibility() && !! document.querySelector("[data-test=actions-urgent]")?.checkVisibility()', 8_000);
+                }
                 $m = $page->evaluate(SHELL_MEASURE);
                 $row = $page->evaluate(SHELL_ROW1);
                 $live = $page->evaluate($liveBadge);
@@ -120,8 +146,8 @@ test('row 1 fits its widest real state: Tournaments with its sign-up count, a fo
                 $key = "{$role} {$locale}@{$width}";
                 $sizes[$key] = ['squeezed' => $m['squeezed'], 'scroll' => $m['scroll'], 'client' => $m['client'], 'badge' => $badge, 'live' => $live, 'row' => $row];
                 fwrite(STDERR, "\n[shell-row1] {$key}: ".json_encode($row));
-                // The rail: the count and Casual at every width; the Block 0 tag from 96rem.
-                $rail = $row['count'] === '1234' && $row['admin'] === ($role === 'admin' ? '12' : null) && $row['casual'] !== null && ($row['tag'] !== null) === ($width >= 1536);
+                // The mempool count at every width, the Block 0 tag from 80rem (Header.dc.html; it steps aside at 1024).
+                $rail = $row['count'] === '1234' && $row['admin'] === ($role === 'admin' ? '12' : null) && ($row['tag'] !== null) === ($width >= 1280);
                 if ($m['lang'] !== $locale || $m['scroll'] > $m['client'] || $m['squeezed'] !== [] || $row['problems'] !== [] || ! $rail || $badge === null || $badge[2] !== '2' || $live === null || $live[2] !== true) {
                     $failures[] = "{$key}: ".json_encode($sizes[$key]);
                 }
@@ -132,22 +158,21 @@ test('row 1 fits its widest real state: Tournaments with its sign-up count, a fo
         }
     }
 
-    // Phones: the Tournaments tab carries the dot, inside its icon's box (a dot past the edge made the label's span scroll).
+    // Phones: the Tournaments tab names the open count (no dot on the board's tab bar, Header.dc.html "Handy").
     $page = shellPage($admin, 375, 667);
     // The pages of one test share their cookies: back to English after the German run.
     $page->goto(ComputeUrl::from(route('locale.switch', 'en', false)));
     shellOpen($page, '/rules', $problems);
-    $dot = $page->evaluate('() => { const d = document.querySelector("[data-test=tab-tournaments-dot]"); const t = document.querySelector("[data-test=tab-tournaments]"); if (!d || !d.checkVisibility()) return null; const r = d.getBoundingClientRect(); const b = t.getBoundingClientRect(); return { dot: [Math.round(r.width), Math.round(r.height)], inside: r.left >= b.left && r.right <= b.right && r.top >= b.top, name: t.getAttribute("aria-label"), squeezed: ('.SHELL_MEASURE.')().squeezed }; }');
-    fwrite(STDERR, "\n[shell-tournaments] 375 tab dot ".json_encode($dot));
-    expect($dot)->toMatchArray(['dot' => [8, 8], 'inside' => true, 'name' => 'Tournaments, 2 open for sign-up', 'squeezed' => []]);
-    shellShot($page, 'shell-admin-375-tournaments-dot');
+    $tab = $page->evaluate('() => ({ name: document.querySelector("[data-test=tab-tournaments]").getAttribute("aria-label"), squeezed: ('.SHELL_MEASURE.')().squeezed })');
+    expect($tab)->toMatchArray(['name' => 'Tournaments, 2 open for sign-up', 'squeezed' => []]);
+    shellShot($page, 'shell-admin-375-tournaments');
 
     fwrite(STDERR, "\n[shell-tournaments] ".json_encode($sizes));
     File::deleteDirectory($hls);
     expect($failures)->toBe([])->and($problems)->toBe([]);
 });
 
-test('on a phone the active game chip shows whole and no chip label is cut, with each game active, at 320 and 375 px, and in German at 320 px for a guest and a player', function () {
+test('on a phone the top bar and the tab bar keep every label whole and every target at 44 px on each game page, at 320 and 375 px, and in German at 320 px for a guest and a player', function () {
     $problems = [];
     $failures = [];
     $pages = [
@@ -170,8 +195,7 @@ test('on a phone the active game chip shows whole and no chip label is cut, with
         foreach ($pages as $slug => $url) {
             shellOpen($page, $url, $problems);
             $m = $page->evaluate(SHELL_MEASURE);
-            $chips = $page->evaluate('() => [...document.querySelectorAll("#game-chips .gchip")].map((c) => `${c.textContent.trim()} ${Math.round(c.getBoundingClientRect().width)}${c.hasAttribute("aria-current") ? " active" : ""}`)');
-            fwrite(STDERR, "\n[shell-chips] {$role} {$locale} {$slug} @{$width}: ".json_encode($chips));
+            fwrite(STDERR, "\n[shell-phone] {$role} {$locale} {$slug} @{$width}: ".json_encode($m['small']));
             if ($m['lang'] !== $locale || $m['squeezed'] !== [] || $m['small'] !== []) {
                 $failures[] = "{$role} {$locale} {$slug} @{$width}: ".json_encode(['lang' => $m['lang'], 'squeezed' => $m['squeezed'], 'small' => $m['small']]);
             }

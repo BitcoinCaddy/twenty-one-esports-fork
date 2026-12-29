@@ -18,6 +18,7 @@ use App\Enums\TournamentStatus;
 use App\Games\Checkers;
 use App\Games\NineMensMorris;
 use App\Jobs\CheckBoardClock;
+use App\Jobs\NotifyBoardMove;
 use App\Jobs\PublishNostrEvent;
 use App\Jobs\SendNostrDm;
 use App\Jobs\SendWebPush;
@@ -31,6 +32,7 @@ use App\Models\Tournament;
 use App\Models\TournamentMatch;
 use App\Models\TournamentParticipant;
 use App\Models\User;
+use App\Support\Badges\BadgeCopy;
 use App\Support\Board\BoardChallenges;
 use App\Support\Board\BoardGameService;
 use App\Support\Board\BoardQueue;
@@ -199,6 +201,36 @@ test('a move within the deadline is played, gives the opponent a full day, puts 
     $service->move($live, $anna, 'c3-d4', 1);
 
     expect(Bus::dispatched(SendNostrDm::class))->toHaveCount(0);
+});
+
+test('a correspondence move can be taken back for 21 seconds, and its opponent is told of it only once it stands', function () {
+    // DerCaddy and the players, 2026-10-15 (BoardGameService::takeBack()): a misclick, 21 seconds, no accept step.
+    [$anna, $bert] = [correspondencePlayer(), correspondencePlayer()];
+    $game = correspondenceGame($anna, $bert);
+    $service = app(BoardGameService::class);
+    $dayStarted = (int) now()->getTimestampMs();
+
+    $this->travel(2)->hours();
+    $game = $service->move($game, $anna, 'd2', 1);
+    $move = $game->moves()->sole();
+    // "Your move" waits until the move can no longer be taken back.
+    Queue::assertPushed(NotifyBoardMove::class, fn (NotifyBoardMove $job) => $job->gameId === $game->id && $job->moveId === $move->id
+        && $job->delay instanceof DateTimeInterface && $job->delay->getTimestamp() === now()->addSeconds(22)->getTimestamp());
+    expect($service->snapshot($game)['takeBackUntil'])->toBe((int) now()->getTimestampMs() + 21_000);
+
+    $this->travel(10)->seconds();
+    $game = $service->takeBack($game, $anna)->refresh();
+
+    expect($game->only(['ply', 'turn', 'white_ms']))->toBe(['ply' => 0, 'turn' => 'w', 'white_ms' => CORRESPONDENCE_DAY_MS])
+        // Anna's day runs on from where it stood: the deadline she had before the move.
+        ->and($game->deadline_ms)->toBe($dayStarted + CORRESPONDENCE_DAY_MS)
+        ->and(NotifyBoardMove::stands($game, $move->id))->toBeFalse('the notice for the move taken back stays silent');
+
+    $game = $service->move($game, $anna, 'd2', 1);
+    expect(NotifyBoardMove::stands($game, $game->moves()->sole()->id))->toBeTrue('a move that stands is told');
+
+    $this->travel(21)->seconds();
+    expect(correspondenceRefusal(fn () => $service->takeBack($game, $anna)))->toBe('take_back_closed');
 });
 
 test('a missed deadline loses on time through the delayed job, and aborts before both first moves', function () {
@@ -455,6 +487,53 @@ test('the correspondence page sends a challenge, and the other player accepts it
     $this->get(route('board.correspondence', Checkers::SLUG))->assertOk()->assertSeeHtml('data-test="correspondence-login"');
 });
 
+test('the dock keeps a game on the player, however many newer games wait behind it', function () {
+    // The 25 games stand in for a tournament's, which start without a challenge: one player may send only
+    // `challenges_per_day` (20) correspondence challenges a day, so the 21st was refused (challenge_limit).
+    config(['esports.board_games.correspondence.challenges_per_day' => 25]);
+
+    $anna = correspondencePlayer();
+
+    // Anna's own move, in the oldest game of all.
+    $mine = correspondenceGame($anna, correspondencePlayer());
+
+    // A tournament starts a lot of games at once: more than the old cap of 20, all newer, all waiting for the opponent.
+    $waiting = collect(range(1, 24))->map(function () use ($anna): BoardGame {
+        $game = correspondenceGame($anna, correspondencePlayer());
+        $game->update(['turn' => 'b']);
+
+        return $game;
+    });
+
+    $items = app(OpenMatches::class)->for($anna)->keyBy('key');
+
+    expect($mine->refresh()->turn)->toBe('w')
+        ->and($items->get('board-'.$mine->id)?->phase)->toBe('your_move')
+        ->and($items->filter(fn ($item) => $item->kind === 'board')->count())->toBe(25)
+        ->and(OpenMatches::count($items->values()))->toMatchArray(['need' => 1, 'wait' => 24, 'open' => 25])
+        // And it leads the list: what is on the player comes before what waits.
+        ->and($items->keys()->first())->toBe('board-'.$mine->id);
+});
+
+test('the dock reads the games on the player first, even past its cap of running games', function () {
+    $anna = correspondencePlayer();
+
+    // Anna's own move, in the oldest game of all.
+    $mine = correspondenceGame($anna, correspondencePlayer());
+
+    // More newer games than the dock reads, all waiting for the opponent: by newest id alone, hers would be cut off.
+    $waiting = correspondenceGame($anna, correspondencePlayer());
+    $waiting->update(['turn' => 'b']);
+    foreach (range(1, OpenMatches::GAME_LIMIT) as $ignored) {
+        $waiting->replicate()->save();
+    }
+
+    $items = app(OpenMatches::class)->for($anna)->keyBy('key');
+
+    expect($items->filter(fn ($item) => $item->kind === 'board')->count())->toBe(OpenMatches::GAME_LIMIT)
+        ->and($items->get('board-'.$mine->id)?->phase)->toBe('your_move');
+});
+
 test('the correspondence page offers rated only while it is open, and names the fix when the two do not list each other', function () {
     correspondenceSeason();
     [$anna, $bert] = [correspondencePlayer(), correspondencePlayer()];
@@ -485,4 +564,61 @@ test('the correspondence page offers rated only while it is open, and names the 
     config(['esports.board_games.rated_queue' => false]);
     Livewire::actingAs($anna)->test('pages::board.correspondence', ['board' => NineMensMorris::SLUG])
         ->assertDontSeeHtml('data-test="correspondence-rated"');
+});
+
+test('a correspondence game in the German dock keeps the opponent\'s capital and lowers "dein Zug" mid-sentence', function () {
+    // DerCaddy 2026-10-31: the actions sheet read "Fern-Blockli, gegner am Zug" (OpenMatches::midSentence()).
+    [$anna, $bert] = [correspondencePlayer(), correspondencePlayer()];
+    $game = correspondenceGame($anna, $bert);
+    $line = fn (User $user): ?string => app(OpenMatches::class)->for($user)->firstWhere('key', 'board-'.$game->id)?->line;
+
+    app()->setLocale('de');
+    [$annaDe, $bertDe] = [$line($anna), $line($bert)];
+    app()->setLocale('en');
+
+    expect($annaDe)->toEndWith(', dein Zug')
+        ->and($bertDe)->toEndWith(', Gegner am Zug')
+        ->and($line($anna))->toEndWith(', your move')
+        ->and($line($bert))->toEndWith(', their move');
+});
+
+test('with an opponent the correspondence page is a confirmation card: the player pinned first and chosen, the decided state, one filled button, no Season strip, and the send', function () {
+    $season = correspondenceSeason();
+    [$anna, $bert, $cleo] = [correspondencePlayer(), correspondencePlayer(), correspondencePlayer()];
+    $bert->forceFill(['updated_at' => now()->subYear()])->saveQuietly();
+    User::factory()->count(3)->create();
+    app(BoardChallenges::class)->challenge($cleo, $anna, NineMensMorris::SLUG, 'white');
+
+    $page = Livewire::actingAs($anna)->withQueryParams(['to' => $bert->npub])->test('pages::board.correspondence', ['board' => NineMensMorris::SLUG])
+        ->assertSet('rated', true)
+        ->assertSee("Nine Men's Morris against ".$bert->displayName())
+        ->assertSee("Nine Men's Morris correspondence · ".BadgeCopy::season($season->slug).' rated · 48 h to accept')
+        ->assertSee('Challenge '.$bert->displayName())
+        ->assertSeeHtml('class="rv-b2" data-test="accept-challenge"')
+        ->assertDontSeeHtml('data-test="correspondence-cta"')
+        ->assertDontSeeHtml('-strip"')
+        ->call('$refresh')->assertOk();
+
+    $html = $page->html();
+    expect(substr_count($html, 'class="rv-b '))->toBe(1)
+        ->and($html)->not->toContain('btn-p')
+        ->and($html)->toMatch('/<button type="button" role="radio" wire:key="p-'.$bert->id.'" wire:click="pick\('.$bert->id.'\)" aria-checked="true" data-test="pick-player"/')
+        ->and(strpos($html, 'wire:key="p-'.$bert->id.'"'))->toBeLessThan(strpos($html, 'data-test="pick-player"') + 1);
+
+    $page->call('send')->assertSeeHtml('data-test="correspondence-status"');
+
+    expect(BoardChallenge::query()->where('challenger_id', $anna->id)->sole()->only(['challenged_id', 'rated']))->toBe(['challenged_id' => $bert->id, 'rated' => true]);
+});
+
+test('without an opponent the correspondence page shows the form, the card only after the pick', function () {
+    [$anna, $bert] = [correspondencePlayer(), correspondencePlayer()];
+
+    Livewire::actingAs($anna)->test('pages::board.correspondence', ['board' => NineMensMorris::SLUG])
+        ->assertSeeHtml('data-test="correspondence-cta"')
+        ->assertDontSeeHtml('data-test="challenge-state"')
+        ->assertSeeHtml('wire:click="send" disabled')
+        ->call('pick', $bert->id)
+        ->assertSeeHtml('data-test="challenge-state"')
+        ->assertDontSeeHtml('data-test="correspondence-cta"')
+        ->call('$refresh')->assertOk();
 });

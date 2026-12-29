@@ -35,17 +35,11 @@ use Tests\Support\WaitForPort;
  */
 
 test('the chat rules hold in the client: messages, polls, one vote per pubkey, closed polls, moderation, bounds', function () {
-    $run = Process::path(base_path())->timeout(60)->run(['node', '--test', 'tests/js/channelChat.test.mjs']);
-
-    expect($run->successful())->toBeTrue($run->output().$run->errorOutput())
-        ->and($run->output())->toContain('ℹ pass 10')->toContain('ℹ skipped 0');
+    nodeTest('tests/js/channelChat.test.mjs', 11);
 });
 
 test('the component stays cheap under a flood: no redraw for votes nobody counts, polls shown only once their author counts, lookups by priority and pace', function () {
-    $run = Process::path(base_path())->timeout(90)->run(['node', '--test', 'tests/js/gameChannel.test.mjs']);
-
-    expect($run->successful())->toBeTrue($run->output().$run->errorOutput())
-        ->and($run->output())->toContain('ℹ pass 7')->toContain('ℹ skipped 0');
+    nodeTest('tests/js/gameChannel.test.mjs', 7, timeout: 90);
 });
 
 test('each game has its own channel, fixed by the creator, and the league key signs exactly that id', function () {
@@ -55,8 +49,8 @@ test('each game has its own channel, fixed by the creator, and the league key si
     $ids = array_map(fn (string $game): ?string => GameChannels::channelId($game), array_keys(GameChannels::GAMES));
     $signed = SignedEvent::fromInput($league->sign(40, [], GameChannels::createContent('rocket-league'), GameChannels::CREATED_AT));
 
-    expect(array_keys(GameChannels::GAMES))->toBe(['chess', 'rocket-league', 'ea-sports-fc-26', 'ea-sports-fc-27', 'nine-mens-morris', 'checkers', 'age-of-empires-2', 'tmnf', 'blockfill', 'blockli', 'hyperbitcoinization', 'proof-of-pong'])
-        ->and(array_unique($ids))->toHaveCount(12)
+    expect(array_keys(GameChannels::GAMES))->toBe(['chess', 'rocket-league', 'ea-sports-fc-26', 'ea-sports-fc-27', 'nine-mens-morris', 'checkers', 'age-of-empires-2', 'tmnf', 'blockfill', 'blockli', 'hyperbitcoinization', 'proof-of-pong', 'blockspace', 'go'])
+        ->and(array_unique($ids))->toHaveCount(14)
         ->and($ids)->each->toMatch('/^[0-9a-f]{64}$/')
         ->and(GameChannels::channelId('rocket-league'))->toBe($signed?->id)
         ->and($signed?->hasValidSignature())->toBeTrue()
@@ -103,6 +97,9 @@ test('the board games add two channels and change none of the four: every id of 
         // Hyperbitcoinization and Proof of Pong (2026-10-09, plan "Proof of Pong", P5), each equal to nostr-tools' getEventHash.
         'hyperbitcoinization' => 'f19ac294a4d935b12feee8567ef63c32e77b341b5e7eb406b6a6d837e9848257',
         'proof-of-pong' => 'baef46e9f787ba9457b4c3611c45d992c47367712a5bbce4210b9faa3400c98c',
+        'blockspace' => '407c5fd6aa1804397ec6478374e07a1055bc846b6563647797a1d2e686ea1b7a',
+        // Go, one channel for its three sizes (2026-11-14), equal to nostr-tools' getEventHash.
+        'go' => 'b107d16f48bd8e217071cc8d5b73c18365c837c796c43f37898a9f4e4387342e',
     ];
     $ids = fn (): array => array_combine(array_keys(GameChannels::GAMES), array_map(GameChannels::channelId(...), array_keys(GameChannels::GAMES)));
 
@@ -456,7 +453,7 @@ test('the command signs a board game\'s channel only while the board game is swi
     // Both on: seven channels, each signed with exactly its id (TMNF and Blockfill stay off here).
     CheckersGame::play();
     [$events, $output] = gameChannelsDryRun();
-    expect($creates($events))->toBe(array_map(GameChannels::channelId(...), array_values(array_diff(array_keys(GameChannels::GAMES), ['tmnf', 'blockfill', 'blockli', 'hyperbitcoinization', 'proof-of-pong']))))
+    expect($creates($events))->toBe(array_map(GameChannels::channelId(...), array_values(array_diff(array_keys(GameChannels::GAMES), ['tmnf', 'blockfill', 'blockli', 'blockspace', 'hyperbitcoinization', 'proof-of-pong', 'go']))))
         ->and($events)->toHaveCount(14)
         ->and(collect($events)->every(fn (array $event): bool => SignedEvent::fromInput($event)?->hasValidSignature() === true))->toBeTrue()
         ->and($output)->not->toContain('nine-mens-morris: switched off')->not->toContain('checkers: switched off');
@@ -525,9 +522,9 @@ test('Hyperbitcoinization and Proof of Pong have their own channels, open and pu
         ->and(collect($events)->where('kind', 41)->map(fn (array $event): string => $event['tags'][0][1])->values()->all())->toContain($hyper, $pong);
 
     // On their pages the chat follows the hero with the way to play, as on every game page (a bar below xl, the side column from xl).
-    $this->get('/hyperbitcoinization')->assertOk()->assertSeeInOrder(['id="hyper-h"', 'data-test="hyper-lobby"', 'class="chat-rail"', 'data-test="game-chat" data-game="hyperbitcoinization" data-channel="'.$hyper.'"'], false);
+    $this->get('/hyperbitcoinization')->assertOk()->assertSeeInOrder(['data-test="lobby-title"', 'data-test="hyper-lobby"', 'data-test="game-rail"', 'data-test="game-chat" data-game="hyperbitcoinization" data-channel="'.$hyper.'"'], false);
     // Since P9 both ways to play (the live 1v1, the bot) are in the play section ahead of the chat.
-    $this->get('/proof-of-pong')->assertOk()->assertSeeInOrder(['id="pong-h"', 'data-test="pong-lobby"', 'data-test="pong-play-bot"', 'class="chat-rail"', 'data-test="game-chat" data-game="proof-of-pong" data-channel="'.$pong.'"'], false);
+    $this->get('/proof-of-pong')->assertOk()->assertSeeInOrder(['data-test="lobby-title"', 'data-test="pong-play-bot"', 'data-test="pong-lobby"', 'data-test="game-rail"', 'data-test="game-chat" data-game="proof-of-pong" data-channel="'.$pong.'"'], false);
 });
 
 test('every game in the registry has its chat on its page, every switch on', function () {

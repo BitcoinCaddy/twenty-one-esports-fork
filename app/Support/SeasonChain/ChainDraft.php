@@ -8,6 +8,7 @@ use App\Games\GameRegistry;
 use App\Models\SeasonSettingChange;
 use App\Models\User;
 use App\Support\GameNames;
+use App\Support\Hyper\HyperMining;
 use App\Support\Rating\RatingSettings;
 use Carbon\CarbonImmutable;
 
@@ -29,7 +30,7 @@ use Carbon\CarbonImmutable;
  * later season takes them from the board's plan (SeasonPlans, P38), which
  * announces them.
  *
- * @phpstan-type Chain array{block0_at: int|null, weeks: int, supply: int, subsidy: int, halving_days: int, claim_days: int, trust_minimum: int, message: string|null, weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int}
+ * @phpstan-type Chain array{block0_at: int|null, weeks: int, supply: int, subsidy: int, eras: int, claim_days: int, trust_minimum: int, message: string|null, weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, game_moves: array<string, int>, subtree_pairlimit: int}
  */
 final class ChainDraft
 {
@@ -43,7 +44,7 @@ final class ChainDraft
     public const LIMITS = [
         'supply' => [1_000, 100_000_000],
         'subsidy' => [1, 1_000_000],
-        'halving_days' => [1, 182],
+        'eras' => [1, SeasonParameters::MAX_ERAS],
         'claim_days' => [1, 365],
         'trust_minimum' => [0, 100],
         'weight' => [1, 10_000],
@@ -53,29 +54,40 @@ final class ChainDraft
         'pairlimit.season' => [1, 1000],
         'subtree' => [1, 101],
         'moves' => [1, 200],
+        'subtree_pairlimit' => [0, 1000],
     ];
 
     /**
-     * config/season.php, the Pre-Season length in weeks. The share group of
-     * the board games (plan "Mühle und Dame", P6) is left out while none of
-     * them is switched on: nothing of a game that is on no page is signed.
+     * config/season.php, the Pre-Season length in weeks. Nothing of a game
+     * that is on no page is signed: the weight of a board game that is
+     * switched off is left out, and so are the share group of the board
+     * games (plan "Mühle und Dame", P6), its share and its daily limit while
+     * none of them is switched on, and the weights, share and daily limit of
+     * Hyperbitcoinization while it is switched off (user decision 2026-11-18).
      *
      * @return Chain
      */
     public static function defaults(): array
     {
-        /** @var array{supply: int, subsidy: int, weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, weeks: int, halving_days: int, claim_days: int} $chain */
+        /** @var array{supply: int, subsidy: int, weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, game_moves?: array<string, int>, subtree_pairlimit?: int, weeks: int, eras: int, claim_days: int} $chain */
         $chain = config('season.chain');
         $registry = app(GameRegistry::class);
-        $off = fn (string $game): bool => in_array($game, BoardGame::RESERVED_SLUGS, true) && ! $registry->isBoard($game);
-        $chain['groups'] = array_filter($chain['groups'], fn (array $games): bool => ! array_all($games, $off));
+        $off = fn (string $game): bool => (in_array($game, BoardGame::RESERVED_SLUGS, true) && ! $registry->isBoard($game))
+            || ($game === HyperMining::GAME && $registry->find($game) === null);
+        $dropped = array_keys(array_filter($chain['groups'], fn (array $games): bool => array_all($games, $off)));
+        $chain['groups'] = array_diff_key($chain['groups'], array_flip($dropped));
+        // A game that is its own share key (Hyperbitcoinization) takes its share and daily limit with it.
+        $dropped = [...$dropped, ...array_filter(array_keys($chain['shares'] + $chain['daily']), $off)];
+        $chain['weights'] = array_filter($chain['weights'], fn (string $key): bool => ! $off(explode('/', $key, 2)[0]), ARRAY_FILTER_USE_KEY);
+        $chain['shares'] = array_diff_key($chain['shares'], array_flip($dropped));
+        $chain['daily'] = array_diff_key($chain['daily'], array_flip($dropped));
 
         return [
             'block0_at' => null,
             'weeks' => (int) $chain['weeks'],
             'supply' => (int) $chain['supply'],
             'subsidy' => (int) $chain['subsidy'],
-            'halving_days' => (int) $chain['halving_days'],
+            'eras' => (int) $chain['eras'],
             'claim_days' => (int) $chain['claim_days'],
             'trust_minimum' => (int) config('season.trust_minimum'),
             'message' => null,
@@ -86,6 +98,9 @@ final class ChainDraft
             'pairlimit' => [(int) $chain['pairlimit'][0], (int) $chain['pairlimit'][1]],
             'subtree' => (int) $chain['subtree'],
             'moves' => (int) $chain['moves'],
+            // NIP rev. 9.30: not on the draft form; config's, as the share groups.
+            'game_moves' => array_map(intval(...), $chain['game_moves'] ?? []),
+            'subtree_pairlimit' => (int) ($chain['subtree_pairlimit'] ?? 0),
         ];
     }
 
@@ -108,8 +123,9 @@ final class ChainDraft
 
         // The share groups are config's, never the board's: fromInput() always writes them, so a
         // draft saved before a group existed (the board games, P6) gets it too, without a weight.
+        // Only the fields of today's draft: one saved under the calendar rule still carries its days per era.
         /** @var Chain|null */
-        return is_array($chain) ? [...$defaults, ...$chain, 'groups' => $defaults['groups']] : null;
+        return is_array($chain) ? [...$defaults, ...array_intersect_key($chain, $defaults), 'groups' => $defaults['groups']] : null;
     }
 
     /**
@@ -192,9 +208,9 @@ final class ChainDraft
         // score games that are switched on: their windows mine one solo block each (plan "AoE2 und Trackmania", P7). A
         // row without a weight does not mine; the score games start that way and come in only through their proposal.
         foreach (app(GameRegistry::class)->all() as $game) {
-            // Hyperbitcoinization (plan "Hyperbitcoinization", P6) and Proof of Pong (plan "Proof of Pong", P4) mine no
-            // block (LadderEvents leaves them out): no row.
-            if ($game->kind() === GameKind::Strategy || $game->kind() === GameKind::Arcade) {
+            // Proof of Pong (plan "Proof of Pong", P4) mines no block: no row. Hyperbitcoinization has one while it is
+            // switched on (NIP rev. 9.26, draft): without a weight it does not mine.
+            if ($game->kind() === GameKind::Arcade) {
                 continue;
             }
 
@@ -204,6 +220,35 @@ final class ChainDraft
         }
 
         return $rows;
+    }
+
+    /**
+     * What mines under this chain, as Block 0 signs it, one row per share
+     * key: its share in percent (null when the chain has none for the key)
+     * and every game and mode that has a weight, by name. Read from the
+     * chain's own shares and weights, not from the registry, so a saved
+     * draft that lacks a game shows that it lacks it (the stage's arming
+     * step).
+     *
+     * @param  Chain  $chain
+     * @return list<array{key: string, label: string, share: int|null, games: list<string>}>
+     */
+    public static function mining(array $chain): array
+    {
+        $parameters = new ConsensusParameters([], groups: $chain['groups']);
+        $rows = [];
+
+        foreach ($chain['shares'] as $key => $share) {
+            $rows[$key] = ['key' => (string) $key, 'label' => self::shareLabel((string) $key), 'share' => (int) $share, 'games' => []];
+        }
+
+        foreach (array_keys($chain['weights']) as $weightKey) {
+            $key = $parameters->shareKey(explode('/', $weightKey, 2)[0]);
+            $rows[$key] ??= ['key' => $key, 'label' => self::shareLabel($key), 'share' => null, 'games' => []];
+            $rows[$key]['games'][] = ChainOverview::keyLabel($weightKey);
+        }
+
+        return array_values($rows);
     }
 
     /**
@@ -240,14 +285,23 @@ final class ChainDraft
     }
 
     /**
-     * The games that joined after the board's shares of 2026-09-28 and mine
-     * only once the board takes up their proposal: the config key of each
-     * proposal, keyed by the proposal's name on the admin season page.
+     * The games that joined after the board's shares of 2026-09-28: the
+     * config key of each proposal, keyed by the proposal's name on the admin
+     * season page. Chess rapid and the board games are in the defaults since
+     * 2026-10-11; their proposal is for a draft or season that lacks them.
+     * Age of Empires II mines only once the board takes up its proposal, and
+     * so do Rocket League and EA Sports FC (both editions as one share
+     * group), which left the defaults on 2026-11-18. Hyperbitcoinization
+     * (NIP rev. 9.26, draft) is in the defaults since 2026-11-18 while it is
+     * switched on; its proposal is for a draft or season from before that.
      */
     public const PROPOSALS = [
         'board-games' => 'season.chain.board_games_proposal',
         'age-of-empires-2' => 'season.chain.age_of_empires_2_proposal',
         'chess-rapid' => 'season.chain.chess_rapid_proposal',
+        'rocket-league' => 'season.chain.rocket_league_proposal',
+        'ea-sports-fc' => 'season.chain.ea_sports_fc_proposal',
+        'hyperbitcoinization' => 'season.chain.hyperbitcoinization_proposal',
     ];
 
     /**
@@ -317,7 +371,13 @@ final class ChainDraft
             return self::modeProposal($proposal['weights'], $chain);
         }
 
-        $ofProposal = fn (string $game): bool => $which === 'board-games' ? $registry->isBoard($game) : $game === $which;
+        // A share group (the board games, both EA Sports FC editions) is proposed as one; else the game itself.
+        $group = (array) config('season.chain.groups.'.$which, []);
+        $ofProposal = fn (string $game): bool => match (true) {
+            $which === 'board-games' => $registry->isBoard($game),
+            $group !== [] => in_array($game, $group, true),
+            default => $game === $which,
+        };
         $keys = [];
 
         foreach (self::table($chain) as $shareKey => $weightKeys) {
@@ -388,10 +448,11 @@ final class ChainDraft
     /**
      * The draft from the form. Refuses (SeasonReleaseRefused) what Block 0
      * must never sign: a value out of range, a game that mines without a
-     * share and a daily limit, shares above 100 % in total, eras longer than
-     * the season. Keys the form did not come from are ignored.
+     * share and a daily limit, shares above 100 % in total, a weight that
+     * pays nothing in the last era or a block larger than what the last era
+     * holds (eraRefusal()). Keys the form did not come from are ignored.
      *
-     * @param  array{block0_at: CarbonImmutable|null, weeks: string, supply: string, subsidy: string, halving_days: string, claim_days: string, trust_minimum: string, message: string, weights: array<string, string>, shares: array<string, string>, daily: array<string, string>, pair_day: string, pair_season: string, subtree: string, moves: string}  $input
+     * @param  array{block0_at: CarbonImmutable|null, weeks: string, supply: string, subsidy: string, eras: string, claim_days: string, trust_minimum: string, message: string, weights: array<string, string>, shares: array<string, string>, daily: array<string, string>, pair_day: string, pair_season: string, subtree: string, moves: string}  $input
      * @return Chain
      *
      * @throws SeasonReleaseRefused
@@ -481,7 +542,7 @@ final class ChainDraft
             'weeks' => (int) $weeks,
             'supply' => $number($input['supply'], 'supply', __('Supply'), true),
             'subsidy' => $number($input['subsidy'], 'subsidy', __('Base subsidy'), true),
-            'halving_days' => $number($input['halving_days'], 'halving_days', __('Days per era')),
+            'eras' => $number($input['eras'], 'eras', __('Eras')),
             'claim_days' => $number($input['claim_days'], 'claim_days', __('Claim window in days')),
             'trust_minimum' => $number($input['trust_minimum'], 'trust_minimum', __('Trust rank for rated play')),
             'message' => $message === '' ? null : $message,
@@ -492,13 +553,62 @@ final class ChainDraft
             'pairlimit' => [$number($input['pair_day'], 'pairlimit.day', __('Blocks per pairing a day')), $number($input['pair_season'], 'pairlimit.season', __('Blocks per pairing a season'))],
             'subtree' => $number($input['subtree'], 'subtree', __('Same trust circle from % (101 = off)')),
             'moves' => $number($input['moves'], 'moves', __('Minimum moves (chess, board games)')),
+            'game_moves' => $defaults['game_moves'],
+            'subtree_pairlimit' => $defaults['subtree_pairlimit'],
         ];
 
-        if ($chain['halving_days'] > self::weeks($chain) * 7) {
-            throw new SeasonReleaseRefused(__('An era of :days days is longer than the season of :weeks weeks.', ['days' => $chain['halving_days'], 'weeks' => self::weeks($chain)]));
+        $refusal = self::eraRefusal($chain['supply'], $chain['subsidy'], $chain['eras'], $weights, $shares, $chain['groups']);
+
+        if ($refusal !== null) {
+            throw new SeasonReleaseRefused($refusal);
         }
 
         return $chain;
+    }
+
+    /**
+     * Why these values cannot halve `eras` times, or null (`season-chain-v2`):
+     * every game and mode that mines pays at least 1 sat per winner in the
+     * last era, and its largest block there (a full team of winners) is at
+     * most what the last era of its share key holds, floor(pot / 2^eras).
+     * Then a block that crosses the last bound still ends at or below the
+     * pot. The draft, the release and every weight change of a live season
+     * are held to it.
+     *
+     * @param  array<string, int>  $weights  `<game>/<mode>` => thousandths
+     * @param  array<string, int>  $shares  share key => percent
+     * @param  array<string, list<string>>  $groups
+     */
+    public static function eraRefusal(int $supply, int $subsidy, int $eras, array $weights, array $shares, array $groups): ?string
+    {
+        $t0 = CarbonImmutable::createFromTimestamp(0);
+        $season = new SeasonParameters('draft', $t0, $t0->addSecond(), $supply, $subsidy, $eras, new ConsensusParameters($weights, $shares, groups: $groups));
+        $registry = app(GameRegistry::class);
+
+        foreach ($weights as $key => $milli) {
+            if ($milli <= 0) {
+                continue;
+            }
+
+            [$game, $mode] = array_pad(explode('/', (string) $key, 2), 2, '');
+            $perPlayer = $season->rewardPerPlayer($milli, $eras);
+
+            if ($perPlayer < 1) {
+                return __(':key would pay nothing in era :era. Raise its weight or the base subsidy, or set fewer eras.', ['key' => ChainOverview::keyLabel((string) $key), 'era' => $eras]);
+            }
+
+            $shareKey = $season->genesis->shareKey($game);
+            $block = $perPlayer * ($registry->mode($game, $mode)->teamSize ?? 1);
+            $room = $season->pot($shareKey) - $season->bound($shareKey, $eras);
+
+            if ($block > $room) {
+                return __('A block of :key pays :reward sats in era :era, but that era holds only :room sats for :game. Raise the supply or the share, or lower the weight or the base subsidy.', [
+                    'key' => ChainOverview::keyLabel((string) $key), 'reward' => $block, 'era' => $eras, 'room' => $room, 'game' => self::shareLabel($shareKey),
+                ]);
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -516,7 +626,7 @@ final class ChainDraft
         $sum = array_sum($chain['shares']);
 
         if ($sum < 100) {
-            $warnings[] = __('The shares add up to :sum %: :rest % of every era budget cannot be mined.', ['sum' => $sum, 'rest' => 100 - $sum]);
+            $warnings[] = __('The shares add up to :sum %: :rest % of the supply belong to no game and cannot be mined.', ['sum' => $sum, 'rest' => 100 - $sum]);
         }
 
         foreach (array_keys($chain['weights']) as $key) {

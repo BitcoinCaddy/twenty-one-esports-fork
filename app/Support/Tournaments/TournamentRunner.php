@@ -30,6 +30,7 @@ use App\Models\TournamentResultEntry;
 use App\Models\TournamentRound;
 use App\Models\TournamentStage;
 use App\Models\User;
+use App\Support\Board\RaceStanding;
 use App\Support\Chess\Broadcasts;
 use App\Support\Hyper\HyperCups;
 use App\Support\Rating\RatingService;
@@ -38,6 +39,7 @@ use App\Support\Series\SeriesService;
 use App\Support\Tournaments\Engine\Advancement;
 use App\Support\Tournaments\Engine\MatchResult;
 use App\Support\Tournaments\Engine\Swiss;
+use Closure;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -122,6 +124,17 @@ final class TournamentRunner
                 $this->applyState($locked);
             }
 
+            // A result of the table corrected under a tie-break knockout nobody has played yet: the knockout goes, and the
+            // next step opens it again for the table as it stands, or not at all when place 1 is clear now.
+            if (FirstPlaceTie::dropStalePlayoff($locked)) {
+                $this->applyState($locked);
+            }
+
+            // A complete table with a tie for place 1 the organizer wants played off: the tie-break knockout first.
+            if ($this->isComplete($locked) && FirstPlaceTie::openPlayoff($locked, $this->games($locked, stage: 1))) {
+                $this->applyState($locked);
+            }
+
             if ($this->isComplete($locked)) {
                 $locked->forceFill(['status' => TournamentStatus::Finished])->save();
             }
@@ -192,7 +205,8 @@ final class TournamentRunner
 
         $options = $tournament->formatOptions();
         $seeds = array_values($tournament->participants()->whereNotNull('seed')->orderBy('seed')->pluck('id')->map(intval(...))->all());
-        $matches = Swiss::pairRound($last->number + 1, $seeds, $this->games($tournament), $options->pointsWin, $options->pointsTie, $options->pointsBye);
+        $out = array_values(TournamentParticipant::query()->whereIn('id', $seeds)->get()->filter(fn (TournamentParticipant $participant): bool => self::isOut($tournament, $participant))->pluck('id')->map(intval(...))->all());
+        $matches = Swiss::pairRound($last->number + 1, $seeds, $this->games($tournament), $options->pointsWin, $options->pointsTie, $options->pointsBye, out: $out);
         $round = TournamentRound::query()->create(['tournament_stage_id' => $stage->id, 'number' => $last->number + 1]);
 
         foreach ($matches as $match) {
@@ -315,9 +329,13 @@ final class TournamentRunner
      */
     public static function allowsDraw(TournamentMatch $match): bool
     {
-        $format = $match->round->stage->format;
+        return self::stageAllowsDraw($match->round->stage->format);
+    }
 
-        return $format === TournamentFormat::Swiss || $format === TournamentFormat::RoundRobin;
+    /** Whether a stage of this format takes a draw as a result ({@see allowsDraw()}): Swiss and round robin. */
+    public static function stageAllowsDraw(TournamentFormat $stage): bool
+    {
+        return $stage === TournamentFormat::Swiss || $stage === TournamentFormat::RoundRobin;
     }
 
     /**
@@ -401,6 +419,14 @@ final class TournamentRunner
             return;
         }
 
+        // A chess game of a combined tournament (FormatOptions::$games) is one of the pairing's legs or deciders.
+        if ($match->tournament->formatOptions()->sequence()) {
+            $this->twoLegsFinished($match);
+            $this->sync($match->tournament);
+
+            return;
+        }
+
         $whiteSlot = in_array((int) $game->white_id, $match->slots[0]->participant?->memberIds() ?? [], true) ? 0 : 1;
 
         if ($game->result === '1/2-1/2' && ! self::allowsDraw($match) && $match->tournament->isCasualCup()) {
@@ -472,7 +498,8 @@ final class TournamentRunner
             return;
         }
 
-        if (self::abortedGames($match) > self::firstMoveRestarts()) {
+        // A combined tournament (FormatOptions::$games) restarts each leg on its own: [chess, Blockli, chess] restarts both chess legs.
+        if ((self::sequenceLeg($match->tournament, $game) ? self::abortedInLeg($match, $game) : self::abortedGames($match)) > self::firstMoveRestarts()) {
             $this->store($match, $this->doubleNoShow($match) + ['number' => $game->number]);
         }
 
@@ -490,11 +517,11 @@ final class TournamentRunner
         $game = BoardGame::query()->with('tournamentMatch.tournament', 'tournamentMatch.round.stage', 'tournamentMatch.slots.participant')->find($boardGameId);
         $match = $game?->tournamentMatch;
 
-        if ($game === null || $match === null || $match->tournament->isDirectorMode() || $match->result !== null || $game->status !== BoardGameStatus::Finished || $match->isReplaced($game->id)) {
+        if ($game === null || $match === null || $match->tournament->isDirectorMode() || $match->result !== null || $game->status !== BoardGameStatus::Finished || $match->isBoardReplaced($game->id)) {
             return;
         }
 
-        if (self::playsTwoLegs($game->game)) {
+        if (self::twoLegs($match, $match->tournament)) {
             $this->twoLegsFinished($match);
             $this->sync($match->tournament);
 
@@ -730,19 +757,25 @@ final class TournamentRunner
 
     /**
      * White missed the first move of a tournament board game: it is started
-     * again `first_move_restarts` times, then the double no-show rule decides.
+     * again `first_move_restarts` times, then White loses the pairing by
+     * forfeit (user 2026-10-15). Black cannot move before White, so the miss
+     * is White's alone; until then the double no-show rule punished an
+     * opponent who was there.
      */
     public function boardGameAborted(int $boardGameId): void
     {
         $game = BoardGame::query()->with('tournamentMatch.tournament', 'tournamentMatch.round.stage', 'tournamentMatch.slots.participant')->find($boardGameId);
         $match = $game?->tournamentMatch;
 
-        if ($game === null || $match === null || $match->tournament->isDirectorMode() || $match->result !== null || $game->status !== BoardGameStatus::Aborted || $match->isReplaced($game->id)) {
+        if ($game === null || $match === null || $match->tournament->isDirectorMode() || $match->result !== null || $game->status !== BoardGameStatus::Aborted || $match->isBoardReplaced($game->id)) {
             return;
         }
 
-        if (self::abortedBoardGames($match) > self::firstMoveRestarts()) {
-            $this->store($match, $this->doubleNoShow($match));
+        if ((self::sequenceLeg($match->tournament, $game) ? self::abortedInLeg($match, $game) : self::abortedBoardGames($match)) > self::firstMoveRestarts()) {
+            $whiteSlot = in_array((int) $game->white_id, $match->slots->firstWhere('slot', 0)?->participant?->memberIds() ?? [], true) ? 0 : 1;
+            $winner = 1 - $whiteSlot;
+            $this->store($match, ['winner' => $winner, 'games_won' => $winner === 0 ? [1.0, 0.0] : [0.0, 1.0], 'points' => [], 'forfeit' => true,
+                'decided' => 'noshow', 'noshow' => [$whiteSlot], 'label' => __('no first move: forfeit'), 'by' => 'league']);
         }
 
         $this->sync($match->tournament);
@@ -761,6 +794,145 @@ final class TournamentRunner
     }
 
     /**
+     * Whether the organizer chooses one game per pairing or two (FormatOptions::$legs) for a stage of this format: the
+     * round-robin table of a two-leg board game (the round robin, or the groups of a two-stage tournament). The one
+     * rule the runner, the tournament page and the tournament editor read.
+     */
+    public static function choosesLegs(string $slug, TournamentFormat $stage): bool
+    {
+        return $stage === TournamentFormat::RoundRobin && self::playsTwoLegs($slug);
+    }
+
+    /**
+     * Whether a tournament of this game and format has a table whose games per pairing the organizer chooses
+     * ({@see choosesLegs()}): a round robin, or the round-robin groups of a two-stage tournament.
+     */
+    public static function tableChoosesLegs(string $slug, TournamentFormat $format, FormatOptions $options): bool
+    {
+        $stage = $format === TournamentFormat::TwoStage ? TournamentFormat::from($options->groupStage) : $format;
+
+        // A combined tournament's table (FormatOptions::$games) counts its games per pairing or one by one, whatever its game.
+        return self::choosesLegs($slug, $stage) || ($options->sequence() && $stage === TournamentFormat::RoundRobin);
+    }
+
+    /**
+     * Whether the pairings of a stage play two legs: a two-leg board game ({@see playsTwoLegs()}), unless the organizer
+     * chose one game per pairing for its round-robin table ({@see choosesLegs()}; DerCaddy, 2026-10-18: "das sollte man
+     * vorher einstellen können"). A knockout and a Swiss stage always play two. `$stage` is the stage's format, or a
+     * closure that reads it: asked only when the organizer chose one game, so a tournament of two never loads a stage.
+     *
+     * @param  TournamentFormat|Closure(): TournamentFormat  $stage
+     */
+    public static function stagePlaysTwoLegs(Tournament $tournament, TournamentFormat|Closure $stage): bool
+    {
+        $slug = (string) $tournament->game;
+
+        // A combined tournament (FormatOptions::$games) plays its sequence per pairing, whatever its games.
+        if ($tournament->formatOptions()->sequence()) {
+            return true;
+        }
+
+        return self::playsTwoLegs($slug)
+            && ($tournament->formatOptions()->legs === 2 || ! self::choosesLegs($slug, $stage instanceof Closure ? $stage() : $stage));
+    }
+
+    /**
+     * The game a two-leg pairing plays next, after `$finished` finished games: the tournament's game, but in a
+     * combined tournament (FormatOptions::$games, DerCaddy 2026-11-11) the sequence's game of that leg, and after a
+     * level sequence the deciders by its rule (FormatOptions::$decider): the sequence's games again in turn (`cycle`),
+     * or always its first (`first`). A restart after a missed first move keeps the game. Chess or a board game.
+     */
+    public static function legGame(Tournament $tournament, int $finished): string
+    {
+        $options = $tournament->formatOptions();
+
+        if (! $options->sequence()) {
+            return (string) $tournament->game;
+        }
+
+        $count = count($options->games);
+
+        return match (true) {
+            $finished < $count => $options->games[$finished],
+            $options->decider === 'first' => $options->games[0],
+            default => $options->games[($finished - $count) % $count],
+        };
+    }
+
+    /**
+     * The games every pairing of the tournament plays before a decider: the length of a combined tournament's sequence
+     * (FormatOptions::$games), else the two legs of a two-leg game.
+     */
+    public static function legCount(Tournament $tournament): int
+    {
+        return $tournament->formatOptions()->legCount();
+    }
+
+    /** Whether a game is a leg of a combined tournament's sequence (FormatOptions::$games), which counts its leg on its own. */
+    public static function sequenceLeg(Tournament $tournament, BoardGame|ChessGame $game): bool
+    {
+        return $game->tournament_leg !== null && $tournament->formatOptions()->sequence();
+    }
+
+    /**
+     * The tries of a sequence leg aborted because the first move was missed (since the league last voided or superseded
+     * the match's games): each leg has its own `first_move_restarts`, whichever table it is played on.
+     */
+    public static function abortedInLeg(TournamentMatch $match, BoardGame|ChessGame $game): int
+    {
+        return $game->newQuery()->where('tournament_match_id', $match->id)->where('id', '>', $game instanceof ChessGame ? (int) $match->replaced_through : $match->boardReplacedThrough())
+            ->where('tournament_leg', $game->tournament_leg)->where('status', $game instanceof ChessGame ? ChessGameStatus::Aborted : BoardGameStatus::Aborted)->count();
+    }
+
+    /**
+     * Whether this match plays two legs ({@see stagePlaysTwoLegs()}). A caller that holds the match's stage passes it;
+     * else it is loaded, and only for a tournament of one game per pairing.
+     */
+    public static function twoLegs(TournamentMatch $match, Tournament $tournament, ?TournamentStage $stage = null): bool
+    {
+        return self::stagePlaysTwoLegs($tournament, fn (): TournamentFormat => ($stage ?? $match->loadMissing('round.stage')->round->stage)->format);
+    }
+
+    /**
+     * The points per slot of each finished leg of a two-leg pairing, in the order played (the two legs, never a
+     * decider): what twoLegsFinished() adds up, and what a table that counts game by game reads (Standings::perLeg()).
+     * A caller that already read the match's finished games ({@see finishedBoardGames()}) passes them; `$legs` is the
+     * number of legs before the deciders ({@see legCount()}).
+     *
+     * @param  Collection<int, BoardGame|ChessGame>|null  $games
+     * @return list<array{0: float, 1: float}>
+     */
+    public static function legPoints(TournamentMatch $match, ?Collection $games = null, int $legs = 2): array
+    {
+        // The views load matches without their participants (lazy loading is off): one query for them here.
+        $members = $match->loadMissing('slots.participant')->slots->firstWhere('slot', 0)?->participant?->memberIds() ?? [];
+        $count = $legs;
+        $legs = [];
+
+        foreach (($games ?? self::finishedLegs($match))->take($count) as $leg) {
+            [$white, $black] = match ($leg->result) {
+                '1-0' => [1.0, 0.0],
+                '0-1' => [0.0, 1.0],
+                default => [0.5, 0.5],
+            };
+            $legs[] = in_array((int) $leg->white_id, $members, true) ? [$white, $black] : [$black, $white];
+        }
+
+        return $legs;
+    }
+
+    /**
+     * Whether a drawn deciding game of this game can go to the race standing (draw_decider `standing`): a two-leg
+     * board game whose rules count a race (RaceStanding, Blockli).
+     */
+    public static function canDecideByStanding(string $slug): bool
+    {
+        $game = app(GameRegistry::class)->find($slug);
+
+        return $game instanceof BoardGameDefinition && $game->playsTwoLegs() && $game->rules() instanceof RaceStanding;
+    }
+
+    /**
      * The finished board games of a match in the order they were played
      * (since the league last voided or superseded its games): the two legs,
      * then any deciding games.
@@ -769,8 +941,78 @@ final class TournamentRunner
      */
     public static function finishedBoardGames(TournamentMatch $match): Collection
     {
-        return BoardGame::query()->where('tournament_match_id', $match->id)->where('id', '>', (int) $match->replaced_through)
+        return BoardGame::query()->where('tournament_match_id', $match->id)->where('id', '>', $match->boardReplacedThrough())
             ->where('status', BoardGameStatus::Finished)->orderBy('id')->get();
+    }
+
+    /**
+     * The finished games of a two-leg pairing in the order played: its board games, and in a combined tournament
+     * (FormatOptions::$games) its chess games among them, in leg order ({@see inLegOrder()}). The league's correction
+     * (`replaced_through`) is read per kind of game, as the match reads it.
+     *
+     * @return Collection<int, BoardGame|ChessGame>
+     */
+    public static function finishedLegs(TournamentMatch $match, ?Tournament $tournament = null): Collection
+    {
+        $board = self::finishedBoardGames($match);
+        // The views load matches without their tournament (lazy loading is off): a caller without it gets the board games
+        // alone, as every tournament but a combined one has. A combined tournament's callers pass it.
+        $tournament ??= $match->relationLoaded('tournament') ? $match->tournament : null;
+
+        $games = array_values($board->all());
+
+        if ($tournament !== null && $tournament->formatOptions()->sequence()) {
+            $chess = ChessGame::query()->where('tournament_match_id', $match->id)->where('id', '>', (int) $match->replaced_through)
+                ->where('status', ChessGameStatus::Finished)->orderBy('id')->get();
+            $games = self::inLegOrder($tournament, [...$games, ...$chess->all()]);
+        }
+
+        return new Collection($games);
+    }
+
+    /**
+     * The games of a combined pairing in the order they were played: by the leg each was started for (`tournament_leg`,
+     * set by TournamentMatchMaker), then by id within one leg. Ids alone cannot give it, as the legs alternate between
+     * the chess and the board game tables; timestamps would tie within a second. Without a sequence: as given.
+     *
+     * @param  list<BoardGame|ChessGame>  $games  finished or under way, none aborted
+     * @return list<BoardGame|ChessGame>
+     */
+    public static function inLegOrder(Tournament $tournament, array $games): array
+    {
+        if (! $tournament->formatOptions()->sequence()) {
+            return $games;
+        }
+
+        usort($games, fn (BoardGame|ChessGame $a, BoardGame|ChessGame $b): int => [(int) $a->tournament_leg, $a->id] <=> [(int) $b->tournament_leg, $b->id]);
+
+        return $games;
+    }
+
+    /**
+     * The standing of an undecided two-leg pairing after its first finished leg (DerCaddy 2026-10-15: a won first
+     * leg showed nowhere, so players took their result for lost): the points per slot over the finished legs as
+     * twoLegsFinished() counts them, its label, and the number of the game on now; null for a decided match, any
+     * other game, or before the first leg ended.
+     *
+     * @return array{points: array{0: float, 1: float}, label: string, game: int, legs: list<array{0: float, 1: float}>}|null
+     */
+    public static function legsSoFar(TournamentMatch $match, Tournament $tournament, ?TournamentStage $stage = null): ?array
+    {
+        if ($match->result !== null || ! self::twoLegs($match, $tournament, $stage)) {
+            return null;
+        }
+
+        $games = self::finishedLegs($match, $tournament);
+        $legs = self::legPoints($match, $games, self::legCount($tournament));
+
+        if ($legs === []) {
+            return null;
+        }
+
+        $points = [array_sum(array_column($legs, 0)), array_sum(array_column($legs, 1))];
+
+        return ['points' => $points, 'label' => self::points($points[0]).'–'.self::points($points[1]), 'game' => $games->count() + 1, 'legs' => $legs];
     }
 
     /**
@@ -784,35 +1026,28 @@ final class TournamentRunner
      */
     private function twoLegsFinished(TournamentMatch $match): void
     {
-        $games = self::finishedBoardGames($match);
+        $games = self::finishedLegs($match);
+        // A combined tournament (FormatOptions::$games) plays its whole sequence before the points decide.
+        $count = self::legCount($match->tournament);
 
-        if ($games->count() < 2) {
+        if ($games->count() < $count) {
             return;
         }
 
-        $points = [0.0, 0.0];
-
-        foreach ($games->take(2) as $leg) {
-            $whiteSlot = in_array((int) $leg->white_id, $match->slots[0]->participant?->memberIds() ?? [], true) ? 0 : 1;
-            [$white, $black] = match ($leg->result) {
-                '1-0' => [1.0, 0.0],
-                '0-1' => [0.0, 1.0],
-                default => [0.5, 0.5],
-            };
-            $points[$whiteSlot] += $white;
-            $points[1 - $whiteSlot] += $black;
-        }
+        // Each leg's points stay with the result: a table that counts game by game reads them (FormatOptions::$legPoints).
+        $legs = self::legPoints($match, $games, $count);
+        $points = [array_sum(array_column($legs, 0)), array_sum(array_column($legs, 1))];
 
         $label = fn (array $score): string => self::points($score[0]).'–'.self::points($score[1]);
 
         if ($points[0] !== $points[1] || self::allowsDraw($match)) {
             $winner = $points[0] === $points[1] ? null : ($points[0] > $points[1] ? 0 : 1);
-            $this->store($match, ['winner' => $winner, 'games_won' => $points, 'points' => [], 'forfeit' => false, 'decided' => 'legs', 'label' => $label($points), 'by' => 'players']);
+            $this->store($match, ['winner' => $winner, 'games_won' => $points, 'points' => [], 'forfeit' => false, 'decided' => 'legs', 'label' => $label($points), 'by' => 'players', 'legs' => $legs]);
 
             return;
         }
 
-        $deciders = $games->slice(2)->values();
+        $deciders = $games->slice($count)->values();
         $last = $deciders->last();
 
         if ($last === null) {
@@ -820,6 +1055,22 @@ final class TournamentRunner
         }
 
         if ($last->result === '1/2-1/2') {
+            // The tournament's rule (draw_decider `standing`, user 2026-10-11): the side ahead in the race standing of the
+            // final position wins; a level standing is replayed as before.
+            // A chess decider of a combined tournament has no race to count.
+            $standing = $match->tournament->decidesDrawByStanding() && $last instanceof BoardGame ? $this->raceStanding($last) : null;
+
+            if ($standing !== null && $standing['lead'] !== null) {
+                $whiteSlot = in_array((int) $last->white_id, $match->slots[0]->participant?->memberIds() ?? [], true) ? 0 : 1;
+                $winner = $standing['lead'] === 'w' ? $whiteSlot : 1 - $whiteSlot;
+                $margin = abs($standing['margin']);
+                $this->store($match, ['winner' => $winner, 'games_won' => $points, 'points' => [], 'forfeit' => false, 'decided' => 'standing',
+                    'standing' => ['margin' => $margin, 'legs' => $label($points)],
+                    'label' => self::standingLabel($label($points), $margin), 'by' => 'players']);
+
+                return;
+            }
+
             if ($deciders->where('result', '1/2-1/2')->count() > self::drawnReplays($match->tournament)) {
                 $this->store($match, $this->seedDecision($match, 'seed'));
             }
@@ -834,6 +1085,28 @@ final class TournamentRunner
             'label' => __(':legs, decider :decider', ['legs' => $label($points), 'decider' => self::chessLabel($winner)]), 'by' => 'players']);
     }
 
+    /**
+     * The race standing of a board game's final position, if its rules count a race (Blockli); null for any other game.
+     *
+     * @return array{w: array{steps: int, blocks: int, score: float}, b: array{steps: int, blocks: int, score: float}, margin: float, lead: 'w'|'b'|null, rate: float}|null
+     */
+    private function raceStanding(BoardGame $game): ?array
+    {
+        $definition = $this->games->find($game->game);
+        $rules = $definition instanceof BoardGameDefinition ? $definition->rules() : null;
+
+        return $rules instanceof RaceStanding ? $rules->standing($rules->deserialize($game->position)) : null;
+    }
+
+    /** "1–1, decider drawn: race standing, ahead by 2.5 steps", in the viewer's language (TournamentView reads it anew). */
+    public static function standingLabel(string $legs, float $margin): string
+    {
+        $steps = rtrim(rtrim(number_format($margin, 1, '.', ''), '0'), '.');
+        $steps = app()->getLocale() === 'de' ? str_replace('.', ',', $steps) : $steps;
+
+        return __(':legs, decider drawn: race standing, ahead by :steps', ['legs' => $legs, 'steps' => trans_choice(':count step|:count steps', $margin == 1.0 ? 1 : 2, ['count' => $steps])]);
+    }
+
     /** "1", "½", "1½": a score of whole and half points. */
     private static function points(float $points): string
     {
@@ -846,14 +1119,14 @@ final class TournamentRunner
     /** Knockout draws of a board game match so far (since the league last voided or superseded its games). */
     public static function drawnBoardGames(TournamentMatch $match): int
     {
-        return BoardGame::query()->where('tournament_match_id', $match->id)->where('id', '>', (int) $match->replaced_through)
+        return BoardGame::query()->where('tournament_match_id', $match->id)->where('id', '>', $match->boardReplacedThrough())
             ->where('status', BoardGameStatus::Finished)->where('result', '1/2-1/2')->count();
     }
 
     /** Games of a board game match aborted because White missed the first move. */
     public static function abortedBoardGames(TournamentMatch $match): int
     {
-        return BoardGame::query()->where('tournament_match_id', $match->id)->where('id', '>', (int) $match->replaced_through)
+        return BoardGame::query()->where('tournament_match_id', $match->id)->where('id', '>', $match->boardReplacedThrough())
             ->where('status', BoardGameStatus::Aborted)->count();
     }
 
@@ -901,7 +1174,7 @@ final class TournamentRunner
      * disqualified (P18, both results modes), or withdrawn where the players
      * report.
      */
-    private static function isOut(Tournament $tournament, ?TournamentParticipant $participant): bool
+    public static function isOut(Tournament $tournament, ?TournamentParticipant $participant): bool
     {
         return $participant !== null && ($participant->isDisqualified() || (! $tournament->isDirectorMode() && self::isWithdrawn($participant)));
     }
@@ -951,7 +1224,7 @@ final class TournamentRunner
                 continue;
             }
 
-            if ($match->boardGame !== null && $match->boardGame->status === BoardGameStatus::Active && ! $match->isReplaced($match->boardGame->id)) {
+            if ($match->boardGame !== null && $match->boardGame->status === BoardGameStatus::Active && ! $match->isBoardReplaced($match->boardGame->id)) {
                 continue;
             }
 
@@ -1010,7 +1283,7 @@ final class TournamentRunner
 
             $locked = SeriesMatch::query()->lockForUpdate()->find($series->id);
             $match = TournamentMatch::query()->with(['tournament', 'slots.participant', 'round.stage', 'seriesMatch'])->lockForUpdate()->find($series->tournament_match_id);
-            $due = $locked?->autoNoshowAt()?->copy()->addMinutes((int) $locked->responseMinutes());
+            $due = $locked?->doubleNoshowAt();
 
             if ($locked === null || $match === null || $match->result !== null || $match->isReplaced($locked->id) || $due === null || $due->isFuture()
                 || $locked->status !== SeriesStatus::Accepted || $locked->noshow_reported_at !== null || $locked->overdue_at !== null
@@ -1069,7 +1342,7 @@ final class TournamentRunner
             return $this->seedDecision($match, 'noshow');
         }
 
-        return ['winner' => null, 'double_loss' => true, 'games_won' => [0.0, 0.0], 'points' => [], 'forfeit' => true, 'decided' => 'noshow', 'label' => __('double no-show'), 'by' => 'league'];
+        return ['winner' => null, 'double_loss' => true, 'games_won' => [0.0, 0.0], 'points' => [], 'forfeit' => true, 'decided' => 'noshow', 'noshow' => [0, 1], 'label' => __('double no-show'), 'by' => 'league'];
     }
 
     /**

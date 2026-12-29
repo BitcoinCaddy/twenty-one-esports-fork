@@ -144,7 +144,7 @@ final class ShareMoments
      * is, when it starts and how many places are taken. Raw values; the card
      * translates them when it draws.
      *
-     * @return array{tournament: string, game: string, mode: string, format: string, lobby: bool, status: string, starts: string, taken: int, places: int, cover: string|null, pot: int|null, first_prize: int|null}
+     * @return array{tournament: string, game: string, mode: string, format: string, lobby: bool, status: string, starts: string, vote: bool, taken: int, places: int, cover: string|null, pot: int|null, first_prize: int|null}
      */
     public static function tournamentInvite(Tournament $tournament): array
     {
@@ -160,10 +160,14 @@ final class ShareMoments
             'lobby' => Lobbies::isLobby($tournament),
             'status' => $tournament->isSignupOpen() ? 'open' : $tournament->status->value,
             'starts' => $tournament->starts_at->copy()->timezone((string) config('esports.preseason.display_timezone'))->format('Y-m-d H:i T'),
+            // The start is put to a vote (TournamentStartVote): the card says so instead of the earliest offered start.
+            'vote' => $tournament->hasOpenStartVote(),
             'taken' => $places['taken'],
             'places' => $places['places'],
             // The cover's file name, not just whether there is one: a new cover file draws a new card.
             'cover' => ($cover = app(GameRegistry::class)->coverPath($tournament->game)) === null ? null : basename($cover),
+            // A combined tournament: every game of its sequence, its picture combines their covers (CoverStack).
+            'games' => count($games = $tournament->coverGames()) >= 2 ? $games : [],
             // The prize pot as the tournament page shows it (P9): the pot, and in fixed mode what 1st place wins; null without an open pot.
             'pot' => $pot = ($tournament->pool_opened_at === null ? null : app(PrizePool::class)->potSats($tournament)),
             'first_prize' => $pot !== null && $tournament->prizeMode() === Tournament::PRIZES_FIXED ? ($tournament->prizeFixed()[0] ?? null) : null,

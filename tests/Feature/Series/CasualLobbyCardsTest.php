@@ -7,7 +7,6 @@ use App\Models\User;
 use App\Support\LobbyWords;
 use App\Support\Series\CasualChallenges;
 use App\Support\Series\CasualMatches;
-use Illuminate\Support\Facades\Process;
 use Livewire\Livewire;
 
 /*
@@ -22,10 +21,7 @@ use Livewire\Livewire;
 beforeEach(fn () => $this->freezeTime());
 
 test('the card rules hold in the client: build, parse, validation, newest wins, expiration, cache stubs', function () {
-    $run = Process::path(base_path())->timeout(60)->run(['node', '--test', 'tests/js/lobbyCards.test.mjs']);
-
-    expect($run->successful())->toBeTrue($run->output().$run->errorOutput())
-        ->and($run->output())->toContain('ℹ pass 14')->toContain('ℹ skipped 0');
+    nodeTest('tests/js/lobbyCards.test.mjs', 14);
 });
 
 /*
@@ -62,7 +58,7 @@ test('a lobby card sent before the check-in: the chat knows the flow does not ru
     expect($hostRoom->html())->toContain('data-test="lobby-pin"')->toContain('data-test="lobby-pin-confirm"')->toContain('Still valid')
         ->toContain('data-test="lobby-pin-replace"')->toContain('data-test="lobby-pin-close"')->toContain('data-test="casual-share"')
         ->toContain('aria-current="step"')
-        ->and($hostRoom->html())->toMatch('/data-test="casual-step-lobby"[^>]*aria-current="step"/');
+        ->and($hostRoom->html())->toMatch('/data-test="room-step-lobby"[^>]*aria-current="step"/')->toContain('data-test="casual-steps" data-current="lobby"');
 
     // The guest's pin waits for that confirmation; it has no host actions.
     $guestHtml = Livewire::actingAs($guest)->test('pages::matches.room', ['match' => $match])->html();
@@ -74,7 +70,7 @@ test('a lobby card sent before the check-in: the chat knows the flow does not ru
     $hostHtml = Livewire::actingAs($host)->test('pages::matches.room', ['match' => $match])->html();
 
     expect($match->refresh()->lobby_shared_at)->not->toBeNull()
-        ->and($hostHtml)->toMatch('/data-test="casual-step-joined"[^>]*aria-current="step"/')
+        ->and($hostHtml)->toContain('data-test="casual-steps" data-current="joined"')->toMatch('/data-test="room-step-lobby"[^>]*aria-current="step"/')
         ->not->toContain('data-test="lobby-pin-confirm"')->toContain('data-test="lobby-pin-replace"')
         ->and($match->lobby_name)->toBeNull()
         ->and($match->lobby_password)->toBeNull();
@@ -157,10 +153,7 @@ test('Age of Empires II account card: each player gets only their own Steam and 
 });
 
 test('the room chat and the game chat keep separate caches, and neither holds a card or breaks on the other\'s entries', function () {
-    $run = Process::path(base_path())->timeout(60)->run(['node', '--test', 'tests/js/chatCache.test.mjs']);
-
-    expect($run->successful())->toBeTrue($run->output().$run->errorOutput())
-        ->and($run->output())->toContain('ℹ pass 6')->toContain('ℹ skipped 0');
+    nodeTest('tests/js/chatCache.test.mjs', 7);
 });
 
 test('the guest\'s "seen" needs the host\'s "shared" first, and only a player of the match sets either', function () {

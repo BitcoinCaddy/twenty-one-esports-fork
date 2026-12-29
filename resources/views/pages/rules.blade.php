@@ -18,15 +18,19 @@
             <p class="m-0 text-[15px] leading-relaxed text-ink-2">{{ __('How the league plays. Every number on this page is the one the league applies right now.') }}</p>
             <span @class(['inline-flex h-8 items-center gap-2 self-start rounded-md px-3 text-xs font-bold', 'bg-win-tint text-win' => $season !== null, 'bg-raised text-ink-2' => $season === null]) data-test="rules-season">
                 <span @class(['size-2 rounded-full', 'bg-win' => $season !== null, 'bg-edge' => $season === null]) aria-hidden="true"></span>
-                {{ $season === null ? __('Before Block 0: every match is casual') : __('Season :season is live', ['season' => $season]) }}
+                {{ $season === null ? __('Before Block 0: every match is casual') : __(':season is live', ['season' => \App\Support\Badges\BadgeCopy::season($season)]) }}
             </span>
         </header>
 
-        <x-doc-page :sections="array_map(fn ($s) => [$s['id'], $s['title']], $sections)" :nav-label="__('Rules sections')">
+        <x-doc-page :sections="array_map(fn ($s) => [$s['id'], $s['title'], $s['nav'] ?? $s['title']], $sections)" :nav-label="__('Rules sections')">
             @foreach ($sections as $section)
                 <x-doc-section :id="$section['id']" :title="$section['title']">
                     @isset($section['game'])<x-game-credit :game="$section['game']" class="-mt-2" />@endisset
                     <p class="m-0 max-w-[68ch] text-[15px] leading-relaxed">{{ $section['lead'] }}</p>
+                    {{-- Plan "Season vs. Casual", P6: how to play Season 1, at the season's anchor. --}}
+                    @if ($section['id'] === 'season-chain')
+                        <x-season.how class="max-w-[720px] shadow-ring" />
+                    @endif
 
                     @if (! empty($section['facts']))
                         <dl class="m-0 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6" data-test="rules-facts">

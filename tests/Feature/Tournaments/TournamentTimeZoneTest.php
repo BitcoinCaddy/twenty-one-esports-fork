@@ -10,7 +10,6 @@ use App\Support\Tournaments\TournamentLanding;
 use App\Support\Tournaments\TournamentPublisher;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 use Tests\Support\TestSigner;
@@ -183,11 +182,8 @@ test('the browser twin of the preview builds the same strings as the server, acr
 
     $fixture = tempnam(sys_get_temp_dir(), 'league-time-');
     file_put_contents($fixture, json_encode(['now' => (int) now()->getTimestampMs(), 'sets' => $sets]));
-    $run = Process::path(base_path())->env(['LEAGUE_TIME_FIXTURE' => $fixture])->timeout(60)->run(['node', '--test', 'tests/js/leagueTime.test.mjs']);
+    nodeTest('tests/js/leagueTime.test.mjs', 4, env: ['LEAGUE_TIME_FIXTURE' => $fixture]);
     unlink($fixture);
-
-    expect($run->successful())->toBeTrue($run->output().$run->errorOutput())
-        ->and($run->output())->toContain('ℹ pass 4')->toContain('ℹ fail 0');
 });
 
 test('the calendar file is public, in UTC and folded, and a draft has none', function () {
@@ -210,9 +206,9 @@ test('the calendar file is public, in UTC and folded, and a draft has none', fun
 test('cards and lists name the zone: the index, the game page and the admin list', function () {
     $tournament = openTournament(['starts_at' => CarbonImmutable::parse('2026-10-03 18:00', 'UTC')], rocketLeague: true);
 
-    // The index's cards read the start like the cup board: day, clock and the city of the zone (OrganizerBoard).
+    // The index reads every start on one clock and names it in the head (TournamentsBoard, Tournaments.dc.html).
     $this->get(route('tournaments.index').'?lang=de')->assertOk()
-        ->assertSeeInOrder(['datetime="2026-10-03T18:00:00Z"', '>20:00</b>', '>Sa, 3. Okt</span>', '>Berlin</span>'], false);
+        ->assertSeeInOrder(['Zeiten in CEST', 'Start (CEST)', 'Sa 3.10., 20:00'], false);
     $this->get(route('games.rocket-league').'?lang=en')->assertOk()->assertSee('Sat, 3 Oct 2026, 8:00 PM CEST');
     $admin = User::factory()->create();
     Admin::query()->create(['pubkey' => $admin->pubkey]);

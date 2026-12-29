@@ -14,6 +14,8 @@ use App\Support\GameNames;
 use App\Support\PreSeason;
 use App\Support\RequestMemo;
 use App\Support\Series\SeriesPresenter;
+use App\Support\Tournaments\NightPauseNotices;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 
@@ -81,10 +83,16 @@ final class UpcomingEvents
             ->values();
     }
 
-    /** Running, or past its start: the item leads to the player's room, else to the tournament. */
+    /**
+     * Running, or past its start: the item leads to the player's room, else to the tournament. Drawn at the sign-up
+     * close, a tournament runs before its start but plays nothing until then (TournamentMatchMaker; user, 2026-10-25:
+     * the dock said "Live" and "läuft" 90 minutes before 21:00), so it counts down to the start like one in sign-up.
+     */
     private static function isLive(Tournament $tournament, int $nowMs): bool
     {
-        return $tournament->status === TournamentStatus::Running || (int) $tournament->starts_at->getTimestampMs() <= $nowMs;
+        $held = ! $tournament->isCasualCup() && $tournament->draw_committed_at !== null;
+
+        return (int) $tournament->starts_at->getTimestampMs() <= $nowMs || ($tournament->status === TournamentStatus::Running && ! $held);
     }
 
     /**
@@ -164,10 +172,19 @@ final class UpcomingEvents
     private function item(TournamentSignup $signup, User $user, int $nowMs, array $rooms): DockItem
     {
         $tournament = $signup->tournament;
+        $night = NightPauseNotices::state($tournament);
+        $mine = $night === null ? null : NightPauseNotices::forPlayer($tournament, $user, $night['resumes']);
+
+        if ($night !== null && $mine !== null) {
+            return $this->nightItem($tournament, $user, $nowMs, $night, $mine);
+        }
+
         $startMs = (int) $tournament->starts_at->getTimestampMs();
         $running = self::isLive($tournament, $nowMs);
         $today = self::isToday($tournament);
-        $soon = ! $running && $startMs - $nowMs <= OpenMatches::STARTS_SOON_MS;
+        // While the start is put to a vote `starts_at` is only the earliest offered start: no countdown to it, "start by vote" instead.
+        $byVote = ! $running && $tournament->hasOpenStartVote();
+        $soon = ! $running && ! $byVote && $startMs - $nowMs <= OpenMatches::STARTS_SOON_MS;
         $name = $tournament->title();
         $title = $tournament->isCasualCup() ? self::text('Casual cup') : self::text('Tournament');
         $game = GameNames::game($tournament->game);
@@ -186,20 +203,79 @@ final class UpcomingEvents
             number: '',
             href: $running ? ($rooms[$tournament->id] ?? route('tournaments.show', $tournament)) : route('tournaments.show', $tournament),
             title: $title,
-            state: $running ? self::text('Live') : self::text('Starts'),
-            trailing: $running ? $game : $left,
-            line: $running
-                ? self::text(':title, live', ['title' => $title])
-                : self::text(':title, starts :time', ['title' => $title, 'time' => self::when($tournament->starts_at, $user)]),
-            sentence: $running
-                ? self::text(':name is running', ['name' => $name])
-                : self::text(':name starts in :left', ['name' => $name, 'left' => $left]),
+            state: match (true) {
+                $running => self::text('Live'),
+                $byVote => self::text('by vote'),
+                default => self::text('Starts'),
+            },
+            trailing: match (true) {
+                $running => $game,
+                $byVote => '',
+                default => $left,
+            },
+            line: match (true) {
+                $running => self::text(':title, live', ['title' => $title]),
+                $byVote => self::text(':tournament, start by vote', ['tournament' => $title]),
+                default => self::text(':title, starts :time', ['title' => $title, 'time' => self::when($tournament->starts_at, $user)]),
+            },
+            sentence: match (true) {
+                $running => self::text(':name is running', ['name' => $name]),
+                $byVote => self::text(':tournament, start by vote', ['tournament' => $name]),
+                default => self::text(':name starts in :left', ['name' => $name, 'left' => $left]),
+            },
             action: $running ? self::text('Open tournament') : null,
             // Running: after everything with a deadline, its own room carries the urgency.
             deadlineMs: $running ? null : $startMs,
-            tick: $running ? null : ['endsAt' => $startMs, 'format' => 'hm', 'total' => max(1, $startMs - $nowMs), 'redUnder' => 0],
+            tick: $running || $byVote ? null : ['endsAt' => $startMs, 'format' => 'hm', 'total' => max(1, $startMs - $nowMs), 'redUnder' => 0],
             model: $tournament,
             withdraw: $mayWithdraw ? route('tournaments.signup', $tournament).'#withdraw' : null,
+        );
+    }
+
+    /**
+     * The night pause of a tournament the player has an open match in
+     * (NightPauseNotices; user, 2026-10-10: "damit die Leute das nicht
+     * übersehen und ihren 'Termin' verpassen"): at the top of the dock,
+     * counting down to the pause in its warning time and to the restart
+     * while it runs; on the player from the warning and in the last hour
+     * before play goes on.
+     *
+     * @param  array{state: 'soon'|'paused', starts: CarbonImmutable, resumes: CarbonImmutable, until: string, resume: string}  $night
+     * @param  array{match: TournamentMatch, opponent: string, url: string, due: CarbonInterface|null, due_kind: 'checkin'|'deadline'|null}  $mine
+     */
+    private function nightItem(Tournament $tournament, User $user, int $nowMs, array $night, array $mine): DockItem
+    {
+        $paused = $night['state'] === 'paused';
+        $endsMs = (int) ($paused ? $night['resumes'] : $night['starts'])->getTimestampMs();
+        $time = fn (CarbonInterface $at): string => SeriesPresenter::time($at, $user, 'H:i');
+        $start = $time($night['starts']);
+        $due = $mine['due'] === null ? '' : ', '.($mine['due_kind'] === 'checkin'
+            ? self::text('check in by :time', ['time' => $time($mine['due'])])
+            : self::text('next deadline :time', ['time' => $time($mine['due'])]));
+        $line = $paused
+            ? self::text('Night pause: your match against :name goes on at :time', ['name' => $mine['opponent'], 'time' => $time($night['resumes'])]).$due
+            : self::text('Night pause at :time: a match under way may be finished', ['time' => $start === '00:00' ? '24:00' : $start]);
+
+        return new DockItem(
+            key: 'tournament-'.$tournament->id,
+            kind: 'tournament',
+            group: 'live',
+            phase: 'starts',
+            needsYou: ! $paused || $endsMs - $nowMs <= OpenMatches::STARTS_SOON_MS,
+            name: $tournament->title(),
+            face: null,
+            tag: null,
+            number: '',
+            href: $mine['url'],
+            title: self::text('Night pause'),
+            state: $paused ? self::text('Night pause') : self::text('Night pause soon'),
+            trailing: OpenMatches::format(max(0, $endsMs - $nowMs), 'hm'),
+            line: $line,
+            sentence: $line,
+            action: self::text('Open match'),
+            deadlineMs: $endsMs,
+            tick: ['endsAt' => $endsMs, 'format' => 'hm', 'total' => max(1, $paused ? $endsMs - (int) $night['starts']->getTimestampMs() : 3_600_000), 'redUnder' => $paused ? 0 : 900_000],
+            model: $tournament,
         );
     }
 

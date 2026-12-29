@@ -7,6 +7,7 @@ use App\Models\NostrEvent;
 use App\Models\TrustCountedReport;
 use App\Models\TrustExclusion;
 use App\Models\TrustRank;
+use App\Models\TrustReportConfirmation;
 use App\Models\TrustReportDismissal;
 use App\Models\TrustRun;
 use App\Support\Board;
@@ -15,6 +16,7 @@ use App\Support\Nostr\NostrKeys;
 use App\Support\Nostr\RelayReader;
 use App\Support\Nostr\SignedEvent;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -34,7 +36,8 @@ use Illuminate\Support\Facades\DB;
  * newest opponent list of every pubkey and the league-labelled reports
  * (`1984`), read from the league relays and archived in nostr_events, so a
  * relay outage leaves the archived lists in place instead of emptying the
- * graph. Admin dismissals and exclusions have no storage yet: none apply.
+ * graph. A report counts only after an admin confirmed it ({@see TrustAdmin});
+ * until then it waits, without effect on anybody's rank.
  *
  * Cost (security re-check, note 5): every new list or report costs one
  * signature check (about 0.1 s); known ids skip it. The authors are a closed
@@ -44,8 +47,15 @@ use Illuminate\Support\Facades\DB;
  * and nobody can starve anybody else's events.
  *
  * Fail closed: without the trust key, the league key or a readable member
- * list for both years the job refuses ({@see TrustJobRefused}); the ranks of
- * the last run stay, and no run for a new season opens rated play.
+ * list for both years the job refuses ({@see TrustJobRefused}), and so it
+ * does when both lists come back empty after a run that had member anchors;
+ * the ranks of the last run stay, and no run for a new season opens rated play.
+ *
+ * One run at a time (security gate, 2026-11-18): the run of the schedule and
+ * the one a release dispatches (RunTrustJob) would read the same last ranks
+ * and publish the same assertions twice. A cache lock around the whole run
+ * refuses the second caller at once ({@see TrustJobRefused::RUNNING}); it is
+ * never queued behind the first.
  */
 final class TrustJob
 {
@@ -61,10 +71,15 @@ final class TrustJob
 
     public const LABELS = ['multi-account', 'result-fixing', 'cheating', 'abuse'];
 
-    /** A report counts if its author had at least this rank in the previous run. */
+    /** A confirmed report counts if its author had at least this rank in the previous run. */
     public const REPORTER_MINIMUM = 50;
 
     public const REPORT_MAX_AGE_DAYS = 365;
+
+    public const LOCK = 'esports:trust-run';
+
+    /** The lock frees itself after this long, so a run that died without releasing it cannot close rated play for good. */
+    public const LOCK_SECONDS = 600;
 
     public function __construct(private RelayReader $reader, private Membership $membership) {}
 
@@ -73,6 +88,24 @@ final class TrustJob
      */
     public function run(): TrustRun
     {
+        $lock = Cache::lock(self::LOCK, self::LOCK_SECONDS);
+
+        if (! $lock->get()) {
+            throw new TrustJobRefused(TrustJobRefused::RUNNING);
+        }
+
+        try {
+            return $this->runLocked();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * @throws TrustJobRefused
+     */
+    private function runLocked(): TrustRun
+    {
         $trust = LeagueKey::trust() ?? throw new TrustJobRefused('ESPORTS_TRUST_NSEC is not set or not a valid secret key.');
         $league = LeagueKey::fromConfig() ?? throw new TrustJobRefused('ESPORTS_LEAGUE_NSEC is not set or not a valid secret key.');
 
@@ -80,7 +113,9 @@ final class TrustJob
             throw new TrustJobRefused('The trust key must not be the league key (NIP-85: a key per algorithm).');
         }
 
-        $anchors = $this->anchors() ?? throw new TrustJobRefused('The association\'s member list could not be read; the last ranks stay.');
+        $members = $this->members() ?? throw new TrustJobRefused('The association\'s member list could not be read; the last ranks stay.');
+        $this->refuseLostMembers($members);
+        $anchors = $this->withAdmins($members);
         $lists = new OpponentLists($league->pubkey());
 
         // Network first, outside the transaction; the archive keeps every version read.
@@ -183,14 +218,28 @@ final class TrustJob
 
     /**
      * The paid members of this and the previous year, and the league admins;
-     * null when a member list cannot be read.
+     * null when a member list cannot be read. Public for the TV commentary's
+     * web of trust (App\Support\Caster\WebOfTrust), which starts from the same anchors.
      *
      * @return list<string>|null
      */
-    private function anchors(): ?array
+    public function anchors(): ?array
+    {
+        $members = $this->members();
+
+        return $members === null ? null : $this->withAdmins($members);
+    }
+
+    /**
+     * The paid members of this and the previous year, as a set; null when a
+     * member list cannot be read.
+     *
+     * @return array<string, true>|null
+     */
+    private function members(): ?array
     {
         $year = now()->year;
-        $anchors = [];
+        $members = [];
 
         foreach ([$year, $year - 1] as $paidIn) {
             $paid = $this->membership->paidPubkeys($paidIn);
@@ -199,8 +248,50 @@ final class TrustJob
                 return null;
             }
 
-            $anchors += $paid;
+            $members += $paid;
         }
+
+        return $members;
+    }
+
+    /**
+     * An empty member list is not a member list: the API answering `[]` for
+     * both years (a fault on its side, a wrong URL) reads like a list, and a
+     * run on it would leave only the board and the admins as anchors and drop
+     * most ranks to 0. So when no member is left but the anchor list of the
+     * last run named somebody who is not an admin now, the run is refused and
+     * the last ranks stay. A league that never had member anchors still runs.
+     *
+     * The last anchor list cannot tell a former member from a former admin:
+     * after an admin was removed in a league without any member, the run is
+     * refused too, until a member list is read.
+     *
+     * @param  array<string, true>  $members
+     *
+     * @throws TrustJobRefused
+     */
+    private function refuseLostMembers(array $members): void
+    {
+        if ($members !== []) {
+            return;
+        }
+
+        $list = NostrEvent::query()->whereKey(TrustRun::query()->latest('id')->value('anchor_list_nostr_event_id'))->first();
+
+        if ($list !== null && array_diff(OpponentLists::entries($list), $this->withAdmins([])) !== []) {
+            throw new TrustJobRefused('The association\'s member list came back empty, but the last run had member anchors; the last ranks stay.');
+        }
+    }
+
+    /**
+     * The anchors: these members, the board and the league admins, sorted.
+     *
+     * @param  array<string, true>  $members
+     * @return list<string>
+     */
+    private function withAdmins(array $members): array
+    {
+        $anchors = $members;
 
         foreach ([...Board::pubkeys(), ...Admin::query()->pluck('pubkey')->all()] as $admin) {
             if (NostrKeys::isHexPubkey($admin)) {
@@ -221,7 +312,7 @@ final class TrustJob
             'name' => (string) config('esports.trust.name'),
             'about' => 'Trust ranks of '.config('app.name').', algorithm anchored-trust-v1: anchors are the paid members of EINUNDZWANZIG and the league admins; '
                 .'trust flows only through the players\' league opponent lists (kind 30000, d esports/<league key>), alpha 0.5, at most 3 hops, '
-                .'rank = 100 + 25 * log2(8 * raw), clamped to 0..100; each counted report halves (at most two before an admin decides). A new algorithm version gets a new key.',
+                .'rank = 100 + 25 * log2(8 * raw), clamped to 0..100; a report counts only after a league admin confirmed it, each counted report halves, at most two count. A new algorithm version gets a new key.',
             'website' => rtrim((string) config('app.url'), '/').'/protocol',
         ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
@@ -269,10 +360,11 @@ final class TrustJob
     }
 
     /**
-     * Reports that count this run (NIP "Reports"): the league namespace with
-     * one of its labels, an author with rank at least 50 in the previous run
-     * and not excluded, at most 365 days old, not dismissed by an admin, one
-     * per author and target. The algorithm caps them at two per target.
+     * Reports that count this run (NIP "Reports"): confirmed by an admin
+     * (decision of 2026-11-18: a report on its own lowers nobody's rank, it
+     * waits), the league namespace with one of its labels, an author with rank
+     * at least 50 in the previous run and not excluded, at most 365 days old,
+     * one per author and target. The algorithm caps them at two per target.
      *
      * Mass reports (N1): one author counts at most `reports_per_author`
      * reports per season (since Block 0 of the live season, else in the
@@ -284,11 +376,13 @@ final class TrustJob
      * first saw the reports (archive row), never by the author-chosen
      * `created_at`, and a report that counted once keeps its place for the
      * season (trust_counted_reports), so neither backdated reports nor older
-     * ones that become eligible later can push it out. A dismissal or an
-     * exclusion of its author stops it counting and frees its place in the
-     * author's and the subtree's budget (P7d gate, Low B); the stored rows
-     * still load first, so a report that counts cannot be evicted. A report
-     * against a key that was never ranked (no assertion yet) takes no place.
+     * ones that become eligible later can push it out. A dismissal (also a
+     * withdrawn confirmation) or an exclusion of its author stops it counting
+     * and frees its place in the author's and the subtree's budget (P7d gate,
+     * Low B); the stored rows still load first, so a report that counts cannot
+     * be evicted. A report against a key that was never ranked (no assertion
+     * yet) takes no place, and neither does a waiting one. A stored row from
+     * before the decision of 2026-11-18 without a confirmation does not count.
      *
      * @param  array<string, int>  $previousRanks
      * @param  array<string, ?string>  $previousAnchors  pubkey => anchor with the largest share
@@ -303,6 +397,8 @@ final class TrustJob
         $cap = max(0, (int) config('esports.trust.reports_per_author'));
         $anchorCap = max(0, (int) config('esports.trust.reports_per_anchor'));
         $dismissed = array_fill_keys(TrustReportDismissal::query()->pluck('event_id')->all(), true);
+        // Confirmed and not dismissed: should a report ever have both rows, the dismissal wins (no penalty).
+        $confirmed = array_diff_key(array_fill_keys(TrustReportConfirmation::query()->pluck('event_id')->all(), true), $dismissed);
         $excluded = array_fill_keys($excluded, true);
         $targets = [];
         $pairs = [];
@@ -316,9 +412,9 @@ final class TrustJob
             $seen[$counted->event_id] = true;
             $pairs[$counted->target][$counted->author] = true;
 
-            // A dismissed report, or one whose author is excluded, gives its slots back
-            // (P7d gate, Low B): else two accounts could burn a subtree's budget for the season.
-            if (isset($dismissed[$counted->event_id]) || isset($excluded[$counted->author])) {
+            // A report that is not confirmed (any more), or one whose author is excluded, gives its
+            // slots back (P7d gate, Low B): else two accounts could burn a subtree's budget for the season.
+            if (! isset($confirmed[$counted->event_id]) || isset($excluded[$counted->author])) {
                 continue;
             }
 
@@ -332,7 +428,7 @@ final class TrustJob
 
         foreach ($reports as $report) {
             if (isset($seen[$report->event_id]) || ($previousRanks[$report->pubkey] ?? 0) < self::REPORTER_MINIMUM
-                || isset($excluded[$report->pubkey]) || isset($dismissed[$report->event_id])) {
+                || isset($excluded[$report->pubkey]) || ! isset($confirmed[$report->event_id])) {
                 continue;
             }
 

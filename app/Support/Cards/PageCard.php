@@ -4,6 +4,7 @@ namespace App\Support\Cards;
 
 use App\Enums\TournamentFormat;
 use App\Games\Blockfill;
+use App\Games\Blockspace;
 use App\Games\BoardGame as BoardGameDefinition;
 use App\Games\GameRegistry;
 use App\Games\Hyperbitcoinization;
@@ -19,6 +20,10 @@ use App\Models\SeriesMatch;
 use App\Models\Tournament;
 use App\Models\User;
 use App\Support\Badges\BadgeCopy;
+use App\Support\Board\AreaCount;
+use App\Support\Board\BlockspaceDrawing;
+use App\Support\Board\BoardRules;
+use App\Support\Board\StoneBoard;
 use App\Support\Chess\ChessModes;
 use App\Support\GameNames;
 use App\Support\Nostr\NostrKeys;
@@ -65,10 +70,10 @@ final class PageCard
      * (`hyper`) and season ladder (`hyper-ladder`), Proof of Pong's start
      * page (`pong`) and Elo ladder (`pong-ladder`).
      */
-    public const PAGES = ['home', 'login', 'clans', 'matches', 'games', 'chess', 'tournaments', 'play', 'rules', 'protocol', 'mining', 'live', 'strongest'];
+    public const PAGES = ['home', 'login', 'clans', 'matches', 'games', 'chess', 'tournaments', 'play', 'rules', 'protocol', 'mining', 'mining-chain', 'live', 'strongest'];
 
     /** Bump when a layout changes: every card gets a new file and URL. */
-    private const LAYOUT = 1;
+    private const LAYOUT = 3;
 
     /** The text sizes of the cards; nothing is drawn smaller than MIN. */
     private const MIN = 28;
@@ -89,6 +94,8 @@ final class PageCard
     public const SEATS_GAP = 64;
 
     private Canvas $c;
+
+    private ?StoneBoardArt $stoneArt = null;
 
     /**
      * @param  array<string, mixed>  $facts
@@ -153,7 +160,7 @@ final class PageCard
     public static function page(string $page): self
     {
         $facts = match (true) {
-            $page === 'mining' => PageCardFacts::mining(),
+            $page === 'mining', $page === 'mining-chain' => PageCardFacts::mining(),
             $page === 'live' => PageCardFacts::live(),
             $page === 'strongest' => PageCardFacts::strongest(),
             $page === 'blockfill' => PageCardFacts::blockfill(),
@@ -264,7 +271,7 @@ final class PageCard
     private function coverVersions(): array
     {
         $games = app(GameRegistry::class);
-        $slugs = array_filter([$this->facts['game'] ?? null, $this->facts['board']['game'] ?? null, $this->facts['next']['game'] ?? null], 'is_string');
+        $slugs = array_filter([$this->facts['game'] ?? null, $this->facts['board']['game'] ?? null, $this->facts['next']['game'] ?? null, ...(array) ($this->facts['games'] ?? [])], 'is_string');
 
         return array_values(array_filter(array_map(fn (string $slug): ?string => $games->coverVersion($slug), array_unique($slugs))));
     }
@@ -277,7 +284,7 @@ final class PageCard
      */
     private function credits(): array
     {
-        $slugs = array_filter([$this->facts['game'] ?? null, $this->facts['board']['game'] ?? null, $this->facts['next']['game'] ?? null], 'is_string');
+        $slugs = array_filter([$this->facts['game'] ?? null, $this->facts['board']['game'] ?? null, $this->facts['next']['game'] ?? null, ...(array) ($this->facts['games'] ?? [])], 'is_string');
 
         return array_values(array_filter(array_map(fn (string $slug): ?string => GameNames::credit($slug), array_unique($slugs))));
     }
@@ -306,8 +313,8 @@ final class PageCard
             'board' => match ($f['result']) {
                 '1-0' => __(':name won', ['name' => $this->sideName('white')]),
                 '0-1' => __(':name won', ['name' => $this->sideName('black')]),
-                default => $this->gameHeadline(),
-            }.'. '.$this->sideName('white').' '.__('(white)').', '.$this->sideName('black').' '.__('(black)').'. '.GameNames::credited((string) $f['game']).'.',
+                default => $this->gameHeadline().($f['status'] === 'active' ? ', '.$this->boardDetail() : ''),
+            }.'. '.$this->sideName('white').' '.GameNames::sideNotes((string) $f['game'])['w'].', '.$this->sideName('black').' '.GameNames::sideNotes((string) $f['game'])['b'].'. '.GameNames::credited((string) $f['game']).'.',
             'leaderboard' => $this->leaderboardTitle($f).'. '.$this->leaderboardStatus().'.',
             'hyper' => $this->hyperTitle().'. '.$this->hyperLine().'.',
             'pong' => $this->pongTitle().'. '.$f['sides'][0]['name'].' '.$f['score'][0].':'.$f['score'][1].' '.$f['sides'][1]['name'].'.',
@@ -320,6 +327,7 @@ final class PageCard
     public function render(): string
     {
         $this->c = new Canvas(self::WIDTH, self::HEIGHT);
+        $this->stoneArt = null;
 
         match ($this->type) {
             'game' => $this->drawGame(),
@@ -333,7 +341,7 @@ final class PageCard
             'hyper' => $this->drawHyper(),
             'pong' => $this->drawPong(),
             default => match (true) {
-                $this->key === 'mining' => $this->drawMining(),
+                $this->key === 'mining', $this->key === 'mining-chain' => $this->drawMining(),
                 $this->key === 'live' => $this->drawLive(),
                 $this->key === 'strongest' => $this->drawStrongest(),
                 $this->key === 'blockfill' => $this->drawBlockfill(),
@@ -452,11 +460,20 @@ final class PageCard
 
         // The side's colour as a square, then the rating and this game's change.
         $line = $y + $size / 2 + 38;
-        $this->c->rect($tx, $line - 22, 24, 24, $colour === 'white' ? '#F4F4F5' : '#5C5C60');
-        $this->c->rect($tx + 2, $line - 20, 20, 20, $colour === 'white' ? '#F4F4F5' : '#0A0A0B');
+        // The colour the game gives this side: Go's first side is black, Blockspace shows the colours of its stones.
+        $side = GameNames::boardSides((string) ($this->facts['game'] ?? ''))[$colour === 'white' ? 'w' : 'b'];
+        $count = $this->type === 'board' ? $this->stoneCount() : null;
+
+        if ($this->type === 'board' && $this->stoneRules() !== null) {
+            // A board of stones (Go): the side's stone as it lies on the board, not a flat square.
+            $this->stones()->glyph($side->stone, $tx + 12, $line - 10, 11);
+        } else {
+            $this->c->rect($tx, $line - 22, 24, 24, $side->swatchEdge);
+            $this->c->rect($tx + 2, $line - 20, 20, 20, $side->swatch);
+        }
         $delta = ($p['delta'] ?? null) !== null && $p['delta'] !== 0 ? ($p['delta'] > 0 ? '+' : '−').abs((int) $p['delta']) : null;
         // A board game has no rating on its card: the side's colour is named instead.
-        $rating = ($p['rating'] ?? null) === null ? ($colour === 'white' ? __('White') : __('Black')) : __(':rating Elo', ['rating' => $p['rating']]);
+        $rating = ($p['rating'] ?? null) === null ? $this->sideLabel($colour) : __(':rating Elo', ['rating' => $p['rating']]);
         $provisional = __(':rating Elo, provisional', ['rating' => $p['rating']]);
         $room = $max - 40 - ($delta === null ? 0 : $this->c->width($delta, 'mono-bold', self::MIN) + 16);
 
@@ -469,9 +486,51 @@ final class PageCard
         if ($delta !== null) {
             $this->c->text($delta, 'mono-bold', self::MIN, $tx + 40 + $this->c->width($rating, 'mono', self::MIN) + 16, $line, $p['delta'] > 0 ? self::WIN : self::LOSS);
         }
+
+        // A counted game of stones: the side's points after its colour, as the score beside the board has them.
+        if ($count !== null) {
+            $this->c->text(StoneBoardArt::points($count[$colour === 'white' ? 'w' : 'b']['score']), 'mono-bold', self::MIN, $tx + 40 + $this->c->width($rating, 'mono', self::MIN) + 20, $line, $lost ? Canvas::INK_2 : Canvas::INK);
+        }
     }
 
-    private function gameHeadline(): string
+    /**
+     * The rules of this card's board game when its pieces are stones (Go), else null.
+     *
+     * @return (BoardRules<mixed>&StoneBoard)|null
+     */
+    private function stoneRules(): (BoardRules&StoneBoard)|null
+    {
+        $definition = app(GameRegistry::class)->find((string) ($this->facts['game'] ?? ''));
+        $rules = $definition instanceof BoardGameDefinition ? $definition->rules() : null;
+
+        return $rules instanceof StoneBoard ? $rules : null;
+    }
+
+    /**
+     * The count of a game of stones that ended by its count (two passes): each side's points and the margin, as the
+     * game's page shows them (AreaCount). Null for a game still running or one that ended another way.
+     *
+     * @return array{w: array{score: float}, b: array{score: float}, margin: float, lead: 'w'|'b'|null}|null
+     */
+    private function stoneCount(): ?array
+    {
+        $rules = $this->stoneRules();
+
+        if (! $rules instanceof AreaCount || ($this->facts['status'] ?? null) !== 'finished' || ($this->facts['reason'] ?? null) !== 'score' || ($this->facts['position'] ?? '') === '') {
+            return null;
+        }
+
+        return $rules->areaCount($rules->deserialize((string) $this->facts['position']));
+    }
+
+    /** The board's material for this card's drawing (StoneBoardArt). */
+    private function stones(): StoneBoardArt
+    {
+        return $this->stoneArt ??= new StoneBoardArt($this->c);
+    }
+
+    /** The card's big line: the move of a live game, or who won it, the side by the name its game gives it. */
+    public function gameHeadline(): string
     {
         $f = $this->facts;
 
@@ -479,8 +538,8 @@ final class PageCard
             'active' => __('Move :move', ['move' => intdiv((int) $f['ply'], 2) + 1]),
             'aborted' => __('Aborted'),
             default => match ($f['result']) {
-                '1-0' => __('White wins'),
-                '0-1' => __('Black wins'),
+                '1-0' => __(':name wins', ['name' => $this->sideLabel('white')]),
+                '0-1' => __(':name wins', ['name' => $this->sideLabel('black')]),
                 default => __('Draw'),
             },
         };
@@ -583,6 +642,8 @@ final class PageCard
             // UTC for everyone, the local time of the league (a cup: of its region) beside it.
             $this->c->text($this->c->fit(__('Starts :utc UTC', ['utc' => $f['starts_utc']]), 'mono', self::MIN, $max), 'mono', self::MIN, self::M, $after + 2, Canvas::INK);
             $this->c->text($this->c->fit(__(':local local time', ['local' => $f['starts_local']]), 'mono', self::MIN, $max), 'mono', self::MIN, self::M, $after + 42, Canvas::INK_2);
+        } elseif ($f['vote'] ?? false) {
+            $this->c->text($this->c->fit(__('Start by vote'), 'mono', self::MIN, $max), 'mono', self::MIN, self::M, $after + 2, Canvas::INK);
         }
 
         if ($f['score_unit'] !== null) {
@@ -683,11 +744,18 @@ final class PageCard
         return $this->c->fit((string) end($forms), $face, $px, $max);
     }
 
-    /** The game's cover art, or the game's name on its colours. */
+    /** The game's cover art (a combined tournament's: its games' covers as stacked cards), or the game's name on its colours. */
     private function tournamentCover(int $x, int $y, int $w, int $h): void
     {
         $game = (string) $this->facts['game'];
-        $path = app(GameRegistry::class)->coverPath($game);
+        $registry = app(GameRegistry::class);
+        $combined = array_values(array_filter(array_map(fn (string $slug): ?string => $registry->coverPath($slug), (array) ($this->facts['games'] ?? []))));
+
+        if (count($combined) >= 2 && $this->c->covers($combined, $x, $y, $w, $h)) {
+            return;
+        }
+
+        $path = $registry->coverPath($game);
 
         if ($path !== null && $this->c->cover($path, $x, $y, $w, $h)) {
             return;
@@ -1143,14 +1211,31 @@ final class PageCard
                 default => '½–½',
             }, self::DARK],
         };
-        $this->c->block($x, $y + 8, $block, $face);
-        $labelSize = $this->c->fitSize($label, 'display', [40, 34, 30], $block - 16);
-        $this->c->text($label, 'display', $labelSize, $x + ($block - $this->c->width($label, 'display', $labelSize)) / 2, $y + 8 + $block / 2 + $labelSize * 0.36, $ink);
-
         $tx = $x + $block + 28;
         $headline = $this->gameHeadline();
-        $headSize = $this->c->fitSize($headline, 'display', [40, 34, 30, 28], self::RIGHT - $tx);
-        $this->c->text($this->c->fit($headline, 'display', $headSize, self::RIGHT - $tx), 'display', $headSize, $tx, $y + 50, $f['status'] === 'active' ? self::LIVE : Canvas::INK);
+        $room = self::RIGHT - $tx;
+
+        if ($winner !== null && $this->stoneRules() !== null) {
+            // A game of stones that one side won: the winner's stone on a piece of the board's wood, where "0–1" says
+            // nothing to a Go player; and the margin of a counted game after the headline, as on the game's page.
+            $this->stones()->slab($x, $y + 2, $block, $block, 6);
+            $this->stones()->stone(GameNames::boardSides((string) $f['game'])[$winner === 'white' ? 'w' : 'b']->stone, $x + $block / 2, $y + 2 + $block / 2, 32);
+            $count = $this->stoneCount();
+            $margin = $count === null ? null : '+'.StoneBoardArt::points($count['margin']);
+
+            if ($margin !== null && $this->c->width($headline, 'display', 28) + 24 + $this->c->width($margin, 'display', 28) <= $room) {
+                $marginSize = $this->c->fitSize($headline, 'display', [40, 34, 30, 28], $room - 24 - $this->c->width($margin, 'display', 40));
+                $this->c->textRight($margin, 'display', $marginSize, self::RIGHT, $y + 50, Canvas::INK);
+                $room -= 24 + $this->c->width($margin, 'display', $marginSize);
+            }
+        } else {
+            $this->c->block($x, $y + 8, $block, $face);
+            $labelSize = $this->c->fitSize($label, 'display', [40, 34, 30], $block - 16);
+            $this->c->text($label, 'display', $labelSize, $x + ($block - $this->c->width($label, 'display', $labelSize)) / 2, $y + 8 + $block / 2 + $labelSize * 0.36, $ink);
+        }
+
+        $headSize = $this->c->fitSize($headline, 'display', [40, 34, 30, 28], $room);
+        $this->c->text($this->c->fit($headline, 'display', $headSize, $room), 'display', $headSize, $tx, $y + 50, $f['status'] === 'active' ? self::LIVE : Canvas::INK);
         $this->c->text($this->c->fit(GameNames::credited((string) $f['game']), 'mono', self::MIN, self::RIGHT - $tx), 'mono', self::MIN, $tx, $y + 92, Canvas::INK_3);
 
         // The full width of the column: rated or casual, the mode and the state when that fits, else the state alone.
@@ -1165,6 +1250,12 @@ final class PageCard
         }
     }
 
+    /** What a side of this card's game is called (GameNames::sides()): `white` is the side that moves first. */
+    public function sideLabel(string $colour): string
+    {
+        return GameNames::sides((string) ($this->facts['game'] ?? ''))[$colour === 'white' ? 'w' : 'b'];
+    }
+
     /** A side's name; a deleted account has none of its own. */
     private function sideName(string $colour): string
     {
@@ -1177,7 +1268,7 @@ final class PageCard
         $f = $this->facts;
 
         if ($f['status'] === 'active') {
-            return $f['turn'] === 'b' ? __('Black to move') : __('White to move');
+            return __(':side to move', ['side' => GameNames::sides((string) $f['game'])[$f['turn'] === 'b' ? 'b' : 'w']]);
         }
 
         $definition = app(GameRegistry::class)->find((string) $f['game']);
@@ -1205,19 +1296,72 @@ final class PageCard
      * into a square with the chess board's frame. A king carries an orange
      * ring.
      */
+    /**
+     * A Blockspace position as the board page shows it (BlockspaceDrawing): the cells with the orange and blue stones,
+     * the mempool ladder with what each rung adds, each side's yield (the side to move framed) and what is to come.
+     *
+     * @param  array{width: int, height: int, cells: list<array{x: int, y: int, size: int}>, points: list<array{id: string, x: int, y: int}>, pieces: array<string, array{side: 'w'|'b', kind: string}>}  $view
+     */
+    private function blockspacePosition(array $view, int $x, int $y, int $inner): void
+    {
+        $pad = 18;
+        $d = BlockspaceDrawing::layout($view, [], $x + $pad, $y + $pad, $inner - 2 * $pad);
+        $this->c->rect($x, $y, $inner, $inner, BlockspaceDrawing::GROUND);
+
+        foreach ($d['cells'] as [$cx, $cy, $cs, $side]) {
+            $this->c->rect($cx, $cy, $cs, $cs, $side === null ? BlockspaceDrawing::CELL : BlockspaceDrawing::FILL[$side]);
+        }
+
+        foreach ($d['rungs'] as $rung) {
+            $this->c->rect($rung['x'], $rung['y'], $rung['w'], $rung['h'], BlockspaceDrawing::RUNG);
+            $this->c->text('+'.$rung['bonus'], 'mono-bold', (int) round($rung['label']['size']), $rung['label']['x'], $rung['label']['y'], BlockspaceDrawing::INK_MUTED);
+
+            foreach ($rung['form'] as [$fx, $fy, $fs]) {
+                $this->c->rect($fx, $fy, $fs, $fs, BlockspaceDrawing::INK);
+            }
+        }
+
+        foreach ($d['scores'] as $score) {
+            $swatch = $score['swatch'];
+
+            if ($score['side'] === $d['turn'] && ($this->facts['status'] ?? null) === 'active') {
+                $this->c->rect($score['x'] - 3, $score['y'] - 3, $swatch + 6, $swatch + 6, Canvas::INK);
+            }
+
+            $this->c->rect($score['x'], $score['y'], $swatch, $swatch, BlockspaceDrawing::FILL[$score['side']]);
+            $this->c->text(__(':count sat', ['count' => $score['value']]), 'mono-bold', (int) round($score['size']), $score['x'] + $swatch * 1.4, $score['y'] + $swatch * 0.82, BlockspaceDrawing::INK);
+        }
+
+        $this->c->text(__(':count to come', ['count' => $d['queue']['value']]), 'mono', max(self::MIN - 8, (int) round($d['queue']['size'] * 1.6)), $d['queue']['x'], $d['queue']['y'], BlockspaceDrawing::INK_MUTED);
+    }
+
     private function boardPosition(string $game, string $position, int $x, int $y, int $size): void
     {
         $definition = app(GameRegistry::class)->find($game);
+        $rules = $definition instanceof BoardGameDefinition ? $definition->rules() : null;
+        $view = $rules?->view($rules->deserialize($position));
+
+        if ($view !== null && $rules instanceof StoneBoard) {
+            // Go: the wooden board of the game's page with its stones, the one set last ringed.
+            $this->stones()->board($view, $x, $y, $size, is_string($this->facts['last'] ?? null) ? $this->facts['last'] : null);
+
+            return;
+        }
+
         $this->c->rect($x, $y, $size, $size, '#3A3A42');
         $border = 6;
         $inner = $size - 2 * $border;
 
-        if (! $definition instanceof BoardGameDefinition) {
+        if ($view === null) {
             return;
         }
 
-        $rules = $definition->rules();
-        $view = $rules->view($rules->deserialize($position));
+        if ($game === Blockspace::SLUG) {
+            $this->blockspacePosition($view, $x + $border, $y + $border, $inner);
+
+            return;
+        }
+
         $scale = $inner / max(1, $view['width'], $view['height']);
         $ox = $x + $border;
         $oy = $y + $border;
@@ -1259,14 +1403,16 @@ final class PageCard
             $piece = $view['pieces'][$point['id']] ?? null;
 
             if ($piece === null) {
-                if ($view['cells'] === []) {
+                // A board of lines marks its points (morris); a go board only its star points.
+                if ($view['cells'] === [] && (! isset($view['stars']) || in_array($point['id'], $view['stars'], true))) {
                     imagefilledellipse($image, $cx, $cy, (int) round($radius * 0.5 * $s), (int) round($radius * 0.5 * $s), $this->c->color(Canvas::INK_2));
                 }
 
                 continue;
             }
 
-            $white = $piece['side'] === 'w';
+            // A stone names its colour (Go: the first side plays black); other pieces take their side's.
+            $white = in_array($piece['kind'], ['white', 'black'], true) ? $piece['kind'] === 'white' : $piece['side'] === 'w';
             $d = (int) round(2 * $radius * $s);
             imagefilledellipse($image, $cx, $cy, $d + 2 * $s, $d + 2 * $s, $this->c->color($white ? '#0A0A0B' : '#F4F4F5'));
             imagefilledellipse($image, $cx, $cy, $d, $d, $this->c->color($white ? '#F4F4F5' : '#0A0A0B'));
@@ -1295,7 +1441,7 @@ final class PageCard
         }
 
         $live = (bool) ($f['live'] ?? ! $f['daily']);
-        $line = $live ? __('Blitz 5+3 live against Bitcoiners. The server checks every move.') : __('One move a day, a reminder before your deadline. The server checks every move.');
+        $line = $live ? __(':clocks live against Bitcoiners. The server checks every move.', ['clocks' => implode(', ', array_map(fn (string $clock): string => __($clock), explode(', ', (string) ($f['clocks'] ?? 'Blitz 5+3'))))]) : __('One move a day, a reminder before your deadline. The server checks every move.');
         $this->c->paragraph($line, 'mono', self::MIN, self::M, $after + 16, 500, 3, Canvas::INK_2, 1.3);
         $running = (int) $f['running'];
         $this->figures([
@@ -1596,7 +1742,7 @@ final class PageCard
         if ($tournaments !== []) {
             $this->c->text($this->c->fit(__('Tournament running: :names', ['names' => $tournaments[0]]), 'mono', self::MIN, self::RIGHT - self::M), 'mono', self::MIN, self::M, 420, Canvas::ORANGE);
         } else {
-            $this->c->text($this->c->fit(__('Chess, tournaments and music, around the clock'), 'mono', self::MIN, self::RIGHT - self::M), 'mono', self::MIN, self::M, 420, Canvas::INK_2);
+            $this->c->text($this->c->fit(__('Games, tournaments and music, around the clock'), 'mono', self::MIN, self::RIGHT - self::M), 'mono', self::MIN, self::M, 420, Canvas::INK_2);
         }
     }
 
@@ -1623,7 +1769,19 @@ final class PageCard
         $after = $this->c->paragraph($this->pageLine(), 'mono', 30, self::M, $after + 16, $max, 3, Canvas::INK_2, 1.35);
 
         if (is_array($f['next'])) {
-            $this->c->paragraph(__('Next: :name, :utc UTC', ['name' => $f['next']['name'], 'utc' => $f['next']['starts_utc']]), 'mono-bold', self::MIN, self::M, $after + 8, 800, 2, Canvas::ORANGE, 1.3);
+            // At most two lines, and only the name is cut: "start by vote" or the start always stands in full after it.
+            $line = fn (string $name): string => ($f['next']['starts_utc'] ?? null) === null
+                ? __('Next: :name, start by vote', ['name' => $name])
+                : __('Next: :name, :utc UTC', ['name' => $name, 'utc' => $f['next']['starts_utc']]);
+            $name = $this->c->printable((string) $f['next']['name']);
+            $cut = false;
+
+            while (mb_strlen($name) > 1 && ($this->c->lineCount($line($name.($cut ? '…' : '')), 'mono-bold', self::MIN, 800) ?? 3) > 2) {
+                $name = rtrim(mb_substr($name, 0, -1));
+                $cut = true;
+            }
+
+            $this->c->paragraph($line($name.($cut ? '…' : '')), 'mono-bold', self::MIN, self::M, $after + 8, 800, 2, Canvas::ORANGE, 1.3);
         }
 
         $this->pageMotif(896, 64, 240);
@@ -1695,7 +1853,7 @@ final class PageCard
     private function pageTitle(): string
     {
         return match (true) {
-            $this->key === 'home', $this->key === 'brand' => __('Chess and Rocket League ladder for Bitcoiners'),
+            $this->key === 'home', $this->key === 'brand' => __('The esports league for Bitcoiners'),
             $this->key === 'login' => __('Log in'),
             $this->key === 'clans' => __('Clans'),
             $this->key === 'matches' => __('Matches'),
@@ -1706,6 +1864,7 @@ final class PageCard
             $this->key === 'rules' => __('Rules'),
             $this->key === 'protocol' => __('Open protocol'),
             $this->key === 'mining' => __('Season'),
+            $this->key === 'mining-chain' => __('Season chain'),
             $this->key === 'live' => __('Live stream'),
             $this->key === 'strongest' => __('Strongest players'),
             str_starts_with($this->key, 'hub.') => GameNames::game(substr($this->key, 4)),
@@ -1731,7 +1890,7 @@ final class PageCard
 
         return match ($this->key) {
             'clans' => __('Every clan of the league with its players, lineups and Clan Rating.'),
-            'matches' => __('Every series and chess game by match number: live, scheduled and done.'),
+            'matches' => __('Every series and game by match number: live, scheduled and done.'),
             'games' => __('Every chess game running now. Watch without logging in.'),
             'chess' => __(':modes live or daily chess against Bitcoiners.', ['modes' => implode(' / ', array_map(ChessModes::label(...), ChessModes::live()))]),
             'tournaments' => __('Open sign-ups, running brackets and results, drawn from a Bitcoin block.'),
@@ -1790,11 +1949,10 @@ final class PageCard
         $y = 536;
         $tile = 52;
         $this->c->picture(public_path('icon-512.png'), self::M, $y, $tile, 10);
-        $baseline = $y + 37;
-        $this->c->text('TWENTY ONE', 'display', self::MIN, self::M + $tile + 20, $baseline, Canvas::INK);
-        $this->c->text('esports', 'mono', self::MIN, self::M + $tile + 20 + $this->c->width('TWENTY ONE', 'display', self::MIN) + 14, $baseline, Canvas::INK_2);
+        // The share-card frame (revamp P8, ShareCards.dc.html): the 21 tile and the host beside it, bottom left.
+        $baseline = $y + 35;
         $host = (string) parse_url((string) config('app.url'), PHP_URL_HOST);
-        $this->c->textRight($host, 'mono', self::MIN, self::RIGHT, $baseline, Canvas::INK_2);
+        $this->c->text($host, 'mono', self::MIN, self::M + $tile + 20, $baseline, Canvas::INK_2);
     }
 
     /** A crown in orange, the winner's mark. */

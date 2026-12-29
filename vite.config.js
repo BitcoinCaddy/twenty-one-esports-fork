@@ -13,11 +13,17 @@ export default defineConfig({
                 'resources/js/echo.js',
                 'resources/js/chess.js',
                 'resources/js/boardGame.js',
+                // Blockli practice against bots: the board above with the bots' engine and its worker (pages/board/⚡practice).
+                'resources/js/blockli/practice.js',
+                'resources/js/blockspace/practice.js',
+                // Go practice against bots: the board with the go engine and its worker (pages/board/⚡go-practice).
+                'resources/js/go/practice.js',
                 'resources/js/push.js',
                 'resources/js/matchRoom.js',
                 'resources/js/tournamentDesk.js',
                 'resources/js/liveChat.js',
                 'resources/js/gameChannel.js',
+                'resources/js/chatInbox.js',
                 'resources/js/stacker/page.js',
                 'resources/js/tournamentTv.js',
                 // Hyperbitcoinization's full-screen match page (plan "Hyperbitcoinization", P2): its own stylesheet and script.

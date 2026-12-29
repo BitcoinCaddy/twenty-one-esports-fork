@@ -92,6 +92,10 @@ new #[Title('Organizers')] #[Layout('layouts::app', ['section' => 'admin'])] cla
 }; ?>
 
 <x-admin.page active="organizers" :title="__('Organizers')" :lead="__('Organizers may create tournaments and manage their own. They see nothing else of the admin area.')" data-test="admin-organizers">
+    <x-slot:readout>
+        <span class="flex items-baseline gap-2"><span class="rv-m">{{ __('Organizers') }}</span><span class="rv-num text-base text-ink" data-test="readout-value">{{ $this->organizers->count() }}</span></span>
+    </x-slot:readout>
+
     <x-slot:actions>
         <x-button variant="quiet" :href="route('admin.tournaments')">{{ __('All tournaments') }}</x-button>
     </x-slot:actions>
@@ -100,7 +104,7 @@ new #[Title('Organizers')] #[Layout('layouts::app', ['section' => 'admin'])] cla
         <form wire:submit="addOrganizer" class="flex flex-col gap-1.5">
             <span class="flex flex-wrap items-end gap-2">
                 <x-player-picker id="organizer-key" wire:model="organizerKey" allow-npub :label="__('Player or npub')" :exclude="$this->organizerUserIds" class="min-w-0 grow basis-[16rem] lg:max-w-[560px]" />
-                <x-button type="submit" variant="quiet">{{ __('Add organizer') }}</x-button>
+                <x-button type="submit" data-test="organizer-add">{{ __('Add organizer') }}</x-button>
             </span>
             @error('organizerKey')<span class="text-xs text-loss" role="alert">{{ $message }}</span>@enderror
         </form>

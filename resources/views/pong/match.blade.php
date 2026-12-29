@@ -33,8 +33,9 @@
 
 <header class="hud">
     <div class="side me">
+        {{-- PlayFrame.dc.html (T2, plan "Refactor und Design-Revamp", P5): leaving reads "Leave" with the exit mark, top left, as in every play frame; the word gives way below 1024 px. --}}
         <a class="leave" href="{{ $config['urls']['lobby'] }}" aria-label="{{ __('Back to lobby') }}" title="{{ __('Back to lobby') }}" data-test="pong-leave">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4M6 12h10"/></svg><span class="leave-t" aria-hidden="true">{{ __('Leave') }}</span>
         </a>
         <img class="face" data-test="pong-face-me" src="/pong/art/por-{{ $config['figure'] }}.webp" alt="" width="44" height="44">
         <span class="score" data-test="pong-score-me" aria-label="{{ __('Your points') }}">0</span>
@@ -58,6 +59,10 @@
         <div class="banner" id="banner" hidden aria-live="polite" data-test="pong-banner"><img alt="" width="160" height="160"><small></small><b></b><span></span></div>
         <div class="event-pin" id="event-pin" hidden data-test="pong-event-pin"><img alt="" width="160" height="160"><span class="event-pin-text"><b></b><span></span></span></div>
         <div class="ticker" id="ticker" hidden aria-live="polite" data-test="pong-ticker"></div>
+        @if (! empty($config['banter']))
+            {{-- The bot's line in the game chat, spoken as its archetype, never as a real person (plan "KI-Stimme der Liga", P5; resources/js/pong/banter.js, muted in the settings). German like every game chat. --}}
+            <div class="banter" id="banter" hidden aria-live="polite" data-test="pong-banter"><b data-test="pong-banter-name">{{ $config['banter']['name'] }}</b><span lang="de" data-banter-text data-test="pong-banter-text"></span></div>
+        @endif
         <div class="toast" id="toast" hidden aria-live="polite"></div>
         <div class="queue" id="queue" hidden aria-live="polite" data-test="pong-queue"><b></b><span></span><small hidden></small></div>
         <div class="cheer" id="cheer" hidden data-test="pong-cheer"><img alt="" width="720" height="720"><span class="cheer-text"><b></b><span></span></span></div>

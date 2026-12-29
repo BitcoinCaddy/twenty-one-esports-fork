@@ -3,6 +3,7 @@
 namespace App\Support\Tournaments;
 
 use App\Enums\TournamentFormat;
+use App\Support\GameNames;
 
 /**
  * The layperson explanation of every format (TOURNAMENT-FORMATS.md, section
@@ -12,10 +13,47 @@ use App\Enums\TournamentFormat;
 final class FormatCopy
 {
     /**
+     * A sentence with a duration at its end: a German duration ends in its abbreviation's period ("3 Std.", "39 Min."), so
+     * the sentence's own period doubled it ("of your 3 Std.."). Two periods after a letter become one.
+     */
+    public static function sentence(string $text): string
+    {
+        return (string) preg_replace('/(?<=\pL)\.\.(?!\.)/u', '.', $text);
+    }
+
+    /**
+     * What a combined tournament's pairing plays (FormatOptions::$games, $decider), translated: its games in order and,
+     * for a knockout, the deciders after a level score. The chooser's help and the tournament page's "Pairings" read it.
+     */
+    public static function sequence(FormatOptions $options): string
+    {
+        $games = implode(' + ', array_map(GameNames::game(...), $options->games));
+        $first = GameNames::game($options->games[0] ?? '');
+
+        return $options->decider === 'first'
+            ? __(':games, one game each, the colours alternating per game. In a knockout a level score goes to deciders of :first, as many as it takes; in Swiss and a round robin it is a draw.', ['games' => $games, 'first' => $first])
+            : __(':games, one game each, the colours alternating per game. In a knockout a level score goes to deciders, the games in turn, :first first; in Swiss and a round robin it is a draw.', ['games' => $games, 'first' => $first]);
+    }
+
+    /**
      * @return array{short: string, how: string, good: string, pros: list<string>, cons: list<string>}
      */
-    public static function for(TournamentFormat $format): array
+    public static function for(TournamentFormat $format, ?string $groupStage = null): array
     {
+        // Groups played as a knockout bracket (DerCaddy, 2026-10-14: "oben steht jeder gegen jeden, unten nur ein Spiel sicher"):
+        // the copy says what the groups really play.
+        if ($format === TournamentFormat::TwoStage && in_array($groupStage, ['single-elimination', 'double-elimination'], true)) {
+            $copy = self::for($format);
+
+            return [
+                ...$copy,
+                'how' => $groupStage === 'single-elimination'
+                    ? 'First small groups that each play a knockout bracket, then the best of each group play a knockout bracket to the final.'
+                    : 'First small groups that each play a double-elimination bracket, then the best of each group play a knockout bracket to the final.',
+                'pros' => ['Fewer games than everyone against everyone in the groups.', 'Ends with a final everyone can watch.'],
+            ];
+        }
+
         $copy = match ($format) {
             TournamentFormat::Swiss => [
                 'short' => 'Pairs by score, nobody is out',
@@ -27,7 +65,7 @@ final class FormatCopy
             TournamentFormat::RoundRobin => [
                 'short' => 'Everyone plays everyone',
                 'how' => 'Everyone plays everyone. Most points wins.',
-                'good' => 'Small groups up to about 8, or daily chess, where all games run at the same time.',
+                'good' => 'Small groups up to about 8, or correspondence games, where all games run at the same time.',
                 'pros' => ['The fairest result: no lucky or unlucky draw.', 'Everyone plays the same number of games.'],
                 'cons' => ['Gets long fast: 12 players need 11 rounds.', 'Late games can no longer change the top of the table.'],
             ],

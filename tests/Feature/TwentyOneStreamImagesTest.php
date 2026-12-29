@@ -212,6 +212,19 @@ test('a picture larger than 4096 px a side is refused before it is decoded', fun
         ->and(getimagesizefromstring($builder->avatarJpeg(streamPicture(4096, 1)))[0])->toBe(128);
 });
 
+test('a music artist\'s full-size photo is taken up to 6000 px a side and 16 MB, a player\'s still stops at 4096 px and 8 MB', function () {
+    $builder = app(StreamImageBuilder::class);
+    $big = str_pad(streamPicture(), 10 * 1024 * 1024, "\0");
+    Http::fake(['https://cdn.example/*' => fn () => pictureResponse($big)]);
+
+    expect(getimagesizefromstring($builder->avatarJpeg(streamPicture(5472, 1), 6000))[0])->toBe(128)
+        ->and(fn () => $builder->avatarJpeg(streamPicture(6001, 1), 6000))->toThrow(StreamImageFailed::class, 'image is 6001x1')
+        ->and(fn () => app(ImageFetcher::class)->fetch('https://cdn.example/big.png'))->toThrow(StreamImageFailed::class, 'larger than')
+        ->and(strlen(app(ImageFetcher::class)->fetch('https://cdn.example/big.png', 16 * 1024 * 1024)))->toBe(10 * 1024 * 1024)
+        ->and(config('twentyone.stream.images.music_max_side'))->toBe(6000)
+        ->and(config('twentyone.stream.images.music_max_bytes'))->toBe(16 * 1024 * 1024);
+});
+
 test('a broken picture keeps the old file, logs one line without the query and waits before the next try', function () {
     $user = User::factory()->create(['picture' => 'https://cdn.example/me.png?token=secret']);
     $path = StreamImages::avatarFile($user->id, $user->picture);
@@ -474,6 +487,8 @@ test('every person on a scene has an avatar, a clan its logo, every scene its ba
             'h1' => $images->backdrop('hyperbitcoinization') ?? $brandBackdrop,
             // A won Proof of Pong match (plan "Proof of Pong", P4), switched off here: its cover's backdrop, else the brand.
             'p1' => $images->backdrop('proof-of-pong') ?? $brandBackdrop,
+            // The radio programme (plan "TWENTY ONE Radio", P19): the next hours, the spotlight, the talk show's duel, on the brand.
+            'r1' => $brandBackdrop, 'r2' => $brandBackdrop, 'r3' => $brandBackdrop,
             // Blockfill's week (plan "Blockfill", P6), switched off here: the brand.
             'f1' => $brandBackdrop,
             // Blockfill's slide set (BlockfillSlides), switched off here as well: the brand.
@@ -482,6 +497,8 @@ test('every person on a scene has an avatar, a clan its logo, every scene its ba
             'g1' => $brandBackdrop,
             // TMNF's slide set (TmnfSlides), switched off as well: the brand, not its screenshots.
             'g2' => $brandBackdrop, 'g3' => $brandBackdrop, 'g4' => $brandBackdrop,
+            // The season slides (SeasonSlides) without a season or a game that mines: the brand.
+            's1' => $brandBackdrop, 's2' => $brandBackdrop, 's3' => $brandBackdrop,
         ])
         ->and($spotlightBackdrop)->toStartWith('data:image/jpeg;base64,/9j/')->not->toBe($brandBackdrop)
         // The fallback scene (gallery or single game) too.

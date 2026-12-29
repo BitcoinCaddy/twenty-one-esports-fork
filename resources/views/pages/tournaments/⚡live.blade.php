@@ -5,6 +5,7 @@ use App\Enums\TournamentStatus;
 use App\Models\SeriesMatch;
 use App\Models\Tournament;
 use App\Support\Series\SeriesPresenter;
+use App\Support\Tournaments\NoShowDisqualifier;
 use App\Support\Tournaments\TournamentDesk;
 use App\Support\Tournaments\TournamentRunner;
 use App\Support\Tournaments\TournamentView;
@@ -28,7 +29,8 @@ use Livewire\Component;
  * then the bracket to look at. Each card lists its deadlines in time order with a "now" line between the passed
  * and the coming ones.
  */
-new #[Layout('layouts::app', ['section' => 'tournaments', 'realtime' => true, 'scripts' => ['resources/js/tournamentDesk.js']])] class extends Component {
+new #[Layout('layouts::app', ['section' => 'tournaments', 'realtime' => true, 'scripts' => ['resources/js/tournamentDesk.js']])] class extends Component
+{
     public Tournament $tournament;
 
     public function mount(Tournament $tournament): void
@@ -50,7 +52,7 @@ new #[Layout('layouts::app', ['section' => 'tournaments', 'realtime' => true, 's
     public function controlled(): void
     {
         $this->tournament->refresh();
-        unset($this->stages, $this->round);
+        unset($this->stages, $this->round, $this->matrix);
     }
 
     #[Computed]
@@ -90,6 +92,36 @@ new #[Layout('layouts::app', ['section' => 'tournaments', 'realtime' => true, 's
             ->whereIn('status', [SeriesStatus::Accepted, SeriesStatus::Reported, SeriesStatus::Disputed])
             ->with('latestReport')->orderBy('number')->get()
             ->reject(fn (SeriesMatch $series): bool => $series->isCasualPairing())->values()->all();
+    }
+
+    /**
+     * The cross table of every group with its traffic lights (TournamentMatrix, user 2026-10-15): where the
+     * tournament stands and where the direction should follow up, at a glance instead of a long list.
+     *
+     * @return array<string, mixed>
+     */
+    #[Computed]
+    public function matrix(): array
+    {
+        return in_array($this->tournament->status, [TournamentStatus::Running, TournamentStatus::Finished], true)
+            ? (new \App\Support\Tournaments\TournamentMatrix($this->tournament))->overview()
+            : ['groups' => [], 'counts' => [], 'attention' => []];
+    }
+
+    /**
+     * Entries with a no-show loss, most first: the count against NoShowDisqualifier's threshold (user 2026-10-25).
+     *
+     * @return list<array{name: string, count: int, out: bool}>
+     */
+    #[Computed]
+    public function noShows(): array
+    {
+        $counts = NoShowDisqualifier::counts($this->tournament);
+        $rows = \App\Models\TournamentParticipant::query()->whereKey(array_keys($counts))->get()
+            ->map(fn ($participant): array => ['name' => $participant->name, 'count' => $counts[$participant->id], 'out' => $participant->disqualified_at !== null])
+            ->sortBy([['count', 'desc'], ['name', 'asc']]);
+
+        return $rows->values()->all();
     }
 
     #[Computed]
@@ -135,7 +167,7 @@ new #[Layout('layouts::app', ['section' => 'tournaments', 'realtime' => true, 's
             $reportedNoShow = $series->noshow_reported_at !== null;
             $autoAt = $director ? null : $series->autoNoshowAt();
             // Nobody in: the double no-show rule decides at the auto no-show time plus the response time (autoNoShow()).
-            $doubleAt = $autoAt !== null && $accepted && ! $reportedNoShow && ! $played && $in === [] ? $autoAt->copy()->addMinutes((int) $series->responseMinutes()) : null;
+            $doubleAt = $autoAt !== null && $accepted && ! $reportedNoShow && ! $played && $in === [] ? $series->doubleNoshowAt() : null;
 
             $rows = array_values(array_filter([
                 ['key' => 'start', 'label' => __('Start'), 'at' => $series->start_at, 'counts' => false, 'note' => null],
@@ -228,39 +260,49 @@ new #[Layout('layouts::app', ['section' => 'tournaments', 'realtime' => true, 's
     ];
 @endphp
 
-<div @class(['flex flex-col gap-8 px-4 pb-16 lg:px-12', 'chat-rail-host xl:[--chat-rail-own:3rem]' => $this->desk !== null])
+<div @class(['mx-auto flex w-full max-w-[1440px] flex-col gap-8 px-4 pb-16 lg:px-12', 'chat-rail-host xl:[--chat-rail-own:3rem]' => $this->desk !== null])
      data-test="tournament-live" @if ($live) wire:poll.15s.visible x-data="tournamentLive({ id: {{ $tournament->id }} })" @endif>
-    <header class="flex flex-col gap-3">
-        <span class="flex flex-wrap items-center gap-2 text-xs">
-            <span @class(['inline-flex items-center gap-1.5 rounded px-2 py-1 font-bold',
-                'bg-btc/15 text-btc' => $running && ! $tournament->isPaused(),
-                'bg-raised text-ink-2' => ! $running || $tournament->isPaused()]) data-test="live-status">
-                @if ($running && ! $tournament->isPaused())<span class="size-1.5 rounded-full bg-btc"></span>@endif
-                {{ $statusLabel }}
-            </span>
+    <x-tournaments.page-head :tournament="$tournament" :page="__('Live control')" current="live" organizer>
+        <x-slot:side>
+            <span @class(['rv-tag h-8 px-3', 'is-ok' => $running && ! $tournament->isPaused()]) data-test="live-status">{{ $statusLabel }}</span>
             @if ($this->round)
-                <span class="rounded bg-raised px-2 py-1 text-ink-2" data-test="live-round">{{ __('Round :number', ['number' => $this->round->number]) }}</span>
+                <span class="rv-m" data-test="live-round">{{ __('Round :number', ['number' => $this->round->number]) }}</span>
             @endif
-            <span class="text-ink-3">{{ __('Live control') }}</span>
             @if ($live)
                 {{-- The clock every deadline below is read against; the poll moves it. --}}
-                <time datetime="{{ now()->toIso8601String() }}" class="ms-auto inline-flex items-baseline gap-2 text-ink-2" data-test="live-now">
-                    {{ __('Now') }} <b class="font-display text-[15px] font-bold text-ink tabular-nums">{{ $clock(now()) }}</b>
-                </time>
+                <time datetime="{{ now()->toIso8601String() }}" class="inline-flex items-baseline gap-2 text-[13px] text-ink-2" data-test="live-now">{{ __('Now') }} <b class="font-display text-[15px] font-bold text-ink tabular-nums">{{ $clock(now()) }}</b></time>
             @endif
-        </span>
-        <h1 class="m-0 font-display text-2xl leading-tight font-extrabold [overflow-wrap:anywhere] lg:text-3xl">{{ $tournament->title() }}</h1>
-        <nav class="flex flex-wrap gap-2" aria-label="{{ __('Tournament') }}" data-test="live-links">
-            @if ($this->canDirect)
-                <x-button :href="route('tournaments.director', $tournament)" icon="flag" data-test="live-director">{{ __('Director desk') }}</x-button>
-            @endif
-            <x-button variant="secondary" :href="route('tournaments.show', $tournament)" icon="tournaments" data-test="live-public">{{ __('Tournament page') }}</x-button>
-            <x-button variant="secondary" :href="route('tournaments.tv', $tournament)" icon="expand" target="_blank" data-test="live-tv">{{ __('TV view') }}</x-button>
-            @if ($this->canManage)
-                <x-button variant="quiet" :href="route('admin.tournaments.edit', $tournament)" icon="settings" data-test="live-edit">{{ __('Edit') }}</x-button>
-            @endif
-        </nav>
-    </header>
+        </x-slot:side>
+    </x-tournaments.page-head>
+    <nav class="flex flex-wrap gap-2" aria-label="{{ __('Tournament') }}" data-test="live-links">
+        @if ($this->canDirect)
+            <a href="{{ route('tournaments.director', $tournament) }}" class="rv-b" data-test="live-director"><x-icon name="flag" :size="16" />{{ __('Director desk') }}</a>
+        @endif
+        <a href="{{ route('tournaments.show', $tournament) }}" class="rv-b2" data-test="live-public"><x-icon name="trophy" :size="16" />{{ __('Tournament page') }}</a>
+        <a href="{{ route('tournaments.tv', $tournament) }}" target="_blank" class="rv-b2" data-test="live-tv"><x-icon name="expand" :size="16" />{{ __('TV view') }}</a>
+    </nav>
+
+    @if ($this->noShows !== [] && NoShowDisqualifier::threshold() > 0)
+        {{-- No-shows against the auto-disqualification threshold, big enough to read across the room. --}}
+        <section aria-labelledby="live-noshows-h" class="flex flex-col gap-3" data-test="live-noshows">
+            <h2 id="live-noshows-h" class="m-0 text-[15px] font-bold">{{ __('No-shows') }} <span class="rv-m font-normal">{{ __('Disqualified at :count', ['count' => NoShowDisqualifier::threshold()]) }}</span></h2>
+            <ul class="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-4">
+                @foreach ($this->noShows as $row)
+                    <li @class(['flex min-w-0 items-center gap-4 rounded-lg border px-4 py-3', 'border-loss bg-loss-tint' => $row['out'], 'border-btc bg-btc-tint' => ! $row['out'] && $row['count'] + 1 >= NoShowDisqualifier::threshold(), 'border-hairline bg-card' => ! $row['out'] && $row['count'] + 1 < NoShowDisqualifier::threshold()]) data-test="live-noshow">
+                        <b class="font-display text-[40px] leading-none font-bold tabular-nums" data-test="live-noshow-count">{{ $row['count'] }}<span class="text-[22px] text-ink-3">/{{ NoShowDisqualifier::threshold() }}</span></b>
+                        <span class="flex min-w-0 flex-col">
+                            <b class="truncate text-sm" data-test="live-noshow-name">{{ $row['name'] }}</b>
+                            <span class="rv-m">{{ $row['out'] ? __('Disqualified') : ($row['count'] + 1 >= NoShowDisqualifier::threshold() ? __('Next no-show disqualifies') : __('No-shows so far')) }}</span>
+                        </span>
+                    </li>
+                @endforeach
+            </ul>
+        </section>
+    @endif
+
+    @if ($this->matrix['groups'] !== [])
+        @include('pages.tournaments.partials.matrix', ['matrix' => $this->matrix])
+    @endif
 
     @if ($this->openSeries !== [])
         <section aria-labelledby="live-overview-h" class="flex flex-col gap-6" data-test="live-overview">

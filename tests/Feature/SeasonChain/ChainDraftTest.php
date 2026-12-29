@@ -12,6 +12,7 @@
 use App\Models\Admin;
 use App\Models\NostrEvent;
 use App\Models\Season;
+use App\Models\SeasonParameterChange;
 use App\Models\SeasonSettingChange;
 use App\Models\User;
 use App\Support\Nostr\NostrKeys;
@@ -29,10 +30,16 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Tests\Support\BlockliOn;
+use Tests\Support\CheckersGame;
+use Tests\Support\NineMensMorrisOn;
+use Tests\Support\SeriesChain;
 use Tests\Support\TestSigner;
 
 beforeEach(function () {
     Queue::fake();
+    // A draft in which the series games mine, as before 2026-11-18; the defaults of today are tested at the end.
+    SeriesChain::asDefaults();
     $this->league = new TestSigner;
     config(['esports.league.nsec' => $this->league->secret, 'esports.trust.nsec' => (new TestSigner)->secret]);
 
@@ -52,7 +59,8 @@ test('the board edits the chain draft on the page: every registry game and mode 
         ->assertSee('data-test="season-chain-draft"', false)
         ->assertSee('data-test="draft-row-ea-sports-fc"', false)
         ->assertSee('data-test="draft-weight-ea-sports-fc-26-2v2"', false)
-        ->assertSet('draftShares', ['chess' => '35', 'rocket-league' => '40', 'ea-sports-fc' => '25', 'age-of-empires-2' => ''])
+        // The board's 35/40/25 shrunk for the board games' 10 (user, 2026-10-11); they are switched off here.
+        ->assertSet('draftShares', ['chess' => '32', 'rocket-league' => '36', 'ea-sports-fc' => '22', 'age-of-empires-2' => ''])
         ->assertSet('draftWeights.ea-sports-fc-27/1v1', '1')
         ->set('draft.block0_at', '2026-10-10T19:00')
         ->set('draft.weeks', '12')
@@ -118,8 +126,12 @@ test('the draft refuses what Block 0 must never sign', function (array $set, str
     'a length outside the planner range' => [['draft.weeks' => '2'], 'The length is a whole number of weeks'],
     'a mining game without a share' => [['draftShares.ea-sports-fc' => ''], 'EA Sports FC mines, so it needs a share and a daily limit'],
     'a mining game without a daily limit' => [['draftDaily.chess' => ''], 'Chess mines, so it needs a share and a daily limit'],
-    'shares above 100 %' => [['draftShares.chess' => '36'], 'The shares add up to 101 %'],
-    'an era longer than the season' => [['draft.weeks' => '8', 'draft.halving_days' => '60'], 'An era of 60 days is longer than the season of 8 weeks'],
+    'shares above 100 %' => [['draftShares.chess' => '43'], 'The shares add up to 101 %'],
+    // 2 100 * 0.01 / 32 is below 1 sat.
+    'a weight that pays nothing in the last era' => [['draftWeights.chess/blitz' => '0.01'], 'Chess blitz would pay nothing in era 6'],
+    // Chess has 32 % of 1 000: its era 6 holds floor(320 / 64) = 5 sats, a blitz win pays 65 there.
+    'a block larger than what the last era holds' => [['draft.supply' => '1000'], 'A block of Chess blitz pays 65 sats in era 6, but that era holds only 5 sats for Chess'],
+    'more eras than a chain can halve' => [['draft.eras' => '17'], 'Eras'],
     'a message above 280 characters' => [['draft.message' => str_repeat('x', 281)], 'up to 280 characters'],
 ]);
 
@@ -143,7 +155,28 @@ test('Age of Empires II mines only once the board takes up its draft proposal: w
         ->and(ChainDraft::stored()['weights'])->toMatchArray(['age-of-empires-2/1v1' => 1000, 'age-of-empires-2/2v2' => 1000, 'age-of-empires-2/3v3' => 1000]);
 });
 
-test('chess rapid mines only once the board takes up its proposal: weight 1.5 in the chess share, the other shares unchanged', function () {
+test('with the board games switched on, the Age of Empires II proposal shrinks all four shares in proportion (largest remainder)', function () {
+    BlockliOn::play();
+    NineMensMorrisOn::play();
+    CheckersGame::play();
+
+    // 32/36/22/10 scaled to the 90 % left next to AoE2's 10: 28.8, 32.4, 19.8, 9.0; floors 28/32/19/9 leave two
+    // points for the largest remainders, chess and EA Sports FC (0.8 each).
+    expect(ChainDraft::proposal('age-of-empires-2', ChainDraft::current())['shares'])
+        ->toBe(['chess' => 29, 'rocket-league' => 32, 'ea-sports-fc' => 20, 'board-games' => 9, 'age-of-empires-2' => 10]);
+});
+
+test('chess rapid mines from Block 0 at weight 1.5 in the chess share; a draft saved without it gets the proposal, the other shares unchanged', function () {
+    // The defaults (user, 2026-10-11): rapid has its weight, nothing is proposed.
+    draftPage($this->board)
+        ->assertSet('draftWeights.chess/rapid', '1.5')
+        ->assertDontSee('data-test="chess-rapid-proposal"', false);
+
+    expect(ChainDraft::proposal('chess-rapid', ChainDraft::current()))->toBeNull();
+
+    // A draft the board saved before rapid mined.
+    saveChainDraft(['weights' => array_diff_key(ChainDraft::defaults()['weights'], ['chess/rapid' => true])]);
+
     draftPage($this->board)
         ->assertSee('data-test="chess-rapid-proposal"', false)
         ->assertSee('Chess rapid does not mine in this draft. Proposal: weight 1.5')
@@ -151,15 +184,15 @@ test('chess rapid mines only once the board takes up its proposal: weight 1.5 in
         ->call('fillProposal', 'chess-rapid')
         ->assertSet('draftWeights.chess/rapid', '1.5')
         ->assertSet('draftWeights.chess/blitz', '1')
-        ->assertSet('draftShares', ['chess' => '35', 'rocket-league' => '40', 'ea-sports-fc' => '25', 'age-of-empires-2' => ''])
+        ->assertSet('draftShares', ['chess' => '32', 'rocket-league' => '36', 'ea-sports-fc' => '22', 'age-of-empires-2' => ''])
         ->assertSee('The proposal for Chess rapid is filled in.')
-        ->tap(fn () => expect(ChainDraft::stored())->toBeNull())
+        ->tap(fn () => expect(ChainDraft::stored()['weights'])->not->toHaveKey('chess/rapid'))
         ->call('saveDraft')
         ->assertSet('draftError', '')
         ->assertDontSee('data-test="chess-rapid-proposal"', false);
 
     expect(ChainDraft::stored()['weights'])->toMatchArray(['chess/blitz' => 1000, 'chess/rapid' => 1500, 'chess/correspondence' => 2000])
-        ->and(ChainDraft::stored()['shares'])->toBe(['chess' => 35, 'rocket-league' => 40, 'ea-sports-fc' => 25])
+        ->and(ChainDraft::stored()['shares'])->toBe(['chess' => 32, 'rocket-league' => 36, 'ea-sports-fc' => 22])
         ->and(ChainDraft::stored()['daily'])->toBe(['chess' => 5, 'rocket-league' => 5, 'ea-sports-fc' => 5]);
 });
 
@@ -170,15 +203,16 @@ test('the page warns about what may be released: shares below 100 %, a game with
     $warnings = ChainDraft::warnings(ChainDraft::current(), ['most-of-the-supply-stays-unmined']);
 
     expect($warnings)->toBe([
-        'The shares add up to 90 %: 10 % of every era budget cannot be mined.',
+        'The shares add up to 90 %: 10 % of the supply belong to no game and cannot be mined.',
         'Chess blitz has a weight, but its rated play is off, so its wins do not mine until it opens.',
         'Chess daily has a weight, but its rated play is off, so its wins do not mine until it opens.',
+        'Chess rapid has a weight, but its rated play is off, so its wins do not mine until it opens.',
         // Age of Empires II mines only once the board takes up its draft proposal (ChainDraft::proposal()).
-        'No weight, so these do not mine: Chess rapid, Rocket League 1v1, Age of Empires II: Definitive Edition 1v1, Age of Empires II: Definitive Edition 2v2, Age of Empires II: Definitive Edition 3v3.',
+        'No weight, so these do not mine: Rocket League 1v1, Age of Empires II: Definitive Edition 1v1, Age of Empires II: Definitive Edition 2v2, Age of Empires II: Definitive Edition 3v3.',
         'At this rate most of the supply stays unmined.',
     ]);
 
-    draftPage($this->board)->assertSeeInOrder(['data-test="season-preview"', 'The shares add up to 90 %', 'No weight, so these do not mine: Chess rapid, Rocket League 1v1, Age of Empires II'], false);
+    draftPage($this->board)->assertSeeInOrder(['data-test="season-preview"', 'The shares add up to 90 %', 'No weight, so these do not mine: Rocket League 1v1, Age of Empires II'], false);
 });
 
 test('the preview is what Block 0 signs: the same genesis tags, the ladder values and the trust gate', function () {
@@ -195,7 +229,7 @@ test('the preview is what Block 0 signs: the same genesis tags, the ladder value
     $page->call('release', json_encode($this->boardSigner->signTemplates($page->instance()->prepareRelease())))->assertSet('releaseError', '');
 
     $genesis = SignedEvent::fromInput(NostrEvent::query()->where('kind', SeasonChains::GENESIS)->sole()->payload());
-    $covered = array_values(array_filter($genesis->tags, fn (array $tag): bool => in_array($tag[0], ['season', 'supply', 'subsidy', 'weight', 'group', 'share', 'daily', 'pairlimit', 'subtree', 'moves', 'halving', 'ends', 'claim', 'consensus'], true)));
+    $covered = array_values(array_filter($genesis->tags, fn (array $tag): bool => in_array($tag[0], ['season', 'supply', 'subsidy', 'weight', 'group', 'share', 'daily', 'pairlimit', 'subtree', 'moves', 'eras', 'ends', 'claim', 'consensus'], true)));
     $ladder = NostrEvent::query()->where(['kind' => Ladders::KIND, 'd' => 'ea-sports-fc-27/1v1/pre-season'])->sole()->payload()['tags'];
 
     expect($covered)->toBe($preview['genesis'])
@@ -206,23 +240,23 @@ test('the preview is what Block 0 signs: the same genesis tags, the ladder value
         ->and(Season::query()->sole()->parameters['groups'])->toBe(['ea-sports-fc' => ['ea-sports-fc-26', 'ea-sports-fc-27']]);
 });
 
-test('a genesis without share groups signs exactly the tags and digest of NIP rev. 5', function () {
+test('a genesis without share groups signs exactly these tags and this digest, and a group changes the digest', function () {
     $draft = [
-        'slug' => 'pre-season', 'supply' => 1_000_000, 'subsidy' => 2_100, 'halving_seconds' => 900, 'claim_seconds' => 7_776_000,
+        'slug' => 'pre-season', 'supply' => 1_000_000, 'subsidy' => 2_100, 'eras' => 6, 'claim_seconds' => 7_776_000,
         'parameters' => ['weights' => ['chess/blitz' => 1000, 'chess/correspondence' => 2000, 'rocket-league/2v2' => 2500], 'groups' => [], 'shares' => ['chess' => 50, 'rocket-league' => 50],
             'daily' => ['chess' => 10, 'rocket-league' => 10], 'pairlimit' => [3, 5], 'subtree' => 90, 'moves' => 20],
     ];
     $tags = SeasonRelease::parameterTags($draft, 1_790_353_500);
     $content = '25/Sep/2026 TWENTY ONE Esports: Chancellor on brink of second checkmate. Block 0 of the Pre-Season. Demo season of the protocol examples: eras of 15 minutes, forty minutes in total.';
 
-    // The tags of the NIP rev. 5 example genesis, and its digest.
+    // The example genesis of the NIP with `eras 6` in place of `halving 900` (`season-chain-v2`); the NIP's own example follows with its revision.
     expect($tags)->toBe([['season', 'pre-season'], ['supply', '1000000'], ['subsidy', '2100'], ['weight', 'chess/blitz', '1'], ['weight', 'chess/correspondence', '2'],
         ['weight', 'rocket-league/2v2', '2.5'], ['share', 'chess', '50'], ['share', 'rocket-league', '50'], ['daily', 'chess', '10'], ['daily', 'rocket-league', '10'],
-        ['pairlimit', '3', '5'], ['subtree', '90'], ['moves', '20'], ['halving', '900'], ['ends', '1790353500'], ['claim', '7776000'], ['consensus', 'season-chain-v1']])
-        ->and(SeasonRelease::digest($content, $tags))->toBe('82f1fa0c62e7aa3efd843b7b5251a697a7d05abeb48a6b9460a80df9324d0ca1')
+        ['pairlimit', '3', '5'], ['subtree', '90'], ['moves', '20'], ['eras', '6'], ['ends', '1790353500'], ['claim', '7776000'], ['consensus', 'season-chain-v2']])
+        ->and(SeasonRelease::digest($content, $tags))->toBe('9d0f5be24c8386bce292b0c905306a19007aac13adb26e8f3d8a7d10c3487f8c')
         // A group is covered by the digest: the same draft with one signs another digest.
         ->and(SeasonRelease::digest($content, SeasonRelease::parameterTags([...$draft, 'parameters' => [...$draft['parameters'], 'groups' => ['rl' => ['rocket-league', 'chess']]]], 1_790_353_500)))
-        ->not->toBe('82f1fa0c62e7aa3efd843b7b5251a697a7d05abeb48a6b9460a80df9324d0ca1');
+        ->not->toBe('9d0f5be24c8386bce292b0c905306a19007aac13adb26e8f3d8a7d10c3487f8c');
 });
 
 test('the release is bound to the draft the page showed: a draft changed after prepare is refused and nothing is signed', function () {
@@ -283,7 +317,7 @@ test('without a genesis message in the draft Block 0 is refused', function () {
         ->and($page->instance()->releaseError)->toContain('Write the genesis message in the chain draft first');
 });
 
-test('a rule change during the season may add a game with its weight, share and daily limit together', function () {
+test('a rule change during the season cannot add a game Block 0 gave no share, with or without a share in the change', function () {
     $admin = $this->board;
     $parameters = Season::factory()->make()->parameters;
     // A season released without EA Sports FC.
@@ -295,37 +329,28 @@ test('a rule change during the season may add a game with its weight, share and 
     ]]);
     $chains = app(SeasonChains::class);
 
-    expect(fn () => $chains->changeParameters($admin, ['weights' => ['ea-sports-fc-27/1v1' => 1000]], 'FC joins.', CarbonImmutable::now()))
-        ->toThrow(SeasonReleaseRefused::class, 'EA Sports FC mines, so it needs a share and a daily limit in the same change')
-        ->and(fn () => $chains->changeParameters($admin, ['weights' => ['ea-sports-fc-27/1v1' => 1000], 'shares' => ['ea-sports-fc' => 30], 'daily' => ['ea-sports-fc' => 5]], 'FC joins.', CarbonImmutable::now()))
-        ->toThrow(SeasonReleaseRefused::class, 'The shares add up to 105 %')
+    expect(fn () => $chains->changeParameters($admin, ['weights' => ['ea-sports-fc-27/1v1' => 1000], 'daily' => ['ea-sports-fc' => 5]], 'FC joins.', CarbonImmutable::now()))
+        ->toThrow(SeasonReleaseRefused::class, 'EA Sports FC has no share in this season. The shares are fixed at Block 0')
+        ->and(fn () => $chains->changeParameters($admin, ['weights' => ['ea-sports-fc-27/1v1' => 1000], 'shares' => ['ea-sports-fc' => 25], 'daily' => ['ea-sports-fc' => 5]], 'FC joins.', CarbonImmutable::now()))
+        ->toThrow(SeasonReleaseRefused::class, 'The shares are fixed at Block 0')
         ->and(fn () => $chains->changeParameters($admin, ['weights' => ['ea-sports-fc-27/9v9' => 1000]], 'x', CarbonImmutable::now()))
         ->toThrow(SeasonReleaseRefused::class, 'out of range')
-        ->and(fn () => $chains->changeParameters($admin, ['shares' => ['ea-sports-fc-27' => 10]], 'x', CarbonImmutable::now()))
-        ->toThrow(SeasonReleaseRefused::class, 'out of range');
-
-    $change = $chains->changeParameters($admin, ['weights' => ['ea-sports-fc-27/1v1' => 1000, 'ea-sports-fc-26/1v1' => 1000], 'shares' => ['ea-sports-fc' => 25], 'daily' => ['ea-sports-fc' => 5]], 'Both FC editions join.', CarbonImmutable::now());
-    $event = SignedEvent::fromInput($change->nostrEvent->payload());
-    $inForce = Season::query()->sole()->chainParameters()->inForceAt(CarbonImmutable::now()->addMinute());
-
-    expect($event->tagsNamed('weight'))->toBe([['ea-sports-fc-27/1v1', '1'], ['ea-sports-fc-26/1v1', '1']])
-        ->and($event->tagsNamed('share'))->toBe([['ea-sports-fc', '25']])
-        ->and($event->tagsNamed('daily'))->toBe([['ea-sports-fc', '5']])
-        ->and($inForce->weightFor('ea-sports-fc-26/1v1'))->toBe(1000)
-        ->and($inForce->dailyLimitFor('ea-sports-fc-27'))->toBe(5);
+        ->and(SeasonParameterChange::query()->count())->toBe(0)
+        ->and(NostrEvent::query()->where('kind', SeasonChains::PARAMETER_CHANGE)->count())->toBe(0)
+        ->and(Season::query()->sole()->chainParameters()->inForceAt(CarbonImmutable::now()->addMinute())->weightFor('ea-sports-fc-27/1v1'))->toBe(0);
 });
 
-test('the home page, the rules and the countdown read the saved draft; before one is saved they name no supply', function () {
-    $this->get(route('home'))->assertOk()->assertDontSee('data-test="pot"', false)->assertDontSee('data-test="home-supply"', false);
+test('the Season page, the rules and the countdown read the saved draft; before one is saved they name no supply', function () {
+    $this->get(route('mining.chain'))->assertOk()->assertDontSee('data-test="home-supply"', false);
     $this->get(route('rules'))->assertOk()->assertDontSee('Supply, the most paid out after the season');
 
     $this->travelTo(CarbonImmutable::parse('2026-10-01T12:00:00Z'));
     saveChainDraft(['block0_at' => CarbonImmutable::parse('2026-10-03T12:00:00Z')->getTimestamp(), 'supply' => 1_234_567, 'message' => 'Chancellor on the brink of Block 0', 'moves' => 25, 'daily' => ['chess' => 4, 'rocket-league' => 4, 'ea-sports-fc' => 4]]);
 
-    $this->get(route('home'))->assertOk()
-        ->assertSee('data-state="countdown"', false)
-        ->assertSee("1\u{00A0}234\u{00A0}567", false)
-        ->assertSee('sats at most, paid after the season')
+    // Home: the countdown to the saved Block 0; the Season page: the supply, the genesis message and the rules.
+    $this->get(route('home'))->assertOk()->assertSee('data-state="countdown"', false);
+    $this->get(route('mining.chain'))->assertOk()
+        ->assertSee('1,234,567', false)
         ->assertSee('Up to 1')
         ->assertSee('nothing is set aside before')
         ->assertSee('Chancellor on the brink of Block 0')
@@ -335,7 +360,7 @@ test('the home page, the rules and the countdown read the saved draft; before on
 
     $this->get(route('rules'))->assertOk()
         ->assertSee('Supply, the most paid out after the season')
-        ->assertSee("1\u{00A0}234\u{00A0}567 sats", false)
+        ->assertSee('1,234,567 sats', false)
         ->assertSee('EA Sports FC 27 1v1');
 });
 

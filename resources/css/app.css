@@ -1,4 +1,11 @@
 @import 'tailwindcss';
+@import './revamp.css';
+@import './revamp-tournaments.css';
+@import './match.css';
+@import './revamp-games.css';
+@import './revamp-league.css';
+@import './revamp-admin.css';
+@import './stage.css';
 
 @source '../views';
 @source '../../app/Support';
@@ -96,6 +103,12 @@
     --color-live: #FF3B3B;
     --color-live-tint: #221213;
     --color-live-ring: #4A1D20;
+    /* A count that needs action now (admin cases, a deadline): white on it 5.31:1 (white on #FF3B3B fails at 3.53). */
+    --color-urgent: #C7323D;
+
+    /* Revamp surfaces (design canvas, plan "Refactor und Design-Revamp"): the featured row and the live ticker. */
+    --color-feature: #14110C;
+    --color-tick: #0E0E10;
 
     /* Games: colour nuance plus logo, never colour alone */
     --color-chess: #22D3EE;
@@ -419,10 +432,12 @@
     }
 
     /*
-     * Match dock (MatchDock.dc.html, MobileMatchDock.dc.html): tabs with an
-     * edge that says whose turn it is, the fuse, panels and list rows. The
-     * ring and the live dot run three times and stop; the global
-     * reduced-motion rule at the end of this file switches them off.
+     * Match dock (MatchDock.dc.html, MobileMatchDock.dc.html; back on
+     * 2026-10-14 after P7 had taken it off): tabs with an edge that says
+     * whose turn it is, the fuse, panels and list rows; the action dock's
+     * cards are in revamp-league.css. The ring and the live dot run three
+     * times and stop; the global reduced-motion rule at the end of this file
+     * switches them off.
      */
     .dk-tab {
         position: relative;
@@ -543,6 +558,14 @@
         color: var(--color-ink);
     }
 
+    .dk-kv {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 12px;
+        line-height: 16px;
+    }
+
     .dk-x {
         width: 44px;
         height: 44px;
@@ -558,14 +581,6 @@
     .dk-x:hover {
         background: var(--color-raised);
         color: var(--color-ink);
-    }
-
-    .dk-kv {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-        font-size: 12px;
-        line-height: 16px;
     }
 
     .dk-row {
@@ -2261,26 +2276,37 @@
  */
 :root {
     --tabbar-h: calc(4rem + env(safe-area-inset-bottom));
-    /* The sticky header: row 1 alone below lg (56 px), row 1 and the context bar from lg (64 + 48 px). */
-    --shell-h: 3.5rem;
+    /* The sticky header (Header.dc.html): 52 px below lg, 56 px from lg, plus the 48 px context bar on a game page. */
+    --shell-h: 3.25rem;
     /*
      * The match dock's floating bar while it shows (P5f; it renders its spacer exactly then): 56 px and 16 px
      * of air. A match room's sticky score bar (phones) carries the dock as a 44 px tab on its top edge instead.
      */
     --dock-h: 0px;
-    /* Anchors and focus land below the header and above the phone's tab bar and the dock, never under them. */
+    /* A form's save bar that sticks above the tab bar while it shows (the tournament form, order E, `[data-save-bar]`). */
+    --save-bar-h: 0px;
+    /* Anchors and focus land below the header and above the phone's tab bar, the dock and a save bar, never under them. */
     scroll-padding-top: var(--spacing-below-shell);
-    scroll-padding-bottom: calc(var(--tabbar-h) + var(--dock-h) + 1rem);
+    scroll-padding-bottom: calc(var(--tabbar-h) + var(--dock-h) + var(--save-bar-h) + 1rem);
 }
 
 :root:has([data-test="dock-spacer"]) {
     --dock-h: 4.5rem;
 }
 
+/* The save bar is one row of 64 to 88 px and, under 640 px of the admin column, summary over button: 112 px at most (WCAG 2.4.11). */
+:root:has([data-save-bar]) {
+    --save-bar-h: 7rem;
+}
+
 @media (width >= 64rem) {
     :root {
         --tabbar-h: 0px;
-        --shell-h: 7rem;
+        --shell-h: 3.5rem;
+    }
+
+    :root:has([data-game-page]) {
+        --shell-h: 6.5rem;
     }
 }
 
@@ -2404,7 +2430,19 @@
         padding-bottom: var(--tabbar-h);
     }
 
-    [data-page-bar] {
+    /* A game page's floor bar (x-game.page, GamePhone.dc.html, 72 px): the page, footer included, ends above it, and a
+       field scrolled into view stays clear of it (plan "Canvas and live alignment", P4). */
+    :root:has([data-test="game-play-bar"]) {
+        --save-bar-h: 4.5rem;
+    }
+
+    :root:has([data-test="game-play-bar"]) body {
+        padding-bottom: calc(var(--tabbar-h) + 4.5rem);
+    }
+
+    /* The match dock's tab in the chat bar's row is lifted as that bar is, so the two always move as one. */
+    [data-page-bar],
+    [data-dock-row-tab] {
         translate: 0 calc(-1 * var(--tabbar-h));
     }
 }
@@ -3274,4 +3312,66 @@
         border: 0;
         border-radius: 0;
     }
+}
+
+/*
+ * The floor band (plan "Canvas and live alignment", P1, comparison B1/G2, 2026-11-07): the floating layers (the
+ * match dock's bar, its cup bar, the folded "Watch live" tab) stand on an opaque strip along the bottom edge, above
+ * the phone's tab bar. What lies in the strip is below the visible area, as under the tab bar; nothing floats over
+ * the page. The band shows exactly while one of them shows (Alpine's x-show writes display: none), so a page without
+ * them (a running game, focus mode, a page that owns its bottom bar) gets no band and no extra padding; the end of a
+ * page clears it through the dock's and the player's own spacers. 72 px: the 56 px bars stand 16 px above its floor.
+ */
+:root {
+    --floor-h: 0px;
+    /* Where a page's own bottom bar stands (a sticky save bar, a fixed step or sign-up bar: `data-save-bar`,
+       `data-floor-owner`): on the floor, above the tab bar, the band and whatever stands in it (P1 gate, M1). */
+    --floor-top: calc(var(--tabbar-h) + var(--floor-h));
+}
+
+:root:has([data-test="dock-spacer"]:not([style*="display: none"])),
+:root:has([data-test="dock-cup-spacer"]:not([style*="display: none"])),
+:root:has([data-test="live-box"]:not([style*="display: none"]):not([x-cloak])) {
+    --floor-h: 4.5rem;
+}
+
+/* The cup bar stands on the dock's bar: two rows (desktop 88 + 56 px, phone 80 + 56 px). */
+:root:has([data-test="dock-spacer"]:not([style*="display: none"])):has([data-test="dock-cup"]:not([style*="display: none"])) {
+    --floor-h: 9rem;
+}
+
+.floor-band {
+    display: none;
+    position: fixed;
+    inset-inline: 0;
+    bottom: var(--tabbar-h);
+    z-index: 30;
+    height: var(--floor-h);
+    background: var(--color-ground);
+    box-shadow: 0 -1px 0 var(--color-hairline);
+}
+
+:root:has([data-test="dock-spacer"]:not([style*="display: none"])) .floor-band,
+:root:has([data-test="dock-cup-spacer"]:not([style*="display: none"])) .floor-band,
+:root:has([data-test="live-box"]:not([style*="display: none"]):not([x-cloak])) .floor-band {
+    display: block;
+}
+
+/* A page that owns its bottom edge on a phone (touch controls, a fixed sign-up bar, a save bar: data-floor-owner,
+   data-save-bar) keeps it: the
+   live tab steps aside there (livePlayer.js), so without the dock there is nothing to stand on, and the band would
+   cover the page's own buttons (Stacker's touch keys, 2026-11-07). A playfield page hides the dock by its wrapper's
+   max-lg:hidden (layouts/app.blade.php), not by x-show, so that wrapper is part of the test. */
+@media (width < 64rem) {
+    :root:has(:is([data-floor-owner], [data-save-bar]):not([style*="display: none"])):not(:has([data-test="shell-match-dock"]:not(.max-lg\:hidden) [data-test="dock-spacer"]:not([style*="display: none"]))) {
+        --floor-h: 0px;
+    }
+
+    :root:has(:is([data-floor-owner], [data-save-bar]):not([style*="display: none"])):not(:has([data-test="shell-match-dock"]:not(.max-lg\:hidden) [data-test="dock-spacer"]:not([style*="display: none"]))) .floor-band {
+        display: none;
+    }
+}
+
+:root {
+    scroll-padding-bottom: calc(var(--tabbar-h) + max(var(--dock-h), var(--floor-h)) + var(--save-bar-h) + 1rem);
 }

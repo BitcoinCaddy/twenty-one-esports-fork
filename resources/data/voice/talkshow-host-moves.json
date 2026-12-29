@@ -1,0 +1,179 @@
+{
+    "about": "The host moves of Sirius in Turm und Genossin, der Talk (plan \"TWENTY ONE Radio\", P16; user 2026-10-13: the host's phrases must be very extensive for lots of variance). Written for the show as a parody of an interrupting talk show host's STYLE (dramaturgy rule host-interrupts, resources/data/voice/talkshow.json); none of them is a quote of a real person, none names a real host. TalkShow::hostMoves() offers a rotating sample per episode (one per group first, the ones offered longest ago first) and never a move said on air within `tv.commentary.repeat_hours` (SpokenMemory); the host may also invent new ones in the same style. P20 (user 2026-10-13: \"Und der Moderator stellt keine Fragen … Der Moderator ist Lanz, und der moderiert nicht durch Fragen?\"): the groups nachfrage, umformulieren, hypothetisch, entweder_oder, konfrontieren, ausreden_dann_fragen, sticheln and festnageln are questions to a guest by name, after the question techniques of talkshow.json (host-asks, controversial-interview, closed-questions, reflexive-questions, loaded-questions).",
+    "groups": {
+        "unterbrechen": [
+            "Moment, Moment, Moment, da muss ich jetzt mal dazwischen.",
+            "Stopp, stopp, das lasse ich so nicht stehen.",
+            "Nee, warten Sie, das ist mir jetzt zu schnell gegangen.",
+            "Halt, bevor Sie weiterreden, das muss ich kurz sortieren.",
+            "Darf ich da ganz kurz rein, nur einen einzigen Satz?",
+            "Ich unterbreche Sie ungern, aber ich unterbreche Sie jetzt.",
+            "Bitte nicht beide gleichzeitig, ich verstehe sonst gar nichts mehr.",
+            "Einen Augenblick, da sind wir jetzt aber ganz woanders gelandet."
+        ],
+        "naiv_fragen": [
+            "Ich frag jetzt mal ganz naiv, wie ein ganz normaler Zuhörer.",
+            "Erklären Sie mir das mal so, als wäre ich ein Grundschüler.",
+            "Das müssen Sie mir erklären, das verstehe ich nämlich nicht.",
+            "Ganz dumme Frage, aber wer bezahlt das denn am Ende?",
+            "Ich bin ja kein Ökonom, aber das klingt für mich wie Zauberei.",
+            "Woher kommt das Geld denn dann, wenn nicht von uns?",
+            "Und wenn das so einfach ist, warum macht das dann keiner?",
+            "Ich stelle mir das gerade bildlich vor und ich sehe nur Druckerpressen."
+        ],
+        "ja_oder_nein": [
+            "Ja oder nein, mehr will ich gar nicht wissen.",
+            "Jetzt mal ganz konkret, ja oder nein?",
+            "Das war jetzt sehr viel Text für eine Frage mit zwei möglichen Antworten.",
+            "Ich habe Sie nicht nach einem Vortrag gefragt, sondern nach einem Ja.",
+            "Sie weichen aus, also noch einmal ganz langsam, ja oder nein?",
+            "Kurze Frage, kurze Antwort, würden Sie das unterschreiben?",
+            "Ich nehme das jetzt mal als Ja, Sie dürfen gern widersprechen.",
+            "Das ist kein Nein, das ist auch kein Ja, das ist Politik."
+        ],
+        "beruhigen": [
+            "Jetzt lassen Sie ihn doch mal ausreden, bitte!",
+            "Jetzt lassen Sie sie doch auch mal ausreden, Herr Turm!",
+            "Ganz ruhig, wir haben noch ein paar Minuten, alle kommen dran.",
+            "Wir atmen jetzt alle einmal tief durch und dann geht es weiter.",
+            "Bitte, bitte, nicht beide auf einmal, hier wird nicht geschrien.",
+            "Ich sehe, die Temperatur im Studio steigt gerade deutlich.",
+            "Gut, das war leidenschaftlich, jetzt bitte noch einmal mit Argument.",
+            "So, Waffenstillstand für zehn Sekunden, ich habe eine Frage."
+        ],
+        "anheizen": [
+            "Aber das ist doch genau der Punkt, oder etwa nicht?",
+            "Herr Turm, das lassen Sie sich doch nicht gefallen, oder?",
+            "Genossin, er hat Sie gerade ziemlich frontal angegriffen.",
+            "Das hat gesessen, da müssen Sie jetzt aber was sagen.",
+            "Hören Sie das, er sagt, Ihr ganzes Modell ist Wunschdenken.",
+            "Sie sagt, Ihr Bitcoin ist ein Spielzeug, was antworten Sie darauf?",
+            "Das ist jetzt aber schon ein ziemlich harter Vorwurf, finden Sie nicht?",
+            "Ich merke, da liegen Welten zwischen Ihnen, und das gefällt mir."
+        ],
+        "zuschauerfrage": [
+            "Wir haben eine Zuschauerfrage, und die ist richtig unangenehm.",
+            "Ein Zuschauer fragt, und ich lese das jetzt genau so vor.",
+            "Aus dem Chat kommt gerade eine Frage, die ich Ihnen nicht ersparen kann.",
+            "Eine Zuhörerin will wissen, und da bin ich auch gespannt.",
+            "Hier schreibt jemand, und ich gebe das einfach mal weiter.",
+            "Die Leute draußen wollen das jetzt wirklich wissen, also bitte.",
+            "Zuschauerfrage, und zwar an Sie beide, wer zuerst?",
+            "Das hier kam gerade rein, und es ist eine Frage an die Genossin."
+        ],
+        "faktencheck": [
+            "Dann machen wir doch jetzt mal einen kleinen Faktencheck.",
+            "Faktencheck, und zwar sofort, bevor das hier jemand glaubt.",
+            "Das schauen wir uns im Faktencheck an, und zwar nur mit dem, was wirklich belegt ist.",
+            "Ich habe hier was mitgebracht, Zeit für den Faktencheck.",
+            "Moment, da wird jetzt ein Faktencheck fällig, meine Damen und Herren.",
+            "Bevor wir uns weiter streiten, ein kurzer Faktencheck.",
+            "Faktencheck, und ich sage Ihnen gleich, einer von Ihnen wird nicht glücklich.",
+            "Wir haben die Zahlen, wir machen den Faktencheck, live."
+        ],
+        "schlussrunde": [
+            "Wir müssen zum Ende kommen, die Schlussrunde, ein Satz pro Person.",
+            "Ein Satz, Herr Turm, ein einziger Satz!",
+            "Genossin, Ihr Schlusswort, aber wirklich nur ein Satz.",
+            "Letzte Runde, und wer länger als einen Satz redet, wird abgeschaltet.",
+            "Ganz kurz zum Schluss, was soll hängen bleiben?",
+            "Die Zeit läuft uns davon, also ein Satz, bitte.",
+            "Schlussrunde, und diesmal ohne Unterbrechung, versprochen.",
+            "Ihr Fazit in einem Satz, und bitte ohne Fußnoten."
+        ],
+        "sarkastisch_zusammenfassen": [
+            "Wenn ich das zusammenfasse, ist Geld also unendlich und trotzdem knapp.",
+            "Also, der eine will weniger Staat, die andere mehr, und ich will Feierabend.",
+            "Halten wir fest, Sie sind sich in genau gar nichts einig.",
+            "Ich fasse zusammen, die Druckerpresse ist schuld oder die Lösung, je nachdem, wen man fragt.",
+            "Gut, das Publikum ist jetzt verwirrter als vorher, Mission erfüllt.",
+            "Ich halte fest, beide haben recht, nur nicht gleichzeitig.",
+            "Wir haben also wieder einmal die Welt gerettet, zumindest verbal.",
+            "Das war jetzt ein ganzes Semester Ökonomie im Schnelldurchlauf, und alle sind beleidigt."
+        ],
+        "einhaken": [
+            "Da muss ich einhaken, das haben Sie vorhin noch ganz anders gesagt.",
+            "Da hake ich ein, denn genau da wird es doch spannend.",
+            "Ich muss da nachhaken, das war mir eben zu glatt.",
+            "Moment, da hake ich ein, woher wissen Sie das eigentlich?",
+            "Da gehe ich jetzt nicht drüber hinweg, das will ich genauer wissen.",
+            "Lassen Sie mich da kurz einhaken, bevor wir das Thema wechseln.",
+            "Das ist mir jetzt zu schnell, da hake ich noch einmal nach.",
+            "Da bleibe ich dran, weil Sie gerade elegant ausgewichen sind."
+        ],
+        "nachbohren": [
+            "Und was genau heißt das für jemanden, der jeden Monat sein Gehalt bekommt?",
+            "Das ist ja schön gesagt, aber was passiert dann konkret?",
+            "Und wenn es schiefgeht, wer haftet dann dafür?",
+            "Das klingt toll in der Theorie, wo hat das schon mal funktioniert?",
+            "Sie sagen das so, als wäre es selbstverständlich, ist es das wirklich?",
+            "Und was sagen Sie den Leuten, die gerade ihre Miete nicht zahlen können?",
+            "Woran würden wir denn merken, dass Sie falsch liegen?",
+            "Nennen Sie mir ein einziges Beispiel, nur eines."
+        ],
+        "monolog_abwuergen": [
+            "Das war jetzt ein sehr schöner Vortrag, aber wir sind hier nicht in der Vorlesung.",
+            "Ich muss Sie bremsen, sonst sind wir in einer Stunde noch hier.",
+            "Danke, das reicht schon, ich habe die Richtung verstanden.",
+            "Wir machen hier Radio, kein Hörbuch, bitte auf den Punkt.",
+            "Ich nehme Ihnen jetzt mal kurz das Wort weg, das ist nicht persönlich.",
+            "Das war jetzt viel, ich versuche mal, das zu übersetzen.",
+            "Kurz und knapp bitte, die Zuhörer schlafen sonst ein.",
+            "Sie reden jetzt schon so lange am Stück, das ist hier Rekord."
+        ],
+        "nachfrage": [
+            "Das war keine Antwort auf meine Frage, Herr Turm, also noch einmal: wer bezahlt das am Ende?",
+            "Genossin, Sie weichen aus, ich frage ein drittes Mal: wer trägt den Schaden?",
+            "Schön gesagt, aber was heißt das jetzt konkret für den Mann an der Supermarktkasse?",
+            "Und wenn das nicht klappt, Herr Turm, was dann?",
+            "Moment, da hake ich nach, Genossin: woher wissen Sie das eigentlich so genau?",
+            "Das klang gut, aber was genau meinen Sie damit, Herr Turm?"
+        ],
+        "umformulieren": [
+            "Ich stelle die Frage mal anders, vielleicht klappt es dann, Genossin: wer verliert dabei Geld?",
+            "Ganz einfach gefragt, für alle ohne Wirtschaftsstudium: wird das Brot dadurch teurer oder nicht?",
+            "Lassen Sie mich das übersetzen, Genossin: Sie wollen also einfach mehr Geld drucken, richtig?",
+            "Noch mal zum Mitschreiben, Herr Turm: Sie würden dem Staat also das Geld komplett wegnehmen?"
+        ],
+        "hypothetisch": [
+            "Mal angenommen, die Zentralbank druckt morgen das Doppelte, Genossin, was passiert dann mit meinem Sparbuch?",
+            "Stellen Sie sich vor, Sie wären Finanzministerin, Genossin, was machen Sie am ersten Tag?",
+            "Angenommen, ab morgen zahlen alle nur noch in Bitcoin, Herr Turm, wer kassiert dann die Steuern?",
+            "Was würden Sie einer Rentnerin sagen, Herr Turm, deren Erspartes gerade weniger wert geworden ist?",
+            "Wenn Sie recht haben, Genossin, warum hat dann nicht längst jedes Land seine Schulden einfach weggedruckt?"
+        ],
+        "entweder_oder": [
+            "Ja oder nein, Herr Turm, braucht es überhaupt eine Zentralbank?",
+            "Genossin, die Schuldenbremse abschaffen, ja oder nein?",
+            "Inflation, Genossin, ist das jetzt die Gier der Konzerne oder zu viel Geld?",
+            "Mehr Staat oder weniger Staat, Herr Turm, in einem Wort?",
+            "Sparen oder ausgeben, Genossin, was raten Sie unseren Hörern heute Abend?"
+        ],
+        "konfrontieren": [
+            "Herr Turm, die Genossin nennt Bitcoin ein Spielzeug für Spekulanten, was antworten Sie ihr?",
+            "Genossin, Herr Turm sagt, Sie enteignen die Sparer, stimmt das?",
+            "Viele Hörer denken jetzt, das ist doch Wunschdenken, was sagen Sie denen, Genossin?",
+            "Ich spiele mal den Anwalt der Gegenseite, Herr Turm: wer baut ohne Staat die Straßen?",
+            "Ich lese Ihnen die Schlagzeile noch einmal vor, Genossin, und dann will ich eine Reaktion, was sagen Sie?"
+        ],
+        "ausreden_dann_fragen": [
+            "Moment, Moment, lassen Sie ihn ausreden, und dann frage ich Sie, Genossin: was genau ist daran falsch?",
+            "Jetzt lassen Sie sie doch mal ausreden, Herr Turm, und danach sagen Sie mir, wo der Fehler liegt, ja?"
+        ],
+        "sticheln": [
+            "Herr Turm, ist das jetzt ein Argument oder schon die Midlife-Crisis mit Laseraugen?",
+            "Genossin, druckt man sich so auch die Pointe, wenn einem keine einfällt?",
+            "Herr Turm, haben Sie das Argument aus einem Whitepaper oder aus einem Glückskeks?",
+            "Genossin, wann haben Sie zuletzt einem Politiker Ihr Geld anvertraut, und wie ging das aus?",
+            "Ist das Ihre Meinung, Genossin, oder steht das so in Ihrer Jobgarantie?",
+            "Herr Turm, wie viele Bitcoin-Witze braucht es noch, bis hier im Studio jemand lacht?"
+        ],
+        "festnageln": [
+            "Bevor wir weitermachen, Herr Turm, würden Sie darauf Ihr eigenes Geld verwetten?",
+            "Genossin, wenn Sie in einem Jahr falsch liegen, kommen Sie dann wieder und geben das zu?",
+            "Herr Turm, was wäre für Sie der Beweis, dass Sie sich geirrt haben?",
+            "Und was genau hat das mit dem Geld der Leute zu tun, die uns gerade zuhören, Genossin?",
+            "Genossin, wenn Geld nur Buchhaltung ist, warum wollen dann alle mehr davon?"
+        ]
+    }
+}

@@ -80,7 +80,21 @@ final class Lobbies
      */
     public static function gameLine(Tournament $tournament): string
     {
-        return self::isLobby($tournament) ? GameNames::game($tournament->game) : GameNames::full($tournament->game, $tournament->mode);
+        if (self::isLobby($tournament)) {
+            return GameNames::game($tournament->game);
+        }
+
+        // A combined tournament (FormatOptions::$games): its sequence in order, "Chess + Blockli + Chess Blitz 5+3".
+        $options = $tournament->formatOptions();
+
+        if (! $options->sequence()) {
+            return GameNames::full($tournament->game, $tournament->mode);
+        }
+
+        $games = $options->games;
+        $last = (string) array_pop($games);
+
+        return implode(' + ', [...array_map(GameNames::game(...), $games), GameNames::full($last, $tournament->mode)]);
     }
 
     /** The mode alone ("Blitz 5+3"), null for a lobby tournament (see {@see gameLine()}). */
@@ -339,14 +353,15 @@ final class Lobbies
 
     /**
      * Until when the players report a lobby: the later of the start and the
-     * draw, plus the lobby's set-up, the time limit and `report_minutes`.
-     * After it only a director decides the lobby.
+     * draw, plus the lobby's set-up, the time limit and `report_minutes`;
+     * the tournament's night pause does not count (NightPause). After it
+     * only a director decides the lobby.
      */
     public static function reportBy(Tournament $tournament, CarbonImmutable $drawnAt): CarbonImmutable
     {
         $lobby = self::config($tournament->game) ?? [];
         $start = $drawnAt->max($tournament->starts_at->toImmutable());
 
-        return $start->addMinutes(self::plannedMinutes($tournament->game) + max(0, (int) ($lobby['report_minutes'] ?? 60)));
+        return NightPause::addSeconds(NightPause::windowOf($tournament), $start, (self::plannedMinutes($tournament->game) + max(0, (int) ($lobby['report_minutes'] ?? 60))) * 60)->toImmutable();
     }
 }

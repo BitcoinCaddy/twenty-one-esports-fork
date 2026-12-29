@@ -29,7 +29,8 @@ test('each series game has its own page with its cover and only its own series; 
     $this->get(route('games.series', 'ea-sports-fc-27'))->assertOk()
         ->assertSee('EA Sports FC 27')
         ->assertSee('images/games/ea-sports-fc-27-480.webp', false)
-        ->assertSee('Modes: 1v1, 2v2 · best of 1 / 3')
+        // The clan series row of the ways to play (template T1, GameSeries.dc.html) names its best-of.
+        ->assertSee('Best of 1 / 3, with a clan lineup')
         ->assertSee(route('matches.show', $fc27), false)
         ->assertDontSee(route('matches.show', $rl), false);
 
@@ -48,18 +49,22 @@ test('the games menu links every game with its cover', function () {
     }
 
     expect($html)->toContain('href="'.route('games.series', 'ea-sports-fc-27').'"')
-        ->toContain('href="'.route('challenges.create', ['game' => 'ea-sports-fc-26']).'"')
         ->toContain('data-test="games-menu-rocket-league"');
+
+    // A game's own actions (challenge a clan) are on its page, the menu leads there (GamesMenu.dc.html).
+    $this->actingAs(User::factory()->create())->get(route('games.series', 'ea-sports-fc-26'))->assertOk()
+        ->assertSee('href="'.route('challenges.create', ['game' => 'ea-sports-fc-26']).'"', false);
 });
 
-test('the match list filters by an FC game and shows a cover in every row', function () {
+test('the match list filters by an FC game and names the game in every row', function () {
     $fc = SeriesMatch::factory()->create(['challenger_lineup_id' => fcLineup('ea-sports-fc-26')->id, 'challenged_lineup_id' => fcLineup('ea-sports-fc-26')->id]);
     $rl = SeriesMatch::factory()->create();
     $chess = ChessGame::factory()->create();
     $row = fn (string $key) => 'wire:key="'.$key.'"';
 
     Livewire::test('pages::matches.index')
-        ->assertSeeHtml('data-game-cover="ea-sports-fc-26"')->assertSeeHtml('data-game-cover="chess"')
+        // Mempool.dc.html: the Format column names the game (no cover in the row).
+        ->assertSeeHtml('data-game="ea-sports-fc-26"')->assertSee('EA Sports FC 26')
         ->call('pickGame', 'ea-sports-fc-26')->assertSet('game', 'ea-sports-fc-26')
         ->assertSeeHtml($row('m-'.$fc->id))->assertDontSeeHtml($row('m-'.$rl->id))->assertDontSeeHtml($row('c-'.$chess->id))
         ->call('pickGame', 'rocket-league')
@@ -76,9 +81,12 @@ test('the challenge form offers a captain\'s FC lineup with its cover and the le
         ->assertSet('bestOf', 3)
         ->assertSeeHtml('data-test="lineup-ea-sports-fc-27-1v1"')
         ->assertSeeHtml('data-test="challenge-game-cover"')
-        ->assertSeeHtml('data-test="bo-1"')->assertSeeHtml('data-test="bo-3"')->assertDontSeeHtml('data-test="bo-5"')
+        ->assertSee('EA Sports FC 27 ladder, Pre-Season')
+        // The wizard (P4): the opponent on step 2, the lengths on step 3.
+        ->call('next')->assertSet('step', 2)
         ->assertSee($theirs->clan->name)
-        ->assertSee('EA Sports FC 27 ladder, Pre-Season');
+        ->call('pickOpponent', $theirs->id)->call('next')->assertSet('step', 3)
+        ->assertSeeHtml('data-test="bo-1"')->assertSeeHtml('data-test="bo-3"')->assertDontSeeHtml('data-test="bo-5"');
 });
 
 test('the owner builds an FC lineup next to the Rocket League ones', function () {
@@ -110,7 +118,7 @@ test('Age of Empires II has its page, 2v2 and 3v3 lineups built by the owner, a 
     $this->get(route('games.series', 'age-of-empires-2'))->assertOk()
         ->assertSee('Age of Empires II: Definitive Edition')
         ->assertSee('images/games/age-of-empires-2-480.webp', false)
-        ->assertSee('Modes: 1v1, 2v2, 3v3 · best of 1 / 3');
+        ->assertSee('Best of 1 / 3, with a clan lineup');
 
     $signer = new TestSigner;
     $owner = User::factory()->withPubkey($signer->pubkey)->create();
@@ -147,8 +155,10 @@ test('Age of Empires II has its page, 2v2 and 3v3 lineups built by the owner, a 
         ->assertSet('lineupId', $mine->id)
         ->assertSet('bestOf', 3)
         ->assertSeeHtml('data-test="lineup-age-of-empires-2-3v3"')
-        ->assertSeeHtml('data-test="bo-1"')->assertSeeHtml('data-test="bo-3"')->assertDontSeeHtml('data-test="bo-5"')
-        ->assertSee($theirs->clan->name);
+        // The wizard (P4): the opponent on step 2, the lengths on step 3.
+        ->call('next')->assertSee($theirs->clan->name)
+        ->call('pickOpponent', $theirs->id)->call('next')->assertSet('step', 3)
+        ->assertSeeHtml('data-test="bo-1"')->assertSeeHtml('data-test="bo-3"')->assertDontSeeHtml('data-test="bo-5"');
 
     $this->get(route('ladder.show', ['age-of-empires-2', '3v3']))->assertOk()->assertSee('Age of Empires II: Definitive Edition');
 });

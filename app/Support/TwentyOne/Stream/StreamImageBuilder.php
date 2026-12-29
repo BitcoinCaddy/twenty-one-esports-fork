@@ -174,6 +174,63 @@ class StreamImageBuilder
     }
 
     /**
+     * The avatars of the music artists the slides credit (MusicCredits, NowPlaying): each kind-0 picture fetched and
+     * cut as a player's is, kept `refresh_seconds`, retried after `retry_seconds`; the counts per outcome.
+     *
+     * @return array{fetched: int, fresh: int, waiting: int, failed: int}
+     */
+    public function refreshMusicAvatars(): array
+    {
+        $counts = ['fetched' => 0, 'fresh' => 0, 'waiting' => 0, 'failed' => 0];
+        $now = now()->getTimestamp();
+
+        foreach (array_unique(array_filter(array_column([...MusicCredits::all(), MusicCredits::house()], 'picture'))) as $picture) {
+            $path = StreamImages::musicAvatarFile($picture);
+            $marker = substr($path, 0, -4).'.failed';
+
+            if (is_file($path) && $now - (int) filemtime($path) < (int) config('twentyone.stream.images.refresh_seconds', 86400)) {
+                $counts['fresh']++;
+
+                continue;
+            }
+
+            if (is_file($marker) && $now - (int) filemtime($marker) < (int) config('twentyone.stream.images.retry_seconds', 3600)) {
+                $counts['waiting']++;
+
+                continue;
+            }
+
+            try {
+                // Artists' pictures are a short, curated list and often full-size photos (user 2026-10-16: "die echten
+                // Nostr Profil Avatare fehlen"; 3648x5472, 4500x3001 and 13.8 MB failed the players' limits).
+                $jpeg = $this->avatarJpeg(
+                    $this->fetcher->fetch($picture, (int) config('twentyone.stream.images.music_max_bytes', 16 * 1024 * 1024)),
+                    (int) config('twentyone.stream.images.music_max_side', 6000),
+                );
+                File::ensureDirectoryExists(dirname($path));
+                PlaylistWriter::writeAtomically($path, $jpeg);
+                touch($path, $now);
+                File::delete($marker);
+                $counts['fetched']++;
+            } catch (Throwable $e) {
+                Log::warning('stream music avatar not refreshed from '.ImageFetcher::loggable($picture).': '.$e->getMessage());
+
+                try {
+                    File::ensureDirectoryExists(dirname($marker));
+                    File::put($marker, ImageFetcher::loggable($picture)."\n".$e->getMessage());
+                    touch($marker, $now);
+                } catch (Throwable) {
+                    // Without the marker the next run simply tries again.
+                }
+
+                $counts['failed']++;
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
      * Copy every clan's redrawn logo small; the counts per outcome.
      *
      * @return array{built: int, fresh: int, failed: int, removed: int}
@@ -329,9 +386,9 @@ class StreamImageBuilder
      *
      * @throws StreamImageFailed
      */
-    public function avatarJpeg(string $bytes): string
+    public function avatarJpeg(string $bytes, ?int $maxSide = null): string
     {
-        $image = $this->decode($bytes);
+        $image = $this->decode($bytes, $maxSide);
         $side = min(imagesx($image), imagesy($image));
         $avatar = imagecreatetruecolor(self::AVATAR_SIDE, self::AVATAR_SIDE);
         imagefill($avatar, 0, 0, (int) imagecolorallocate($avatar, 0x14, 0x14, 0x14));
@@ -422,14 +479,14 @@ class StreamImageBuilder
     }
 
     /**
-     * Decode after the header check: both sides at most `max_side`.
+     * Decode after the header check: both sides at most `$maxSide` (default `max_side`).
      *
      * @throws StreamImageFailed
      */
-    private function decode(string $bytes): GdImage
+    private function decode(string $bytes, ?int $maxSide = null): GdImage
     {
         $size = @getimagesizefromstring($bytes);
-        $max = (int) config('twentyone.stream.images.max_side', 4096);
+        $max = $maxSide ?? (int) config('twentyone.stream.images.max_side', 4096);
 
         if ($size === false || $size[0] < 1 || $size[1] < 1) {
             throw new StreamImageFailed('not a readable image');

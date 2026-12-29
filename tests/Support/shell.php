@@ -38,9 +38,20 @@ const SHELL_MEASURE = <<<'JS'
         const tabs = [...document.querySelectorAll('.gtab:not(.gtab-hub)')].filter((el) => el.checkVisibility({ checkVisibilityCSS: true })).map((el) => el.dataset.test.replace('game-tab-', '') + ':' + el.querySelector(getComputedStyle(el.querySelector('.gtab-full')).display === 'none' ? '.gtab-short' : '.gtab-full').textContent.trim());
         // Squeezed, not scrolled: a row whose content is wider than its box, a label cut short.
         // Not a `.sr-only` span: it is a 1 px clipped box by design (the More tab's ", 1 upcoming match", 93653e8a), its text is for the screen reader.
-        const squeezed = [...document.querySelectorAll('[data-test=game-tabs], [data-test=context-bar], [data-test=tab-bar] ul, [data-test=tab-bar] .tab span, .nav-link, .ctx-link')]
-            .filter((el) => el.checkVisibility({ checkVisibilityCSS: true }) && !el.closest('.sr-only') && el.scrollWidth > el.clientWidth + 1)
+        const squeezed = [...document.querySelectorAll('[data-test=main-nav], [data-test=context-bar], [data-test=tab-bar] .rv-pb, [data-test=tab-bar] .rv-pb-item span, .rv-nv, .ctx-link')]
+            // The game bar of the templates (T1/T5, rule R5) scrolls its tabs sideways on a phone by design: measured below.
+            .filter((el) => el.checkVisibility({ checkVisibilityCSS: true }) && !el.closest('.sr-only') && !el.closest('.gs-bar') && el.scrollWidth > el.clientWidth + 1)
             .map((el) => `${el.dataset.test || el.className.split(' ')[0] || el.tagName} ${el.scrollWidth}>${el.clientWidth}`);
+        // The game bar: no tab label cut inside its tab, and the current tab whole inside the bar's visible part.
+        const gameBar = document.querySelector('.gs-bar .gs-tabs');
+        if (gameBar && gameBar.checkVisibility()) {
+            const bar = gameBar.getBoundingClientRect();
+            for (const tab of gameBar.querySelectorAll('.gs-tab')) {
+                if (tab.scrollWidth > tab.clientWidth + 1) squeezed.push(`game tab ${tab.textContent.trim()} ${tab.scrollWidth}>${tab.clientWidth}`);
+                const r = tab.getBoundingClientRect();
+                if (tab.hasAttribute('aria-current') && (r.left < bar.left - 1 || r.right > bar.right + 1)) squeezed.push(`current game tab ${tab.textContent.trim()} outside the bar`);
+            }
+        }
         // The phone's game chips: no label cut inside its chip, no chip wider than the row, the active one whole inside the row's visible part.
         const chipRow = document.getElementById('game-chips');
         if (chipRow && chipRow.checkVisibility()) {
@@ -54,9 +65,9 @@ const SHELL_MEASURE = <<<'JS'
                 if (chip.hasAttribute('aria-current') && (r.left < row.left - 1 || r.right > row.right + 1)) squeezed.push(`active chip ${chip.textContent.trim()} ${Math.round(r.left)}-${Math.round(r.right)} outside its row ${Math.round(row.left)}-${Math.round(row.right)}`);
             }
         }
-        const nav = document.querySelector('[data-test=game-tabs]');
-        // The search button, first after the nav since the search field left row 1 (plan "Mempool-Streifen", P4).
-        const search = document.querySelector('[data-test=mobile-search-toggle]');
+        const nav = document.querySelector('[data-test=main-nav]');
+        // The search field, first after the nav from lg (Header.dc.html).
+        const search = document.querySelector('[data-test=search-inline]');
         if (nav && search && nav.checkVisibility() && search.checkVisibility()) {
             const last = [...nav.children].filter((el) => el.checkVisibility()).pop();
             if (last && last.getBoundingClientRect().right > search.getBoundingClientRect().left) squeezed.push(`row 1 runs under the search: ${Math.round(last.getBoundingClientRect().right)} > ${Math.round(search.getBoundingClientRect().left)}`);
@@ -90,8 +101,8 @@ const SHELL_ROW1 = <<<'JS'
         const items = [];
         const walk = (el) => {
             if (!vis(el)) return;
-            if (el.matches('[data-test=game-tabs], [data-test=chain-rail]')) { [...el.children].forEach(walk); return; }
-            if (el.matches('span.grow, #game-chips')) return;
+            if (el.matches('[data-test=main-nav]')) { [...el.children].forEach(walk); return; }
+            if (el.matches('span.grow')) return;
             items.push(el);
         };
         [...row.children].forEach(walk);
@@ -107,6 +118,14 @@ const SHELL_ROW1 = <<<'JS'
             previous = [name(el), right];
             return `${name(el)} ${left}-${right}`;
         });
+        // The search field's placeholder is whole or not shown, never cut ("Searc" at 1024 in English on air with a live cup game, E3).
+        const field = document.querySelector('#site-search-inline');
+        if (field && vis(field) && field.placeholder) {
+            const style = getComputedStyle(field), context = document.createElement('canvas').getContext('2d');
+            context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+            const need = context.measureText(field.placeholder).width, room = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            if (getComputedStyle(field, '::placeholder').color !== 'rgba(0, 0, 0, 0)' && need > room + 0.5) problems.push(`search placeholder cut ${Math.round(need)}>${Math.round(room)}`);
+        }
         const text = (sel) => { const el = document.querySelector(sel); return el && vis(el) ? el.innerText.trim() : null; };
         // Any two items overlapping, not only neighbours (the LIVE badge ran under the search button once).
         const rects = items.map((el) => [name(el), el.getBoundingClientRect()]);
@@ -114,6 +133,18 @@ const SHELL_ROW1 = <<<'JS'
         const admin = document.querySelector('[data-test=admin-count]');
         return { items: out, problems, count: text('[data-test=mempool-count]'), tag: text('[data-test=season-tag]'), casual: text('[data-test=nav-casual]'),
             admin: admin && vis(admin) ? [...admin.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join('') : null };
+    }
+    JS;
+
+/** The desktop footer's counts and links (E2): each on one line, none past the window. */
+const SHELL_FOOTER = <<<'JS'
+    () => {
+        const row = document.querySelector('[data-test=footer-row]');
+        if (!row || !row.checkVisibility()) return null;
+        const lines = (el) => { const tops = new Set(); const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; while ((n = walk.nextNode())) { if (!n.textContent.trim()) continue; const r = document.createRange(); r.selectNodeContents(n); for (const q of r.getClientRects()) if (q.width > 1) tops.add(Math.round(q.top)); } return tops.size; };
+        const items = [...row.querySelectorAll('span:has(> b), a, nav > b')].filter((el) => el.checkVisibility());
+        return { wrapped: items.filter((el) => lines(el) > 1).map((el) => `${el.textContent.trim().replace(/\s+/g, ' ')} ${lines(el)} lines`), items: items.length,
+            right: Math.round(Math.max(...items.map((el) => el.getBoundingClientRect().right))), height: Math.round(row.getBoundingClientRect().height) };
     }
     JS;
 

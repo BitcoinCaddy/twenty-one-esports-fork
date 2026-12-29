@@ -13,7 +13,9 @@ use Livewire\WithFileUploads;
 
 /*
  * The account tab (P51, split off the gaming profile): avatar, platform, time
- * zone, language, and deleting the account. The name always comes from the
+ * zone, language, Nostr mentions by the league's bot (plan "KI-Stimme der
+ * Liga", P2: on by default, off names the player without a tag), and
+ * deleting the account. The name always comes from the
  * user's Nostr profile; an avatar uploaded here replaces the Nostr picture on
  * this site only (User::avatarUrl()).
  */
@@ -28,6 +30,8 @@ new #[Title('Account')] class extends Component {
 
     public string $locale = '';
 
+    public bool $mentions = true;
+
     public bool $confirmDeletion = false;
 
     public function mount(): void
@@ -37,6 +41,7 @@ new #[Title('Account')] class extends Component {
         $this->platform = $user->platform->value ?? '';
         $this->timezone = $user->timezone ?? '';
         $this->locale = $user->locale ?? app()->getLocale();
+        $this->mentions = $user->allowsMentions();
     }
 
     public function save(): void
@@ -46,6 +51,7 @@ new #[Title('Account')] class extends Component {
             'platform' => ['nullable', Rule::enum(Platform::class)],
             'timezone' => ['nullable', 'timezone:all'],
             'locale' => ['required', Rule::in(config('app.supported_locales'))],
+            'mentions' => ['boolean'],
         ]);
 
         $user = $this->user();
@@ -65,6 +71,7 @@ new #[Title('Account')] class extends Component {
             'platform' => $validated['platform'] ?: null,
             'timezone' => $validated['timezone'] ?: null,
             'locale' => $validated['locale'],
+            'nostr_mentions' => $validated['mentions'],
         ])->save();
 
         session()->put('locale', $validated['locale']);
@@ -108,8 +115,8 @@ new #[Title('Account')] class extends Component {
 <div class="flex grow flex-col gap-5 px-4 pb-8 lg:px-12 lg:pb-10" data-test="account-settings">
     <x-settings.header current="account" />
 
-    <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,560px)_minmax(0,400px)]">
-        <form wire:submit="save" aria-labelledby="ac-h" class="flex flex-col gap-5 rounded-lg bg-card px-4 py-5 lg:px-6" data-test="account-form">
+    <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <form wire:submit="save" aria-labelledby="ac-h" class="@container flex min-w-0 flex-col gap-5 rounded-lg bg-card px-4 py-5 lg:px-6" data-test="account-form">
             <h2 id="ac-h" class="m-0 text-[15px] font-bold">{{ __('On this site') }}</h2>
 
             <div class="flex flex-col gap-2 border-b border-hairline pb-5">
@@ -125,9 +132,11 @@ new #[Title('Account')] class extends Component {
                     </div>
                 </div>
                 @error('avatar')<span class="text-xs text-loss" role="alert">{{ $message }}</span>@enderror
-                <span class="text-xs leading-normal text-ink-2">{{ __('Your name comes from your Nostr profile. An avatar uploaded here replaces your Nostr picture on this site, and other players see it.') }}</span>
+                <span class="text-xs leading-normal text-ink-2">{{ __('An avatar uploaded here replaces your Nostr picture on this site, and other players see it.') }} <a href="{{ route('settings.profile') }}" class="text-btc-hi underline underline-offset-4" data-test="account-profile-link">{{ __('Change your name and Lightning address') }}</a></span>
             </div>
 
+            {{-- Short fields side by side where the column is wide (user 2026-10-25: the form stood as a tall narrow tube). --}}
+            <div class="grid grid-cols-1 items-start gap-5 @min-[40rem]:grid-cols-3">
             <label class="flex flex-col gap-1.5">
                 <span class="text-sm">{{ __('Platform') }}</span>
                 <select wire:model="platform" class="{{ $field }}" data-test="account-platform">
@@ -159,6 +168,15 @@ new #[Title('Account')] class extends Component {
                     <option value="de">Deutsch</option>
                 </select>
             </label>
+            </div>
+
+            <div class="flex min-h-[61px] items-center gap-4 border-t border-hairline pt-5" data-test="account-mentions">
+                <span class="flex min-w-0 grow flex-col gap-0.5">
+                    <span id="ac-mentions" class="text-sm">{{ __('Mention me on Nostr') }}</span>
+                    <span class="text-xs leading-normal text-ink-2">{{ __('The league bot tags you with your npub when it posts about your wins and tournaments. Off: it writes your name without a tag.') }}</span>
+                </span>
+                <x-ui.switch model="mentions" :checked="$mentions" labelledby="ac-mentions" data-test="account-mentions-switch" />
+            </div>
 
             <div class="flex flex-wrap items-center gap-4">
                 <x-button type="submit" data-test="account-save">{{ __('Save') }}</x-button>

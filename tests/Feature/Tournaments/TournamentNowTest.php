@@ -1,20 +1,28 @@
 <?php
 
+use App\Enums\BoardGameStatus;
+use App\Enums\SeriesStatus;
 use App\Enums\TournamentFormat;
 use App\Enums\TournamentResultsMode;
 use App\Enums\TournamentStatus;
+use App\Models\BoardGame;
 use App\Models\ChessGame;
 use App\Models\SeriesMatch;
 use App\Models\Tournament;
 use App\Models\TournamentMatch;
 use App\Models\TournamentMatchSlot;
+use App\Models\TournamentParticipant;
 use App\Models\User;
 use App\Support\Chess\ChessGameService;
 use App\Support\Chess\ChessInvites;
+use App\Support\Formats;
 use App\Support\Tournaments\CupSchedules;
 use App\Support\Tournaments\TournamentRunner;
+use App\Support\Tournaments\TournamentWaits;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Queue;
+use Tests\Support\BlockliOn;
 use Tests\Support\TestSigner;
 
 /*
@@ -71,12 +79,13 @@ test('a player whose game is live sees "Play now" first, with the opponent, the 
         ->toContain('Round 1 against '.$opponent)
         ->toContain('Go to your game')
         ->toContain('href="'.route('games.show', $game).'"')
-        // First on the page: before the tournament's own hero, the bracket and everything else.
-        ->and(strpos($html, 'data-test="now-hero"'))->toBeLessThan(strpos($html, 'data-test="tournament-hero"'))
+        // Right under the tournament's hero (TournamentDetail.dc.html), before the bracket and everything else.
+        ->and(strpos($html, 'data-test="now-hero"'))->toBeGreaterThan(strpos($html, 'data-test="tournament-hero"'))
+        ->and(strpos($html, 'data-test="now-hero"'))->toBeLessThan(strpos($html, 'id="bracket"'))
         ->and(substr_count($html, 'href="'.route('games.show', $game).'"'))->toBeGreaterThanOrEqual(1);
 });
 
-test('the hero stands above the organizer\'s bar', function () {
+test('"What to do now" stands above the organizer\'s bar', function () {
     $tournament = runningChess(TournamentFormat::SingleElimination, 4, TournamentResultsMode::Players);
     $creator = organizer();
     $tournament->forceFill(['created_by_id' => $creator->id])->save();
@@ -227,8 +236,9 @@ test('a Rocket League cup match the league started: "Join your lobby" with the r
     $hero = nowHero(nowPage($cup, $a));
     expect($hero)->toContain('data-state="room"')->toContain('Join your lobby')->toContain('Open your match room')
         ->toContain('href="'.route('matches.room', $series).'"')
-        // A cup series is casual: the host shares the lobby in the room's chat.
-        ->toContain('The host shares the lobby name and password in the match room chat.');
+        // A cup match carries the league's lobby (P5, user 2026-10-10): name and password right here, not in the chat.
+        ->toContain($series->lobby_name)->toContain($series->lobby_password)
+        ->not->toContain('The host shares the lobby name and password in the match room chat.');
 });
 
 test('the old cup match card is gone: one action, shown once', function () {
@@ -241,4 +251,176 @@ test('the old cup match card is gone: one action, shown once', function () {
     expect($html)->not->toContain('data-test="cup-match"')
         ->and(substr_count($html, 'wire:click="playCupMatch"'))->toBe(1)
         ->and(nowHero($html))->toContain('data-state="start"')->toContain('Invite your opponent');
+});
+
+/** The result of `$match` as its players report it: slot `$winner` wins (TournamentRunner::store()), its series confirmed. */
+function nowDecide(TournamentMatch $match, int $winner = 0): void
+{
+    SeriesMatch::query()->where('tournament_match_id', $match->id)->update(['status' => SeriesStatus::Confirmed]);
+    app(TournamentRunner::class)->store($match->refresh(), ['winner' => $winner, 'games_won' => $winner === 0 ? [1.0, 0.0] : [0.0, 1.0], 'points' => [], 'forfeit' => false, 'label' => '-', 'by' => 'players']);
+}
+
+test('a paired match whose round is not open yet waits: the opponent, the round it waits for and how many are still open (user, 2026-10-10: "Spiel dein Match" while round 2 still played)', function () {
+    Queue::fake();
+    $cup = runningCup(4, TournamentFormat::RoundRobin, ['rankBy' => 'points'], 'rocket-league', '1v1');
+    cupTick();
+    $roundOf = fn (int $number) => TournamentMatch::query()->where('tournament_id', $cup->id)->where('bracket', '!=', 'bye')
+        ->whereHas('round', fn ($query) => $query->where('number', $number))->with(['slots.participant', 'round'])->orderBy('id')->get();
+
+    // Round 1 done, round 2 opens after the evening's break.
+    $roundOf(1)->each(fn (TournamentMatch $match) => nowDecide($match));
+    cupTick();
+    $this->travel(10)->minutes();
+    cupTick();
+    [$mine, $other] = $roundOf(2)->all();
+    expect($mine->round->refresh()->window_ends_at)->not->toBeNull();
+
+    // The viewer's round 2 match is decided, the other one of round 2 still plays: the round 3 match is paired, but its round is closed.
+    $viewer = User::query()->findOrFail($mine->slots[0]->participant->user_id);
+    nowDecide($mine);
+    cupTick();
+    $next = $roundOf(3)->first(fn (TournamentMatch $match) => $match->slots->contains(fn ($slot) => $slot->participant?->user_id === $viewer->id));
+    $opponent = $next->slots->first(fn ($slot) => $slot->participant->user_id !== $viewer->id)->participant->name;
+    expect($next->status)->toBe('ready')->and($next->round->window_ends_at)->toBeNull();
+
+    $hero = nowHero(nowPage($cup, $viewer));
+
+    expect($hero)->toContain('data-state="wait"')->toContain('data-tone="wait"')
+        ->toContain('Round 3 against '.$opponent)
+        ->toContain('Your opponent is set: '.$opponent.'.')
+        ->toContain('Your match starts as soon as the other matches of round 2 are done: 1 still open.')
+        ->not->toContain('Play your match')
+        ->not->toContain('data-test="now-action"');
+
+    // The organizers' panel gives the same reason, not "The league starts it shortly".
+    expect(TournamentWaits::forMatch($cup->refresh(), $next->refresh()->load(['round', 'slots.participant', 'seriesMatch.latestReport', 'chessGame', 'boardGame']))?->consequenceText())
+        ->toBe('Starts once round 2 is done: 1 still open');
+
+    // Round 2 done: round 3 opens after the evening's break, at a time the hero names.
+    nowDecide($other);
+    cupTick();
+    expect(nowHero(nowPage($cup, $viewer)))->toContain('data-state="wait"')->toContain('Your match starts at ');
+});
+
+test('a match the directors enter can be played now: "Play your match", the directors enter the result', function () {
+    $tournament = runningChess(TournamentFormat::RoundRobin, 4);
+    $match = TournamentMatch::query()->where('tournament_id', $tournament->id)->where('status', 'ready')->where('bracket', '!=', 'bye')
+        ->whereHas('round', fn ($query) => $query->where('number', 1))->with('slots.participant')->orderBy('id')->firstOrFail();
+    [$white] = matchPlayers($match);
+
+    expect(nowHero(nowPage($tournament, $white)))->toContain('data-state="match"')->toContain('Play your match')
+        ->toContain('The tournament directors enter the result.');
+});
+
+test('the hero says whose move it is: the opponent\'s move waits and the clock stands, the own move is "Play now" (DerCaddy, 2026-10-16)', function () {
+    // "Da steht, dass meine Uhr tickt, obwohl ich nicht an der Reihe bin."
+    $tournament = runningChess(TournamentFormat::SingleElimination, 2, TournamentResultsMode::Players);
+    [$game, $white, $black] = nowFirstGame($tournament);
+    $whiteName = $tournament->participants()->where('user_id', $white->id)->value('name');
+
+    expect(nowHero(nowPage($tournament, $white)))->toContain('data-state="play"')->toContain('data-tone="act"')->toContain('Play now')
+        ->toContain('Your move: your first move has to come by')
+        ->not->toContain('Your clock stands');
+
+    expect(nowHero(nowPage($tournament, $black)))->toContain('data-state="their-move"')->toContain('data-tone="wait"')->toContain('Your game is on')
+        ->toContain($whiteName.' is to move. Your clock stands.')
+        ->toContain('Go to your game')->toContain('href="'.route('games.show', $game).'"')
+        ->not->toContain('Play now');
+
+    $chess = app(ChessGameService::class);
+    $chess->move($game->refresh(), $white, 'e2e4');
+    $chess->move($game->refresh(), $black, 'e7e5');
+
+    expect(nowHero(nowPage($tournament, $white)))->toContain('data-state="play"')->toContain('Your move. Your clock runs.')
+        ->and(nowHero(nowPage($tournament, $black)))->toContain('data-state="their-move"');
+});
+
+/** A running Blockli tournament (correspondence, the only mode its tournaments play): every round's games run at once. */
+function nowBlockli(TournamentFormat $format, int $n): Tournament
+{
+    Queue::fake();
+    BlockliOn::play();
+
+    return blockliTournament($format, [], $n, ['timezone' => 'Europe/Berlin']);
+}
+
+test('in a correspondence game the hero names the deadline of the side to move, in the viewer\'s time zone', function () {
+    $tournament = nowBlockli(TournamentFormat::SingleElimination, 2);
+    $game = BoardGame::query()->whereIn('tournament_match_id', $tournament->matches()->select('id'))->where('status', BoardGameStatus::Active)->sole();
+    $until = Formats::date(Carbon::createFromTimestampMs($game->deadline_ms), true, 'Europe/Berlin');
+    $whiteName = $tournament->participants()->where('user_id', $game->white_id)->value('name');
+
+    expect(nowHero(nowPage($tournament, $game->white)))->toContain('data-state="play"')->toContain('Your move, until '.$until.'.')
+        ->toContain('href="'.route('board.show', $game).'"')
+        ->and(nowHero(nowPage($tournament, $game->black)))->toContain('data-state="their-move"')->toContain($whiteName.' is to move, until '.$until.'.');
+});
+
+test('with several live games at once the hero points at one where the viewer is to move', function () {
+    // A Blockli group of four: all three rounds run at once, so a player waits in one game and moves in another.
+    $tournament = nowBlockli(TournamentFormat::RoundRobin, 4);
+    $games = BoardGame::query()->whereIn('tournament_match_id', $tournament->matches()->select('id'))->where('status', BoardGameStatus::Active)->with(['tournamentMatch.round', 'white', 'black'])->get();
+    $round = fn (BoardGame $game): int => $game->tournamentMatch->round->number;
+
+    // A player who waits in an earlier round than one where they move: the earliest round alone would point at the wait.
+    $viewer = $games->flatMap(fn (BoardGame $game) => [$game->white, $game->black])->unique('id')->first(function (User $user) use ($games, $round): bool {
+        $theirs = $games->filter(fn (BoardGame $game) => $game->colorOf($user) !== null);
+        $moves = $theirs->filter(fn (BoardGame $game) => $game->colorOf($user) === $game->turn)->min($round);
+        $waits = $theirs->filter(fn (BoardGame $game) => $game->colorOf($user) !== $game->turn)->min($round);
+
+        return $moves !== null && $waits !== null && $waits < $moves;
+    });
+    expect($viewer)->not->toBeNull();
+
+    $move = $games->filter(fn (BoardGame $game) => $game->colorOf($viewer) === $game->turn)->sortBy(fn (BoardGame $game) => [$round($game), $game->tournament_match_id])->first();
+
+    expect(nowHero(nowPage($tournament, $viewer)))->toContain('data-state="play"')->toContain('href="'.route('board.show', $move).'"');
+});
+
+test('before the start a drawn player sees the start big, in their own zone, at the top of the page (user, 2026-10-25)', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-10-25 18:30:00', 'UTC'));
+    // Drawn at the sign-up close the day before, so the league holds every match until the start (TournamentMatchMaker).
+    Tournament::creating(fn (Tournament $tournament) => $tournament->forceFill(['starts_at' => CarbonImmutable::parse('2026-10-25 20:00:00', 'UTC'), 'draw_committed_at' => now()->subDay()]));
+    $tournament = runningChess(TournamentFormat::Swiss, 4, TournamentResultsMode::Players);
+    $viewer = TournamentParticipant::query()->where('tournament_id', $tournament->id)->firstOrFail()->user;
+    $viewer->forceFill(['timezone' => 'Europe/Riga'])->save();
+
+    $html = nowPage($tournament, $viewer);
+    $hero = nowHero($html);
+
+    expect($hero)->toContain('data-state="wait"')
+        ->toContain('data-test="now-starts-clock">22:00</time>')
+        ->toContain('Riga time')
+        ->toContain('data-test="now-starts-countdown">01:30:00</b>')
+        // The page's own hero names the start too, above "What to do now".
+        ->and($html)->toContain('data-test="tournament-start-clock">22:00</b>')
+        ->and(strpos($html, 'data-test="tournament-start"'))->toBeLessThan(strpos($html, 'data-test="now-hero"'))
+        // Nothing plays yet: "Drawn" and "See the draw", not "Running" and "Watch live".
+        ->and($html)->toMatch('/data-test="tournament-status">(?:(?!data-test=).)*?Drawn<\/span>/s')->toMatch('/data-test="to-bracket">(?:(?!data-test=).)*?See the draw<\/a>/s');
+
+    // A guest gets the league's zone.
+    auth()->logout();
+    expect(test()->get(route('tournaments.show', $tournament))->getContent())->toContain('data-test="tournament-start-clock">21:00</b>')->toContain('Berlin time');
+
+    $this->travelTo(CarbonImmutable::parse('2026-10-25 20:00:01', 'UTC'));
+
+    expect(nowPage($tournament, $viewer))->not->toContain('data-test="now-starts"')->not->toContain('data-test="tournament-start"')
+        ->toMatch('/data-test="tournament-status">(?:(?!data-test=).)*?Running<\/span>/s')->toMatch('/data-test="to-bracket">(?:(?!data-test=).)*?Watch live<\/a>/s')->not->toContain('See the draw');
+});
+
+test('a player with a bye sees the round\'s running games with their move and when they are over at the latest (user, 2026-10-25)', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-10-25 21:00:00', 'UTC'));
+    $tournament = runningChess(TournamentFormat::Swiss, 3, TournamentResultsMode::Players);
+    $bye = TournamentMatch::query()->where('tournament_id', $tournament->id)->where('bracket', 'bye')->with('slots.participant.user')->firstOrFail();
+    $viewer = $bye->slots[0]->participant->user;
+    $game = ChessGame::query()->with(['white', 'black'])->whereIn('tournament_match_id', $tournament->matches()->select('id'))->firstOrFail();
+    // Both clocks full (5+3 blitz): the game is over in ten minutes at the latest.
+    $game->forceFill(['white_ms' => 300_000, 'black_ms' => 300_000, 'turn_started_ms' => (int) (microtime(true) * 1000)])->save();
+
+    $hero = nowHero(nowPage($tournament, $viewer));
+
+    expect($hero)->toContain('data-state="bye"')
+        ->toContain('data-test="now-board"')
+        ->toContain($game->white->displayName().' against '.$game->black->displayName().', move 1')
+        ->toContain('data-test="now-eta"')
+        ->toMatch('/data-test="now-eta-countdown">00:(09|10):\d\d<\/b>/');
 });

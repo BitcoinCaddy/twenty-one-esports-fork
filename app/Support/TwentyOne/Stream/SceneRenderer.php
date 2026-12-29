@@ -15,13 +15,25 @@ use RuntimeException;
  * (resources/fonts/stream), so the server needs no font installed and renders
  * like any other machine. The child gets no secrets from the environment.
  * The last SVG and its PNG are kept: a second with nothing changed costs no
- * render.
+ * render; so are the last PNG_CACHE renders by their SVG's hash.
  */
 final class SceneRenderer
 {
     private ?string $lastSvg = null;
 
     private ?string $lastPng = null;
+
+    /**
+     * Recent renders by the hash of their SVG (the SVG is a pure function of the scene's data): a slide that comes back
+     * in the rotation unchanged (the radio programme between two minutes, a teaser) costs no render. At most
+     * PNG_CACHE of them, the oldest dropped first.
+     *
+     * @var array<string, string>
+     */
+    private array $pngs = [];
+
+    /** PNGs kept by SVG hash (a 1280x720 slide is 50 to 300 kB). */
+    public const PNG_CACHE = 8;
 
     public function __construct(
         private string $rsvgConvert,
@@ -52,7 +64,48 @@ final class SceneRenderer
      */
     public function svg(array $scene, string $view = 'stream.scene'): string
     {
-        return view($view, $scene)->render();
+        $svg = view($view, $scene)->render();
+        $caption = $scene['voice_caption'] ?? null;
+
+        // The commentary as a lower third while its voice is off (plan "KI-Stimme der Liga", P6): on top of the
+        // scene, x 64..1016, so it ends before the now-playing column.
+        if (is_string($caption) && trim($caption) !== '' && ($end = strrpos($svg, '</svg>')) !== false) {
+            $lines = array_slice(explode("\n", wordwrap(trim(preg_replace('/\s+/u', ' ', $caption) ?? ''), self::CAPTION_CHARS, "\n", true)), 0, 2);
+            $svg = substr($svg, 0, $end).view('stream.rotation.partials.voice-caption', ['lines' => $lines, 'width' => self::CAPTION_WIDTH])->render().substr($svg, $end);
+        }
+
+        // The music on air in a fixed column on every slide (plan "Stream: feste Jetzt-läuft-Spalte rechts"): the
+        // artist, their avatar and the code to tip them, else the league; the live viewer count below. Last, so it
+        // covers x 1040..1280 of whatever the slide drew.
+        if ($view !== self::GAME_SCENE && ($end = strrpos($svg, '</svg>')) !== false) {
+            $np = $scene['now_playing'] ?? null;
+            $np = is_array($np) && is_string($np['artist'] ?? null) && is_string($np['qr'] ?? null) ? $np : null;
+            $viewers = $scene['viewers'] ?? null;
+            $voice = $scene['voice_on_air'] ?? null;
+            $column = view('stream.rotation.partials.now-playing-column', ['np' => $np, 'viewers' => is_int($viewers) ? $viewers : null, 'siteQr' => $this->siteQr(), 'voice' => is_bool($voice) ? $voice : null])->render();
+            $svg = substr($svg, 0, $end).$column.substr($svg, $end);
+        }
+
+        return $svg;
+    }
+
+    /** The game scene the stream falls back to when a rotation slide fails: a full frame of its own, without the column. */
+    public const GAME_SCENE = 'stream.scene';
+
+    /** Width of the commentary lower third: x 64 to 1016, before the now-playing column (RotationKit::CONTENT_RIGHT). */
+    public const CAPTION_WIDTH = 952;
+
+    /** Characters per line of the commentary lower third (Unbounded 800 at 24 px, about 14.6 px a character plus the spaces' slack, on 904 px of text; wordwrap counts bytes, so umlauts only shorten a line). */
+    public const CAPTION_CHARS = 56;
+
+    private ?string $siteQr = null;
+
+    /** The site's QR code (resources/stream/qr/site.svg) for the column without a card, '' when the file is missing. */
+    private function siteQr(): string
+    {
+        $path = resource_path('stream/qr/site.svg');
+
+        return $this->siteQr ??= is_file($path) ? (string) file_get_contents($path) : '';
     }
 
     /**
@@ -69,6 +122,14 @@ final class SceneRenderer
             return $this->lastPng;
         }
 
+        $hash = sha1($svg);
+
+        if (isset($this->pngs[$hash])) {
+            $this->lastSvg = $svg;
+
+            return $this->lastPng = $this->pngs[$hash];
+        }
+
         // A render takes 0.07-0.2 s; a hanging one must not hold the supervisor loop.
         $result = Process::timeout(max(1, (int) config('twentyone.stream.scene.render_timeout_seconds', 2)))
             ->env([...ChildEnvironment::withoutSecrets(), 'FONTCONFIG_FILE' => $this->fontconfig()])
@@ -80,6 +141,11 @@ final class SceneRenderer
         }
 
         $this->lastSvg = $svg;
+        $this->pngs[$hash] = $result->output();
+
+        if (count($this->pngs) > self::PNG_CACHE) {
+            unset($this->pngs[array_key_first($this->pngs)]);
+        }
 
         return $this->lastPng = $result->output();
     }

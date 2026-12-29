@@ -130,6 +130,10 @@ new #[Title('Nostr addresses')] #[Layout('layouts::app', ['section' => 'admin'])
 }; ?>
 
 <x-admin.page active="nip05" :title="__('Nostr addresses')" :lead="__('Names players claimed on :domain. Revoke one that impersonates someone or breaks the rules: it stops answering at once and stays held until you lift the hold below.', ['domain' => Nip05Names::domain()])" data-test="admin-nip05">
+    <x-slot:readout>
+        <span class="flex items-baseline gap-2"><span class="rv-m">{{ __('Names') }}</span><span class="rv-num text-base text-ink">{{ $this->total }}</span></span><span class="flex items-baseline gap-2"><span class="rv-m">{{ __('held') }}</span><span class="rv-num text-base {{ $this->holdsTotal > 0 ? 'text-btc-hi' : 'text-ink' }}" data-test="readout-value">{{ $this->holdsTotal }}</span></span>
+    </x-slot:readout>
+
     <x-admin.panel :title="__('Claimed names')" :meta="trans_choice(':count name|:count names', $this->total)" data-test="nip05-names">
         <label class="flex flex-col gap-1.5 lg:max-w-[420px]">
             <span class="text-[13px]">{{ __('Search a name') }}</span>
@@ -170,7 +174,7 @@ new #[Title('Nostr addresses')] #[Layout('layouts::app', ['section' => 'admin'])
                     <li wire:key="hold-{{ $hold->id }}" class="flex min-h-14 flex-wrap items-center gap-3 border-t border-hairline py-2 first:border-t-0" data-test="nip05-hold" data-reason="{{ $hold->reason }}">
                         <span class="flex min-w-0 grow flex-col">
                             <b class="font-mono text-[13px] [overflow-wrap:anywhere]">{{ $hold->name.'@'.Nip05Names::domain() }}</b>
-                            <span class="text-xs text-ink-2">{{ $hold->reason === Nip05Hold::REVOKED ? __('Revoked, held until lifted') : __('Given up, held until :date', ['date' => $hold->held_until?->translatedFormat('j M Y') ?? '']) }}</span>
+                            <span class="text-xs text-ink-2">{{ $hold->reason === Nip05Hold::REVOKED ? __('Revoked, held until lifted') : __('Given up, held until :date', ['date' => \App\Support\Formats::day($hold->held_until) ?? '']) }}</span>
                         </span>
                         <x-button variant="secondary" wire:click="lift({{ $hold->id }})" wire:confirm="{{ __('Lift the hold on :name?', ['name' => $hold->name]) }}" data-test="nip05-lift">{{ __('Lift') }}</x-button>
                     </li>

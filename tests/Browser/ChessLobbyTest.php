@@ -1,10 +1,14 @@
 <?php
 
+use App\Models\Admin;
 use App\Models\ChessGame;
 use App\Models\ChessQueueEntry;
+use App\Models\Clan;
 use App\Models\InviteLink;
 use App\Models\Tournament;
 use App\Models\User;
+use App\Support\Chess\ChessInvites;
+use App\Support\SeasonChain\TrustFacts;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Pest\Browser\Playwright\Page;
@@ -52,9 +56,9 @@ beforeEach(function () {
     });
 });
 
-/** Top of the fixed chrome at the bottom: the tab bar, and the dock's bar over it (below lg); else the window. */
+/** Top of the fixed chrome at the bottom: the tab bar, the dock's bar and the page's play bar over it (below lg); else the window. */
 const LOBBY_FLOOR = <<<'JS'
-    () => Math.round(Math.min(innerHeight, ...['[data-test=tab-bar]', '[data-test=dock-mobile-bar]']
+    () => Math.round(Math.min(innerHeight, ...['[data-test=tab-bar]', '[data-test=dock-mobile-bar]', '[data-test=game-play-bar]']
         .map((s) => document.querySelector(s)).filter((el) => el && el.checkVisibility()).map((el) => el.getBoundingClientRect().top)))
     JS;
 
@@ -144,11 +148,26 @@ test('every way to play is in the first viewport, and each tile does its job at 
         $page = lobbyPage($player, route('chess.lobby', absolute: false), $width, $height);
         BrowserWait::until($page, '() => document.querySelectorAll("[data-test=online-player]").length === 2', 10_000);
 
-        // The tile row and each tile: in the first viewport, above the chrome at the bottom.
-        lobbyAboveFloor($page, '[data-test=play-grid]', "grid {$width}");
-        foreach (['play-rapid', 'play-blitz', 'play-daily', 'play-challenge', 'play-invite', 'play-tournaments'] as $tile) {
+        // The tile row and each tile: in the first viewport, above the chrome at the bottom. On a phone the play bar
+        // (GamePhone.dc.html, plan "Canvas and live alignment", P4) holds Rapid and the chat in the first screen (R3:
+        // primary action and chat without scrolling) and the tiles start there; a tile below the bar is one scroll away
+        // and takes its tap once scrolled to.
+        if ($width < 1024) {
+            lobbyAboveFloor($page, '[data-test=play-rapid]', "play-rapid {$width}");
+            $bar = $page->evaluate(LOBBY_HIT, '[data-test=game-play-bar-play]');
+            expect($bar['hit'])->toBeTrue("play bar {$width}: covered by {$bar['over']}")
+                ->and($bar['bottom'])->toBeLessThanOrEqual($page->evaluate('() => Math.round(document.querySelector("[data-test=tab-bar]").getBoundingClientRect().top)'));
+        } else {
+            lobbyAboveFloor($page, '[data-test=play-grid]', "grid {$width}");
+        }
+        // Tournaments are the game bar's tab and the next tournament under the ladder (template T1), no longer a tile.
+        foreach (['play-rapid', 'play-blitz', 'play-daily', 'play-challenge', 'play-invite'] as $tile) {
+            if ($width < 1024) {
+                $page->evaluate("() => document.querySelector('[data-test={$tile}]').scrollIntoView({ block: 'center' })");
+            }
             lobbyAboveFloor($page, "[data-test={$tile}]", "{$tile} {$width}");
         }
+        $page->evaluate('() => scrollTo(0, 0)');
         // The Team match teaser (not playable yet) shows only in the wide grid: a fourth row of tiles pushed "Find opponent" under the tab bar.
         if ($width >= 1024) {
             lobbyAboveFloor($page, '[data-test=play-team]', "play-team {$width}");
@@ -212,13 +231,113 @@ test('every way to play is in the first viewport, and each tile does its job at 
         }
     }
 
-    // A guest: the same tiles, in their logged-out state, still in the first viewport.
+    // A guest: the same tiles, in their logged-out state; Rapid in the first viewport, the play bar's action above the
+    // tab bar (P4, as for the player above).
     $page = lobbyPage(null, route('chess.lobby', ['lang' => 'en'], false), 375, 667);
-    lobbyAboveFloor($page, '[data-test=play-grid]', 'guest grid 375');
+    lobbyAboveFloor($page, '[data-test=play-rapid]', 'guest rapid 375');
+    expect($page->evaluate(LOBBY_HIT, '[data-test=game-play-bar-play]')['hit'])->toBeTrue('guest play bar 375');
     ChessLobby::openBlitz($page);
     expect($page->evaluate('() => document.querySelector("[data-test=find-opponent-login]").getAttribute("href")'))->toEndWith('/login');
     lobbyShot($page, 'lobby-guest-375');
     lobbyClean($page, 'guest 375');
+});
+
+/** Every player Trusted (rank 100); the pair lists each other or not (RatedChessChallengeTest's facts, inlined). */
+function lobbyRatedFacts(bool $connected): TrustFacts
+{
+    return new class($connected) implements TrustFacts
+    {
+        public function __construct(private bool $connected) {}
+
+        public function available(): bool
+        {
+            return true;
+        }
+
+        public function at(array $players, array $gatekeepers): array
+        {
+            $facts = ['trust' => [], 'anchors' => [], 'assertions' => [], 'lists' => [], 'connected' => $this->connected, 'key' => str_repeat('7', 64)];
+
+            foreach (array_unique([...$players, ...$gatekeepers]) as $player) {
+                $facts['trust'][$player] = 100;
+                $facts['assertions'][$player] = hash('sha256', 'assertion '.$player);
+
+                if ($this->connected) {
+                    $facts['lists'][$player] = hash('sha256', 'list '.$player);
+                }
+            }
+
+            return $facts;
+        }
+    };
+}
+
+/** Nothing on the page spills out of its box, nothing scrolls sideways, the console and the network stay clean. */
+function lobbyRatedClean(Page $page, string $scope, string $label): void
+{
+    // A screen-reader-only label is a 1 px box on purpose (`sr-only` clips it), so its words "spill" by design.
+    $srOnly = $page->evaluate('([scope]) => [...document.querySelectorAll(scope + " .sr-only")].map((el) => el.textContent.trim().slice(0, 40))', [$scope]);
+    $spilled = array_values(array_filter($page->evaluate(BrowserConsole::SPILLED, [$scope]), fn (string $line): bool => ! in_array(preg_replace('/^-?\d+px: /', '', $line), $srOnly, true)));
+
+    expect($spilled)->toBe([], "{$label}: spilled")
+        ->and($page->evaluate(BrowserConsole::SQUEEZED, [$scope]))->toBe([], "{$label}: squeezed");
+    lobbyClean($page, $label);
+}
+
+test('the rated chess challenge (wizard link) at 390 and 1440 px in German: rated chosen for a mutual pair, "casual instead" for a pair that is not, and the lobby\'s rated invite cards', function () {
+    config(['esports.chess.rated_queue' => true]);
+    openSeason();
+    $me = User::factory()->withPubkey(str_repeat('c3', 32))->create(['name' => 'lena.k', 'locale' => 'de']);
+    $friend = User::factory()->withPubkey(str_repeat('d4', 32))->lookingToPlay()->create(['name' => 'pillpusher', 'locale' => 'de']);
+    Admin::query()->create(['pubkey' => $me->pubkey]);
+    Admin::query()->create(['pubkey' => $friend->pubkey]);
+    foreach ([$me, $friend] as $player) {
+        Clan::factory()->create(['owner_id' => $player->id]);
+    }
+    $url = route('chess.challenge', ['to' => $friend->npub, 'mode' => 'blitz', 'rated' => 1], absolute: false);
+
+    foreach ([[390, 844], [1440, 900]] as [$width, $height]) {
+        // A mutual Trusted pair: rated stays chosen, the line says the win can mine.
+        app()->instance(TrustFacts::class, lobbyRatedFacts(true));
+        $page = lobbyPage($me, $url, $width, $height);
+        expect($page->evaluate('() => document.querySelector("[data-test=type-rated]").getAttribute("aria-checked")'))->toBe('true')
+            ->and($page->evaluate('() => document.querySelector("[data-test=needs-mutual-casual]")'))->toBeNull();
+        lobbyShot($page, "challenge-rated-{$width}x{$height}-de");
+        lobbyRatedClean($page, '[data-test=chess-challenge]', "challenge rated {$width}");
+        // A roundtrip: casual and back to rated, inside "Change" (the confirmation card folds the game type there).
+        $page->locator('[data-test=challenge-change] > summary')->click();
+        $page->locator('[data-test=type-casual]')->click();
+        BrowserWait::until($page, '() => document.querySelector("[data-test=type-casual]").getAttribute("aria-checked") === "true"', 5_000);
+        $page->locator('[data-test=type-rated]')->click();
+        BrowserWait::until($page, '() => document.querySelector("[data-test=type-rated]").getAttribute("aria-checked") === "true"', 5_000);
+        lobbyRatedClean($page, '[data-test=chess-challenge]', "challenge rated roundtrip {$width}");
+
+        // Not on each other's lists: rated asked for in the link stays chosen and says why, "casual instead" switches.
+        app()->instance(TrustFacts::class, lobbyRatedFacts(false));
+        $page = lobbyPage($me, $url, $width, $height);
+        $casual = $page->evaluate('() => { const el = document.querySelector("[data-test=needs-mutual-casual]"); return el && el.checkVisibility() ? el.innerText.trim() : null; }');
+        expect($casual)->toBe('Stattdessen ungewertet herausfordern');
+        lobbyShot($page, "challenge-refused-{$width}x{$height}-de");
+        lobbyRatedClean($page, '[data-test=chess-challenge]', "challenge refused {$width}");
+        $page->locator('[data-test=needs-mutual-casual]')->click();
+        BrowserWait::until($page, '() => document.querySelector("[data-test=type-casual]").getAttribute("aria-checked") === "true" && document.querySelector("[data-test=needs-mutual-casual]") === null', 5_000);
+        lobbyRatedClean($page, '[data-test=chess-challenge]', "challenge casual instead {$width}");
+
+        // The invitee's lobby: a rated invite card, then the same card once the pair cannot play rated (reason, "accept casual").
+        app()->instance(TrustFacts::class, lobbyRatedFacts(true));
+        $invite = app(ChessInvites::class)->invite($me, $friend, 'blitz', rated: true);
+        $lobby = lobbyPage($friend, route('chess.lobby', absolute: false), $width, $height);
+        BrowserWait::until($lobby, '() => document.querySelector("[data-test=incoming-invite] [data-test=accept-invite]") !== null', 5_000);
+        lobbyShot($lobby, "lobby-invite-rated-{$width}x{$height}-de");
+        lobbyRatedClean($lobby, '[data-test=incoming-invite]', "lobby rated invite {$width}");
+        app()->instance(TrustFacts::class, lobbyRatedFacts(false));
+        $lobby = lobbyPage($friend, route('chess.lobby', absolute: false), $width, $height);
+        BrowserWait::until($lobby, '() => document.querySelector("[data-test=incoming-invite] [data-test=accept-invite-casual]") !== null', 5_000);
+        expect($lobby->evaluate('() => document.querySelector("[data-test=incoming-invite-refused]").checkVisibility()'))->toBeTrue();
+        lobbyShot($lobby, "lobby-invite-refused-{$width}x{$height}-de");
+        lobbyRatedClean($lobby, '[data-test=incoming-invite]', "lobby refused invite {$width}");
+        $invite->delete();
+    }
 });
 
 test('the lobby collector sees a thrown error and a missing asset (positive control)', function () {
@@ -232,6 +351,6 @@ test('the lobby collector sees a thrown error and a missing asset (positive cont
 
     // The cut-text probe sees a line that does not fit.
     expect($page->evaluate(LOBBY_CUT))->toBe([]);
-    $page->evaluate('() => { document.querySelector("[data-test=play-invite] .truncate").textContent = "a line far too long for any tile of the lobby"; }');
-    expect($page->evaluate(LOBBY_CUT))->toBe(['a line far too long for any tile of the lobby']);
+    $page->evaluate('() => { const el = document.querySelector("[data-test=play-invite] .gp-mode-l b"); el.classList.add("truncate"); el.textContent = "a line far too long for any tile of the lobby, longer than any row"; }');
+    expect($page->evaluate(LOBBY_CUT))->toBe(['a line far too long for any tile of the lobby, longer than any row']);
 });

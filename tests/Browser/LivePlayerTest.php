@@ -2,6 +2,7 @@
 
 use App\Models\ChessGame;
 use App\Models\User;
+use App\Support\Board\BoardGameService;
 use App\Support\TwentyOne\LiveStatus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
@@ -10,6 +11,7 @@ use Pest\Browser\Execution;
 use Pest\Browser\Playwright\Client;
 use Pest\Browser\Playwright\Page;
 use Pest\Browser\Support\ComputeUrl;
+use Tests\Support\BlockliOn;
 use Tests\Support\BrowserWait;
 use Tests\Support\LiveStreamFixture;
 
@@ -320,6 +322,7 @@ test('tab, mini player and badge share the screen with the header, the match doc
     ChessGame::factory()->daily()->create(['white_id' => $player->id]);
 
     $page = livePage($width, $player, '/clans');
+    // The floating dock is back (user, 2026-10-14): wait for its bar, the player lifts itself above it.
     BrowserWait::until($page, '() => [...document.querySelectorAll("[data-live-floor]")].some((el) => el.checkVisibility())', 10_000);
     // A toast lives 8 s, the video start below can take up to 20 s under load: each measurement gets a fresh one,
     // sent once the previous toast is gone (one toast on screen, as measured), and waited for until it shows.
@@ -335,7 +338,13 @@ test('tab, mini player and badge share the screen with the header, the match doc
     $tab = $page->evaluate(LIVE_LAYOUT);
     liveShot($page, 'badge-and-tab-with-dock-'.$width);
 
-    livePlay($page);
+    if ($width < 1024) {
+        // The folded tab is aside on a phone with the dock (above): open the player as the tab would.
+        $page->evaluate('() => Alpine.$data(document.querySelector("[data-test=live-player]")).open()');
+        BrowserWait::until($page, '() => { const v = document.querySelector("[data-test=live-mini-video]"); return !!v && !v.paused && v.currentTime > 1.5; }', 20_000);
+    } else {
+        livePlay($page);
+    }
     $freshToast();
     $open = $page->evaluate(LIVE_LAYOUT);
     liveShot($page, 'player-open-with-dock-'.$width);
@@ -345,7 +354,13 @@ test('tab, mini player and badge share the screen with the header, the match doc
     // Phones: the tab bar and the dock above it are both on screen, the player above both; the badge is in More.
     $expected = $width < 1024 ? ['player', 'header', 'toast0', 'dock-mobile-bar', 'tab-bar'] : ['player', 'header', 'toast0', 'match-dock'];
 
-    foreach (['tab' => $tab, 'open' => $open] as $state => $layout) {
+    // Phones, folded: the dock owns the one floor row above the tab bar, so the tab steps aside instead of stacking over
+    // the page; the header's LIVE badge still leads to the stream (plan "Canvas and live alignment", P1, B1/G2).
+    if ($width < 1024) {
+        expect(array_key_exists('player', $tab['rects']))->toBeFalse('tab at '.$width.': '.json_encode($tab));
+    }
+
+    foreach (($width < 1024 ? ['open' => $open] : ['tab' => $tab, 'open' => $open]) as $state => $layout) {
         $dump = "{$state} at {$width}: ".json_encode($layout);
         expect(array_diff($expected, array_keys($layout['rects'])))->toBe([], $dump)
             ->and($layout['overlaps'])->toBe([], $dump)
@@ -394,8 +409,8 @@ test('on air, the badge fits the shell at 320 to 1440 px in English and German, 
                         const chips = document.getElementById('game-chips');
                         const c = chips && chips.checkVisibility() ? chips.getBoundingClientRect() : null;
                         // The search button of row 1 (the field moved to the search row, plan "Mempool-Streifen", P4).
-                        const search = document.querySelector('[data-test=mobile-search-toggle]');
-                        const s = search && search.checkVisibility() ? search.getBoundingClientRect() : null;
+                        const search = [...document.querySelectorAll('[data-test=mobile-search-toggle], [data-test=search-inline]')].find((el) => el.checkVisibility());
+                        const s = search ? search.getBoundingClientRect() : null;
                         return { rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], inRow: r.left >= row.left && r.right <= row.right + 0.5 && r.top >= row.top && r.bottom <= row.bottom + 0.5,
                             clearOfChips: !c || r.left >= c.right - 0.5, clearOfSearch: !s || r.right <= s.left + 0.5, chipsWidth: c ? Math.round(c.width) : null };
                     }
@@ -405,8 +420,8 @@ test('on air, the badge fits the shell at 320 to 1440 px in English and German, 
                 $more = $page->evaluate('() => !!document.querySelector("#more-sheet [data-test=mobile-live-on-air]")');
 
                 if ($width < 768) {
-                    // Phones: no room in the top bar (the game chips); the badge's dot is in More.
-                    if ($badge !== null || ! $more) {
+                    // Phones: "LIVE 2" next to the logo (Header.dc.html "Handy"), and the dot in More too.
+                    if ($badge === null || ! $badge['inRow'] || ! $badge['clearOfSearch'] || $badge['rect'][3] < 44 || ! $more) {
                         $failures[] = "{$role} {$locale} @{$width}: badge ".json_encode($badge).', in More: '.json_encode($more);
                     }
                 } elseif ($badge === null || ! $badge['inRow'] || ! $badge['clearOfChips'] || ! $badge['clearOfSearch'] || $badge['rect'][3] < 44) {
@@ -609,3 +624,66 @@ test('autoplay refused with hls.js (Firefox, LibreWolf): the play button shows a
     BrowserWait::until($page, '() => { const v = document.querySelector("[data-test=live-stage-video]"); return !v.paused && v.currentTime > 0.5 && !document.querySelector("[data-test=live-stage-status]").checkVisibility(); }', 20_000);
     expect(liveErrors($page))->toBe([]);
 });
+
+test('the folded tab stands aside while a game board lies where it would stand, and comes back once the board scrolled away', function (int $width, int $height) {
+    // DerCaddy, 2026-10-14: on a laptop at 150 % the board reaches down to the window's bottom and the tab stood over its lower
+    // left corner, taking the squares' clicks; on a phone the tab stands above the bars, where a board fitted to the first screen ends.
+    BlockliOn::play();
+    [$anna, $bert] = User::factory()->count(2)->create();
+    $game = app(BoardGameService::class)->start('blockli', $anna, $bert);
+
+    $page = visit(route('testing.login', ['user' => $anna, 'to' => '/robots.txt']))->page();
+    $page->context()->addInitScript(LIVE_COLLECTOR);
+    $page->setViewportSize($width, $height);
+    liveGoto($page, route('board.show', $game, false));
+    BrowserWait::until($page, '() => !!Alpine.$data(document.querySelector("[data-test=board-game]"))?.canMove', 10_000);
+    Execution::instance()->wait(1.2);
+
+    $where = <<<'JS'
+        () => {
+            const box = (sel) => { const el = document.querySelector(sel); if (!el || !el.checkVisibility()) return null; const r = el.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) }; };
+            const board = box('[data-test=board]'), tab = box('[data-test=live-tab]'), mini = box('[data-test=live-mini]');
+            const meets = (a) => !!a && !!board && a.l < board.r && a.r > board.l && a.t < board.b && a.b > board.t;
+            return { board, tab, mini, tabOver: meets(tab) };
+        }
+        JS;
+
+    // At the top of the page the board lies where the tab would stand: the tab is aside.
+    $load = $page->evaluate($where);
+
+    // A phone: the board page's own bottom bar owns the one floor row above the tab bar, so the folded tab stays aside on
+    // the whole page (plan "Canvas and live alignment", P1: on game pages the live card moves out of the way; the header's
+    // LIVE badge leads to the stream).
+    if ($width < 1024) {
+        $page->evaluate('() => window.scrollTo(0, document.documentElement.scrollHeight)');
+        Execution::instance()->wait(0.4);
+        expect($load['tab'])->toBeNull()
+            ->and($page->evaluate($where)['tab'])->toBeNull()
+            ->and(liveErrors($page))->toBe([]);
+
+        return;
+    }
+    // At the end of the page the board is away from the corner: the tab is back at once (it measures on scroll).
+    $page->evaluate('() => window.scrollTo(0, document.documentElement.scrollHeight)');
+    Execution::instance()->wait(0.4);
+    $end = $page->evaluate($where);
+    // Opened there and scrolled back to the board, the player stays where the viewer opened it; folded, it stands aside again.
+    $page->locator('[data-test=live-tab]')->click();
+    $page->evaluate('() => window.scrollTo(0, 0)');
+    Execution::instance()->wait(0.4);
+    $open = $page->evaluate($where);
+    $page->locator('[data-test=live-minimise]')->click();
+    Execution::instance()->wait(0.4);
+    $folded = $page->evaluate($where);
+    fwrite(STDERR, "\n[live board {$width}x{$height}] ".json_encode(compact('load', 'end', 'open', 'folded'))."\n");
+
+    expect($load['tab'])->toBeNull()
+        ->and($end['tab'])->not->toBeNull()
+        ->and($end['tabOver'])->toBeFalse()
+        ->and($open['mini'])->not->toBeNull()
+        ->and($folded['tab'])->toBeNull()
+        ->and(liveErrors($page))->toBe([]);
+})->with([
+    'DerCaddy\'s laptop at 150 %' => [1250, 555],
+    'a phone' => [375, 667],
+]);

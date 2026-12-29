@@ -22,17 +22,18 @@ use App\Support\SeasonChain\SeasonChains;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
+use Tests\Support\SeriesChain;
 
 test('before Block 0 /mining shows the rest state with the countdown and the Pre-Season draft', function () {
     $this->freezeTime();
     planBlock0(now()->addDay()->toIso8601String());
 
-    $this->get(route('mining'))
+    $this->get(route('mining.chain'))
         ->assertOk()
         ->assertSee('data-state="pre-launch"', false)
         ->assertSee('The chain starts at Block 0')
         ->assertSee('(in 1 d 00:00:00)')
-        ->assertSee("2\u{00A0}100\u{00A0}000", false)
+        ->assertSee('2,100,000', false)
         ->assertSee('Rules of the Pre-Season draft')
         ->assertSee('the most it pays out, after the season')
         ->assertDontSee('fixed at Block 0')
@@ -40,22 +41,22 @@ test('before Block 0 /mining shows the rest state with the countdown and the Pre
 });
 
 test('before the board saved a chain draft /mining announces no supply, as home and /rules', function () {
-    $this->get(route('mining'))
+    $this->get(route('mining.chain'))
         ->assertOk()
         ->assertSee('data-state="pre-launch"', false)
         ->assertSee('not announced yet')
-        ->assertDontSee("2\u{00A0}100\u{00A0}000", false);
+        ->assertDontSee('2,100,000', false);
 
     saveChainDraft(['supply' => 1_234_567]);
 
-    $this->get(route('mining'))->assertOk()->assertSee("1\u{00A0}234\u{00A0}567", false)->assertDontSee('not announced yet');
+    $this->get(route('mining.chain'))->assertOk()->assertSee('1,234,567', false)->assertDontSee('not announced yet');
 });
 
-test('/mining is the Season page: title, share title and heading say Season, like the navigation', function () {
-    $this->get(route('mining'))
+test('/mining/chain is the season chain: title and share title say Season chain, the heading says Season, like the navigation', function () {
+    $this->get(route('mining.chain'))
         ->assertOk()
-        ->assertSee('<title>Season – TWENTY ONE esports</title>', false)
-        ->assertSee('<meta property="og:title" content="Season', false)
+        ->assertSee('<title>Season chain – TWENTY ONE esports</title>', false)
+        ->assertSee('<meta property="og:title" content="Season chain', false)
         ->assertSeeInOrder(['<h1', 'Season</h1>'], false)
         ->assertDontSee('>Mining</h1>', false);
 });
@@ -77,10 +78,10 @@ test('in a live season /mining shows mined sats, the blocks with their miners an
     $this->travel(1)->minutes();
     app(SeasonChains::class)->changeParameters($admin, ['daily' => ['chess' => 4]], 'Long blitz evenings.', CarbonImmutable::now());
 
-    $this->get(route('mining'))
+    $this->get(route('mining.chain'))
         ->assertOk()
         ->assertSee('data-state="live"', false)
-        ->assertSeeInOrder(['Mined', "20\u{00A0}000"], false)
+        ->assertSeeInOrder(['Mined', '20,000'], false)
         ->assertSee('#412')
         ->assertSee('satsjaeger')
         ->assertSee('Long blitz evenings.')
@@ -93,13 +94,16 @@ test('while rated chess is off, /mining and AdminSeason show no chess reward as 
     config(['esports.board' => [NostrKeys::hexToNpub($board->pubkey)]]);
     // Casual chess wins of the last weeks must not forecast chess blocks while chess cannot mine.
     ChessGame::factory()->count(3)->finished('1-0')->create(['updated_at' => now()->subHour()]);
+    // A draft in which a game other than chess mines, as before 2026-11-18: its reward stays achievable.
+    SeriesChain::asDefaults();
 
-    $this->get(route('mining'))
+    $this->get(route('mining.chain'))
         ->assertOk()
         ->assertSee('data-test="rated-chess-not-open"', false)
         ->assertSee('data-test="reward-not-open"', false)
-        ->assertDontSee('Chess blitz win pays')
-        ->assertSee('Rocket League 1v1 win pays');
+        // Season.dc.html: "RL 1v1 zahlt", the registry's short name and the mode.
+        ->assertDontSee('Chess blitz pays')
+        ->assertSee('RL 1v1 pays');
     $this->actingAs($board)->get(route('admin.season'))
         ->assertOk()
         ->assertSee('data-test="rated-chess-not-open"', false)
@@ -107,11 +111,11 @@ test('while rated chess is off, /mining and AdminSeason show no chess reward as 
 
     config(['esports.chess.rated_queue' => true]);
 
-    $this->get(route('mining'))
+    $this->get(route('mining.chain'))
         ->assertOk()
         ->assertDontSee('data-test="rated-chess-not-open"', false)
         ->assertDontSee('data-test="reward-not-open"', false)
-        ->assertSee('Chess blitz win pays');
+        ->assertSee('Chess blitz pays');
     $this->actingAs($board)->get(route('admin.season'))
         ->assertOk()
         ->assertDontSee('data-test="rated-chess-not-open"', false)
@@ -122,12 +126,12 @@ test('both chain pages survive a Livewire roundtrip, before Block 0 and live', f
     $board = User::factory()->create();
     config(['esports.board' => [NostrKeys::hexToNpub($board->pubkey)]]);
 
-    Livewire::test('pages::mining')->call('$refresh')->assertOk();
+    Livewire::test('pages::mining.chain')->call('$refresh')->assertOk();
     Livewire::actingAs($board)->test('pages::admin.season')->call('$refresh')->assertOk();
 
     openSeason();
 
-    Livewire::test('pages::mining')->call('$refresh')->assertOk()->assertSee('data-state="live"', false);
+    Livewire::test('pages::mining.chain')->call('$refresh')->assertOk()->assertSee('data-state="live"', false);
     Livewire::actingAs($board)->test('pages::admin.season')->call('$refresh')->assertOk()->assertSee('Change the chain rules');
 });
 
@@ -156,7 +160,7 @@ function reserveZap(int $sats, ?User $payer, string $hash): void
 test('before Block 0 the Season page shows the reserve, but no supply chart, payouts or review', function () {
     reserveZap(2_100, null, 'pre');
 
-    $this->get(route('mining'))
+    $this->get(route('mining.chain'))
         ->assertOk()
         ->assertSee('data-state="pre-launch"', false)
         ->assertSee('data-test="mining-reserve"', false)
@@ -176,17 +180,19 @@ test('in a live season the supply chart plots the mined sats per day with the fo
     minedBlock($season, 2, $miner, CarbonImmutable::now()->subDays(2)->addMinute());
     minedBlock($season, 3, $miner, CarbonImmutable::now()->subDay());
 
-    $this->get(route('mining'))
+    $this->get(route('mining.chain'))
         ->assertOk()
         ->assertSee('data-state="live"', false)
         ->assertSee('data-test="supply-chart"', false)
         ->assertSee('Forecast from the last 4 weeks')
         // Two days with blocks: 2 blocks for 40 000, then 1 more for a total of 60 000.
-        ->assertSeeInOrder(['data-test="supply-table"', '>2</td>', "40\u{00A0}000", "40\u{00A0}000", '>1</td>', "20\u{00A0}000", "60\u{00A0}000", 'forecast</span>'], false)
-        ->assertSee('Era 2')
+        ->assertSeeInOrder(['data-test="supply-table"', '>2</td>', '40,000', '40,000', '>1</td>', '20,000', '60,000', 'forecast</span>'], false)
+        // Live (plan "mining-page-clarity" P3): the eras sit in a closed table, the bar chart of the halvings is gone.
+        ->assertSeeInOrder(['data-test="mining-eras"', 'Show all eras', 'data-test="mining-eras-scroll"'], false)
+        ->assertDontSee('Advanced statistics')
         ->assertSee('data-test="mining-payouts"', false)
         ->assertSee('the sats wait 90 days for a claim, then go to the reserve')
-        ->assertSee("60\u{00A0}000 sats, 1 player", false)
+        ->assertSee('60,000 sats, 1 player', false)
         ->assertSeeInOrder(['data-test="mining-review"', 'opens '], false)
         ->assertSee('Unmined rest at the season end, at the current rate');
 });
@@ -199,12 +205,12 @@ test('the reserve lists each settled zap with its payer, never a total, so no ba
     (new IncomingPayment)->forceFill(['pot' => IncomingPayment::RESERVE, 'source' => 'zap', 'amount_sats' => 50_000, 'bolt11' => 'lnbc1',
         'payment_hash' => hash('sha256', 'open'), 'status' => IncomingPaymentStatus::Pending, 'expires_at' => now()->addHour()])->save();
 
-    $this->get(route('mining'))
+    $this->get(route('mining.chain'))
         ->assertOk()
         ->assertSee('2 zaps')
-        ->assertSeeInOrder(['data-test="reserve-zaps"', 'anonymous', "2\u{00A0}000", 'poolfan', "1\u{00A0}000"], false)
-        ->assertDontSee("3\u{00A0}000", false)
-        ->assertDontSee("50\u{00A0}000", false);
+        ->assertSeeInOrder(['data-test="reserve-zaps"', 'anonymous', '2,000', 'poolfan', '1,000'], false)
+        ->assertDontSee('3,000', false)
+        ->assertDontSee('50,000', false);
 });
 
 test('the reserve card shows a QR code to zap the league reserve, never its address as text, and nothing without one', function (string $state) {
@@ -213,12 +219,12 @@ test('the reserve card shows a QR code to zap the league reserve, never its addr
     }
 
     // Without the league's LNURL endpoint (no receiving wallet) there is nothing to zap.
-    $this->get(route('mining'))->assertOk()->assertSee('data-test="mining-reserve"', false)->assertDontSee('data-test="reserve-zap-qr"', false);
+    $this->get(route('mining.chain'))->assertOk()->assertSee('data-test="mining-reserve"', false)->assertDontSee('data-test="reserve-zap-qr"', false);
 
     fakeWallet();
     $qr = QrCode::svg('lightning:'.PoolInvoices::lnurl(), label: __('QR code to zap the league reserve'));
 
-    $html = $this->get(route('mining'))->assertOk()->getContent();
+    $html = $this->get(route('mining.chain'))->assertOk()->getContent();
 
     expect($html)->toContain('data-test="reserve-zap-qr"')
         ->and($html)->toContain($qr)
@@ -232,7 +238,7 @@ test('between seasons the page shows the ended season as it closed: no forecast,
     $season = openSeason(['subsidy' => 20_000, 'genesis_at' => now()->subDays(30)->startOfSecond(), 'ends_at' => now()->subHour()->startOfSecond()]);
     minedBlock($season, 1, User::factory()->create(['name' => 'lena.k']), CarbonImmutable::now()->subDays(10));
 
-    $this->get(route('mining'))
+    $this->get(route('mining.chain'))
         ->assertOk()
         ->assertSee('data-state="between"', false)
         ->assertSee('The chain rests between seasons')
@@ -240,7 +246,7 @@ test('between seasons the page shows the ended season as it closed: no forecast,
         ->assertDontSee('Pre-Season draft')
         ->assertSee('data-test="supply-chart"', false)
         ->assertDontSee('Forecast from the last 4 weeks')
-        ->assertSeeInOrder(['Not mined', "2\u{00A0}080\u{00A0}000", 'goes to the league reserve'], false)
+        ->assertSeeInOrder(['Not mined', '2,080,000', 'goes to the league reserve'], false)
         ->assertSee('lena.k')
         ->assertSee('Rules at the season end')
         ->assertSeeInOrder(['data-test="mining-review"', 'mining stopped'], false)
@@ -265,13 +271,14 @@ test('the supply chart has one point per day with blocks, ends at the mined figu
         ->and($curve['days'][1]['total'])->toBe($chain->mined())
         ->and($chain->mined())->toBeGreaterThan(0)
         ->and($curve['forecast'])->toBe(100_000)
-        ->and(array_column($curve['halvings'], 'era'))->toBe([2, 3, 4, 5, 6]);
+        // No halving has a date (`season-chain-v2`): the chart draws no era hairlines.
+        ->and($curve['halvings'])->toBe([]);
 });
 
 test('the Season page survives a Livewire roundtrip between seasons too', function () {
     openSeason(['genesis_at' => now()->subDays(30)->startOfSecond(), 'ends_at' => now()->subHour()->startOfSecond()]);
 
-    Livewire::test('pages::mining')->call('$refresh')->assertOk()->assertSee('data-state="between"', false);
+    Livewire::test('pages::mining.chain')->call('$refresh')->assertOk()->assertSee('data-state="between"', false);
 });
 
 test('the supply table of an ended season without blocks does not promise a first block', function () {

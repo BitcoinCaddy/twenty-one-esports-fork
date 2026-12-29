@@ -20,9 +20,11 @@ use App\Models\User;
 use App\Support\Chess\ChessGameService;
 use App\Support\Chess\ChessQueue;
 use App\Support\Chess\ChessRuleViolation;
+use App\Support\Chess\RatedChess;
 use App\Support\Rating\Ratings;
 use App\Support\SeasonChain\NoTrustFacts;
 use App\Support\SeasonChain\TrustFacts;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 
@@ -264,7 +266,10 @@ test('the end-of-game panel says what a rated game mined: a block, or no block w
     $long = playTwentyMoves($queue->join($b, 'blitz', rated: true));
     $service->resign($long->refresh(), $long->black);
 
-    expect($mining($long))->toBe(['status' => 'block', 'text' => 'mined block 1, '.SeasonAttestation::query()->sole()->reward_per_player.' sats per winner, pending season review']);
+    // The full row and the short line of the result card name the block and its sats, both grouped by thousands; the short line says they are paid out after the season review.
+    expect(SeasonAttestation::query()->sole()->reward_per_player)->toBe(2100)
+        ->and($mining($long))->toBe(['status' => 'block', 'text' => 'mined block 1, 2,100 sats per winner, pending season review',
+            'title' => 'Block 1 is mined', 'detail' => '2,100 sats for the winner, paid out after the season review']);
 
     // Resigned after one move: no block, rule 2.
     [$c, $d] = [clanPlayer(), clanPlayer()];
@@ -273,18 +278,19 @@ test('the end-of-game panel says what a rated game mined: a block, or no block w
     $service->move($short, $short->white, 'e2e4');
     $service->resign($short->refresh(), $short->black);
 
-    expect($mining($short))->toBe(['status' => 'none', 'text' => 'no block: rule 2, too short to count as a real game']);
+    expect($mining($short))->toBe(['status' => 'none', 'text' => 'no block: rule 2, too short to count as a real game', 'title' => 'No block', 'detail' => 'too few moves']);
 
     // Rated and finished, but no attestation yet: pending. A casual game has no mining line.
     $pending = ChessGame::factory()->rated()->finished()->create();
     $casual = ChessGame::factory()->finished()->create();
 
-    expect($mining($pending))->toBe(['status' => 'pending', 'text' => 'pending: the league attests the result'])
+    expect($mining($pending))->toBe(['status' => 'pending', 'text' => 'pending: the league attests the result', 'title' => 'Block pending', 'detail' => 'the league attests the result'])
         ->and($mining($casual))->toBeNull();
 
-    // The live page's end-of-game panel shows that line in the Hashrate row instead of the casual text.
+    // The live page's end-of-game panel shows the short line in the result card and the full one in the block row instead of the casual text.
     $live = ChessGame::factory()->rated()->create();
-    $this->actingAs($live->white)->get(route('games.show', $live))->assertOk()->assertSee('data-test="game-over-mining"', false)->assertSee('state.mining ? state.mining.text', false);
+    $this->actingAs($live->white)->get(route('games.show', $live))->assertOk()->assertSee('data-test="game-over-mining"', false)->assertSee('state.mining ? state.mining.text', false)
+        ->assertSee('data-test="game-over-block"', false)->assertDontSee('Hashrate');
 });
 
 test('P7e DoD gate: the finished game page, opened later, says what a rated game mined, not "casual games do not count"', function () {
@@ -301,6 +307,8 @@ test('P7e DoD gate: the finished game page, opened later, says what a rated game
     expect(SeasonAttestation::query()->sole()->height)->toBe(1);
     $this->actingAs($long->white)->get(route('games.show', $long))->assertOk()
         ->assertSee('mined block 1,')
+        // The banner of the result card: the block and its sats, paid out after the season review.
+        ->assertSeeInOrder(['data-test="done-block" data-status="block"', 'Block 1 is mined', '2,100 sats for the winner, paid out after the season review'], false)
         ->assertDontSee('casual games do not count');
     $this->get(route('games.show', $long))->assertOk()->assertSee('mined block 1,')->assertDontSee('casual games do not count')
         ->assertSee('Rated · Blitz 5+3')->assertDontSee('Casual · Blitz 5+3');
@@ -314,6 +322,7 @@ test('P7e DoD gate: the finished game page, opened later, says what a rated game
 
     $this->get(route('games.show', $short))->assertOk()
         ->assertSee('no block: rule 2, too short to count as a real game')
+        ->assertSeeInOrder(['data-test="done-block" data-status="none"', 'No block', 'too few moves'], false)
         ->assertDontSee('casual games do not count');
 
     // Pending: rated and finished, not attested yet. A casual game keeps its line.
@@ -321,5 +330,61 @@ test('P7e DoD gate: the finished game page, opened later, says what a rated game
         ->assertSee('pending: the league attests the result')
         ->assertDontSee('casual games do not count');
     $this->get(route('games.show', ChessGame::factory()->finished()->create()))->assertOk()
-        ->assertSee('casual games do not count')->assertSee('Casual · Blitz 5+3');
+        ->assertSee('casual games do not count')->assertSee('Casual · Blitz 5+3')->assertDontSee('data-test="done-block"', false);
+});
+
+test('a running game says under Season block what it is: a rated one that rated wins mine a block, a casual one that it does not count', function () {
+    $row = fn (string $value): string => '<span class="text-ink-2">Season block</span><span>'.$value.'</span>';
+
+    $this->get(route('games.show', ChessGame::factory()->rated()->create()))->assertOk()
+        ->assertSee($row('Rated wins mine a block of the season chain'), false)
+        ->assertDontSee($row('casual games do not count'), false);
+
+    $this->get(route('games.show', ChessGame::factory()->create()))->assertOk()
+        ->assertSee($row('casual games do not count'), false)
+        ->assertDontSee('Rated wins mine a block of the season chain');
+});
+
+test('the lobby rewards follow the rated switch: with rated chess off no mode shows a reward, although the season is live', function () {
+    expect(RatedChess::rewardsNow())->toBe(['rapid' => 3150, 'blitz' => 2100, 'correspondence' => 4200]);
+
+    config(['esports.chess.rated_queue' => false]);
+
+    expect(RatedChess::rewardsNow())->toBe([]);
+});
+
+test('two rated games reach for the last sats of the chess pot: the first one attested mines them, the second mines nothing', function () {
+    app()->instance(TrustFacts::class, chessFacts());
+    // Chess alone, a pot of 4 200 in one era that ends at 2 100 mined: room for exactly one blitz block of 2 100.
+    $this->season->update(['supply' => 4_200, 'subsidy' => 2_100, 'eras' => 1, 'parameters' => [...$this->season->parameters, 'shares' => ['chess' => 100]]]);
+    $queue = app(ChessQueue::class);
+    $games = [];
+
+    // Both games are running before either ends: neither knew of the other's block when it started.
+    foreach (range(1, 2) as $ignored) {
+        $queue->join(clanPlayer(), 'blitz', rated: true);
+        $games[] = playTwentyMoves($queue->join(clanPlayer(), 'blitz', rated: true));
+    }
+
+    // Every read and write of the chain happens inside a transaction, and the season row is asked for first.
+    $order = [];
+    DB::listen(function ($query) use (&$order) {
+        if (preg_match('/^(select|insert|update).*?"(seasons|season_attestations)"/', $query->sql, $match) === 1) {
+            $order[] = [$match[2], DB::transactionLevel() > 0];
+        }
+    });
+
+    foreach ($games as $game) {
+        app(ChessGameService::class)->resign($game->refresh(), $game->black);
+    }
+
+    $rows = SeasonAttestation::query()->orderBy('id')->get();
+    $tables = array_column($order, 0);
+
+    expect($rows->map->only(['source_id', 'height', 'reason', 'era', 'reward_per_player', 'reward'])->all())->toBe([
+        ['source_id' => $games[0]->id, 'height' => 1, 'reason' => null, 'era' => 1, 'reward_per_player' => 2100, 'reward' => 2100],
+        ['source_id' => $games[1]->id, 'height' => null, 'reason' => 'key-closed', 'era' => 1, 'reward_per_player' => 0, 'reward' => 0],
+    ])
+        ->and($tables[0])->toBe('seasons')
+        ->and(array_filter($order, fn (array $query): bool => $query[0] === 'season_attestations' && ! $query[1]))->toBe([]);
 });

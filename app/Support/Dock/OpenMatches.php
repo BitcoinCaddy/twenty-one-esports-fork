@@ -65,11 +65,22 @@ use Illuminate\Support\Facades\Route;
  *
  * Order: live first (a check-in that is on this player counts as live), then
  * everything on this player by deadline, then what waits by deadline. One
- * query per kind, each capped at KIND_LIMIT rows.
+ * query per kind, each capped at KIND_LIMIT rows (running games: GAME_LIMIT, the player's move first).
  */
 final class OpenMatches
 {
+    /** German state labels' first words that are lowercase inside a sentence (midSentence()). */
+    private const array GERMAN_LOWER_STARTS = ['Dein', 'Deine', 'Du', 'Andere', 'Startet', 'Beginnt', 'Live', 'Antworten', 'Wartet', 'Bereit', 'Jetzt', 'Eingecheckt', 'Läuft'];
+
     public const KIND_LIMIT = 20;
+
+    /**
+     * Running games of one player (chess and board games) the dock reads. A tournament puts a lot of them on one
+     * player at once (a Blockli group starts every round together), so this is far above KIND_LIMIT, and the games
+     * on the player come first: a cap by newest id alone dropped older correspondence games where it was the
+     * player's move behind a tournament's waiting ones (2026-11-26: "21 wartet", my other games missing).
+     */
+    public const GAME_LIMIT = 100;
 
     /** Scheduled series join the dock this long before their start. */
     public const STARTS_SOON_MS = 3_600_000;
@@ -247,7 +258,7 @@ final class OpenMatches
             state: $state,
             trailing: $trailing,
             line: $line,
-            sentence: self::text('Series :number against :name, :state', ['number' => $match->label(), 'name' => $match->sideName($other), 'state' => mb_strtolower($state)]),
+            sentence: self::text('Series :number against :name, :state', ['number' => $match->label(), 'name' => $match->sideName($other), 'state' => self::midSentence($state)]),
             action: $action,
             deadlineMs: $deadline,
             tick: $tick,
@@ -269,6 +280,22 @@ final class OpenMatches
     }
 
     /**
+     * A state label inside a sentence ("Fern-Blockli, dein Zug"). English lowers its first letter; German only when
+     * the first word is no noun: a noun keeps its capital (DerCaddy 2026-10-31: "Fern-Blockli, gegner am Zug"). The
+     * German states that start with a pronoun, verb or adjective are listed; any other first word stays as it is.
+     */
+    private static function midSentence(string $state): string
+    {
+        if (! str_starts_with(app()->getLocale(), 'de')) {
+            return mb_lcfirst($state);
+        }
+
+        $first = strtok($state, ' ');
+
+        return in_array($first, self::GERMAN_LOWER_STARTS, true) ? mb_lcfirst($state) : $state;
+    }
+
+    /**
      * @return list<DockItem>
      */
     private function games(User $user, ?int $exclude, int $nowMs): array
@@ -278,8 +305,9 @@ final class OpenMatches
             ->where('status', ChessGameStatus::Active)
             ->when($exclude !== null, fn ($query) => $query->whereKeyNot($exclude))
             ->with(['white', 'black'])
+            ->orderByRaw("CASE WHEN (white_id = ? AND fen LIKE '% w %') OR (black_id = ? AND fen LIKE '% b %') THEN 0 ELSE 1 END", [$user->id, $user->id])
             ->latest('id')
-            ->limit(self::KIND_LIMIT)
+            ->limit(self::GAME_LIMIT)
             ->get();
 
         return array_values($games->map(fn (ChessGame $game) => $game->isCorrespondence() ? $this->daily($game, $user, $nowMs) : $this->blitz($game, $user, $nowMs))->all());
@@ -317,8 +345,8 @@ final class OpenMatches
             title: ChessModes::short($game->mode),
             state: $state,
             trailing: self::format($left, 'clock'),
-            line: __(':mode :number, :state', ['mode' => ChessModes::short($game->mode), 'number' => $game->number(), 'state' => mb_strtolower($state)]),
-            sentence: __(':mode :number against :name, :state, :left on your clock', ['mode' => ChessModes::short($game->mode), 'number' => $game->number(), 'name' => $name, 'state' => mb_strtolower($state), 'left' => self::format($left, 'clock')]),
+            line: __(':mode :number, :state', ['mode' => ChessModes::short($game->mode), 'number' => $game->number(), 'state' => self::midSentence($state)]),
+            sentence: __(':mode :number against :name, :state, :left on your clock', ['mode' => ChessModes::short($game->mode), 'number' => $game->number(), 'name' => $name, 'state' => self::midSentence($state), 'left' => self::format($left, 'clock')]),
             action: $mine ? self::text('Play') : null,
             deadlineMs: $endsAt ?? $nowMs + $myMs,
             tick: $endsAt === null ? null : ['endsAt' => $endsAt, 'format' => 'clock', 'total' => max(1, $game->initial_ms), 'redUnder' => self::BLITZ_RED_MS],
@@ -401,7 +429,11 @@ final class OpenMatches
 
         $games = BoardGame::query()->playedBy($user)->where('status', BoardGameStatus::Active)
             ->when($exclude !== null, fn ($query) => $query->whereKeyNot($exclude))
-            ->with(['white', 'black'])->latest('id')->limit(self::KIND_LIMIT)->get();
+            ->with(['white', 'black', 'seriesMatch:id,number'])
+            ->orderByRaw("CASE WHEN (white_id = ? AND turn = 'w') OR (black_id = ? AND turn = 'b') THEN 0 ELSE 1 END", [$user->id, $user->id])
+            ->latest('id')
+            ->limit(self::GAME_LIMIT)
+            ->get();
 
         return array_values($games->map(function (BoardGame $game) use ($user, $nowMs): DockItem {
             if ($game->isCorrespondence()) {
@@ -431,13 +463,14 @@ final class OpenMatches
                 name: $name,
                 face: $opponent,
                 tag: null,
-                number: '',
+                // A team match board carries its challenge's number and board, as a chess one (`#412/2`, NIP rev. 9.25).
+                number: $game->series_match_id !== null ? $game->number() : '',
                 href: route('board.show', $game),
                 title: $title,
                 state: $state,
                 trailing: self::format($left, 'clock'),
-                line: __(':game, :state', ['game' => $title, 'state' => mb_strtolower($state)]),
-                sentence: __(':game against :name, :state, :left on your clock', ['game' => $title, 'name' => $name, 'state' => mb_strtolower($state), 'left' => self::format($left, 'clock')]),
+                line: __(':game, :state', ['game' => $title, 'state' => self::midSentence($state)]),
+                sentence: __(':game against :name, :state, :left on your clock', ['game' => $title, 'name' => $name, 'state' => self::midSentence($state), 'left' => self::format($left, 'clock')]),
                 action: $mine ? self::text('Play') : null,
                 deadlineMs: $endsAt ?? $nowMs + $myMs,
                 tick: $endsAt === null ? null : ['endsAt' => $endsAt, 'format' => 'clock', 'total' => max(1, $game->initial_ms), 'redUnder' => self::BLITZ_RED_MS],
@@ -475,10 +508,10 @@ final class OpenMatches
             title: $title,
             state: $state,
             trailing: $left ?? __('move :n', ['n' => intdiv($game->ply, 2) + 1]),
-            line: __(':game, :state', ['game' => $title, 'state' => mb_strtolower($state)]),
+            line: __(':game, :state', ['game' => $title, 'state' => self::midSentence($state)]),
             sentence: $left === null
-                ? __(':game against :name, :state', ['game' => $title, 'name' => $name, 'state' => mb_strtolower($state)])
-                : __(':game against :name, :state, :left left', ['game' => $title, 'name' => $name, 'state' => mb_strtolower($state), 'left' => $left]),
+                ? __(':game against :name, :state', ['game' => $title, 'name' => $name, 'state' => self::midSentence($state)])
+                : __(':game against :name, :state, :left left', ['game' => $title, 'name' => $name, 'state' => self::midSentence($state), 'left' => $left]),
             action: $mine ? self::text('Play') : null,
             deadlineMs: $deadline,
             tick: $left === null ? null : ['endsAt' => $deadline, 'format' => 'hm', 'total' => max(1, $game->initial_ms), 'redUnder' => self::DAILY_RED_MS],
@@ -528,10 +561,10 @@ final class OpenMatches
                 title: $title,
                 state: $state,
                 trailing: $left ?? $name,
-                line: __(':game, :state', ['game' => $title, 'state' => mb_strtolower($state)]),
+                line: __(':game, :state', ['game' => $title, 'state' => self::midSentence($state)]),
                 sentence: $left === null
-                    ? __(':game, :state', ['game' => $title, 'state' => mb_strtolower($state)])
-                    : __(':game, :state, :left left', ['game' => $title, 'state' => mb_strtolower($state), 'left' => $left]),
+                    ? __(':game, :state', ['game' => $title, 'state' => self::midSentence($state)])
+                    : __(':game, :state, :left left', ['game' => $title, 'state' => self::midSentence($state), 'left' => $left]),
                 action: $mine ? self::text('Play') : null,
                 deadlineMs: $deadline,
                 tick: $left === null ? null : ['endsAt' => (int) $deadline, 'format' => 'hm', 'total' => (int) config('esports.hyper.correspondence_hours', 24) * 3_600_000, 'redUnder' => self::DAILY_RED_MS],
@@ -580,7 +613,7 @@ final class OpenMatches
             title: $title,
             state: $state,
             trailing: $waiting ? __('Open it') : $score,
-            line: __(':game, :state', ['game' => $title, 'state' => mb_strtolower($state)]),
+            line: __(':game, :state', ['game' => $title, 'state' => self::midSentence($state)]),
             sentence: $waiting
                 ? __(':game against :name starts once you both opened it', ['game' => $title, 'name' => $name])
                 : __(':game against :name, live, :score', ['game' => $title, 'name' => $name, 'score' => $score]),
@@ -1106,7 +1139,7 @@ final class OpenMatches
 
         return $this->seriesDockItem($match, $other, 'live', 'live', $onMe, $state,
             $endsAt === null ? '' : self::format($endsAt - $nowMs, 'clock'),
-            self::text('Casual :number, :state', ['number' => $match->label(), 'state' => mb_strtolower($state)]), self::text('View'),
+            self::text('Casual :number, :state', ['number' => $match->label(), 'state' => self::midSentence($state)]), self::text('View'),
             (int) ($match->start_at ?? $match->created_at ?? now())->getTimestampMs(),
             $endsAt === null ? null : ['endsAt' => $endsAt, 'format' => 'clock', 'total' => max(1, $minutes * 60_000), 'redUnder' => 60_000], $face);
     }

@@ -20,6 +20,7 @@ use App\Support\Moderation\SiteModeration;
 use App\Support\Series\CasualInvites;
 use App\Support\Tournaments\CasualCupNotices;
 use App\Support\Tournaments\CupMatchNow;
+use App\Support\Tournaments\NightPause;
 use App\Support\Tournaments\TournamentMatchMaker;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -72,7 +73,7 @@ final class BoardInvites
 
         $definition = $this->registry->find($slug);
         // Without a mode the invite plays the game's lobby mode (correspondence for the board games since 2026-10-07).
-        $mode ??= $definition instanceof BoardGameDefinition ? $definition->lobbyMode() : '';
+        $mode ??= $definition instanceof BoardGameDefinition ? ($definition->mode(BoardGame::CORRESPONDENCE) !== null ? BoardGame::CORRESPONDENCE : $definition->lobbyMode()) : '';
 
         if (! $definition instanceof BoardGameDefinition || $definition->mode($mode) === null) {
             throw new BoardRuleViolation('unknown_game');
@@ -195,6 +196,7 @@ final class BoardInvites
         $mine = array_search($user->id, $ids, true);
 
         $open = $tournament->isCasualCup() && $tournament->profile()->isBoard() && $tournament->status === TournamentStatus::Running && ! $tournament->isPaused()
+            && NightPause::activeFor($tournament) === null
             && $match->status === 'ready' && $match->result === null && $match->held === null
             // Only a match nobody started: a replay or restart follows its game at once.
             && $match->round->window_ends_at?->isFuture() === true && $match->boardGame === null;

@@ -76,7 +76,7 @@ test('the registry has the modes this guard walks: rapid first, daily last, ever
         ->and(array_map(ChessModes::label(...), ChessModes::all()))->toBe(['Rapid 10+5', 'Blitz 5+3', 'Daily']);
 });
 
-test('profile chips: one chip per chess mode the player has a result in, the default mode always', function () {
+test('profile chips: one chip per chess mode the player has a result in, none without a result', function () {
     $player = User::factory()->create();
 
     foreach (ChessModes::all() as $mode) {
@@ -88,8 +88,8 @@ test('profile chips: one chip per chess mode the player has a result in, the def
 
     expect(surfaceModes($html, 'header-rating', 'data-chess-mode'))->toBe(ChessModes::all())
         ->and(array_column(Ratings::chipsFor($player), 'label'))->toContain(...array_map(fn (string $mode): string => BadgeCopy::ladder('chess', $mode), ChessModes::all()))
-        // Without results only the default mode's chip.
-        ->and(array_column(Ratings::chipsFor(User::factory()->create()), 'mode'))->toBe([ChessModes::DEFAULT]);
+        // Without results no chip at all (design-lead review, finding 7: no forced "Chess rapid 1,000 · provisional").
+        ->and(Ratings::chipsFor(User::factory()->create()))->toBe([]);
 });
 
 test('home counts every live mode as live, and /games lists and filters every live mode by name', function () {
@@ -99,8 +99,9 @@ test('home counts every live mode as live, and /games lists and filters every li
     surfaceGame(ChessGame::CORRESPONDENCE);
     $live = count(ChessModes::live());
 
+    // Home's mempool counts every running game, every live mode and the daily one (Main.dc.html "live 29").
     $home = $this->get(route('home'))->assertOk()->getContent();
-    expect($home)->toContain(trans_choice(':count live board|:count live boards', $live).', '.trans_choice(':count daily game|:count daily games', 1));
+    expect($home)->toMatch('#data-test="mempool-counts">\s*<span>live <b class="text-ink tabular-nums">'.($live + 1).'</b>#');
 
     $games = $this->get(route('games.index'))->assertOk()->getContent();
     expect(surfaceModes($games, 'live-game'))->toEqualCanonicalizing(ChessModes::live());
@@ -132,9 +133,9 @@ test('the dock and the notifications name the game\'s and the invite\'s mode', f
         expect($item?->title)->toBe(ChessModes::short($mode))
             ->and($item?->sentence)->toStartWith(ChessModes::short($mode).' ');
 
-        // The panel the dock opens names the game's mode too (reviewer 2026-10-05: "Blitz 10+5, casual" for a rapid game).
-        $panel = Blade::render('<x-match-dock.panel :item="$item" :now-ms="$n" :viewer="$p" />', ['item' => $item, 'n' => (int) now()->getTimestampMs(), 'p' => $game->white]);
-        expect($panel)->toContain(e(__(':mode, casual', ['mode' => ChessModes::label($mode)])))
+        // The dock's card names the game's mode too (reviewer 2026-10-05: "Blitz 10+5, casual" for a rapid game).
+        $card = Blade::render('<x-match-dock.card :item="$item" :now-ms="$n" />', ['item' => $item, 'n' => (int) now()->getTimestampMs()]);
+        expect($card)->toContain(e(ChessModes::short($mode)))
             ->when($mode !== 'blitz', fn ($html) => $html->not->toContain('Blitz'));
 
         $invite = ChessInvite::query()->create(['inviter_id' => User::factory()->create()->id, 'invitee_id' => User::factory()->create()->id, 'mode' => $mode,
@@ -153,8 +154,10 @@ test('the dock and the notifications name the game\'s and the invite\'s mode', f
 });
 
 test('navigation opens the default ladder; the ladder page, the rules and the sitemap list every mode', function () {
-    $html = $this->actingAs(User::factory()->create())->get(route('clans.index'))->assertOk()->getContent();
-    expect($html)->toContain('href="'.route('ladder.show', ['chess', ChessModes::DEFAULT]).'"');
+    // The game bar of the chess lobby (template T1, rule R5): its Ladder tab opens the default mode.
+    $html = $this->actingAs(User::factory()->create())->get(route('chess.lobby'))->assertOk()->getContent();
+    expect($html)->toContain('href="'.route('ladder.show', ['chess', ChessModes::DEFAULT]).'"')
+        ->and($html)->toMatch('~href="'.preg_quote(route('ladder.show', ['chess', ChessModes::DEFAULT]), '~').'"[^>]*data-test="ctx-ladder"~');
 
     $ladder = $this->get(route('ladder.show', ['chess', ChessModes::DEFAULT]))->assertOk()->getContent();
     foreach (ChessModes::all() as $mode) {

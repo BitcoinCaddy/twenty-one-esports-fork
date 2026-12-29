@@ -11,6 +11,9 @@ use App\Support\SeasonChain\LeagueKey;
 use App\Support\Settings\LeagueSettings;
 use App\Support\Tournaments\CasualCups;
 use App\Support\Tournaments\TournamentSignups;
+use App\Support\Tournaments\TournamentStartVote;
+use App\Support\Voice\BotVoice;
+use App\Support\Voice\HeldBack;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -59,10 +62,13 @@ class FreePlaceNotes
     /** Notes are written in this locale, whatever the process runs in. */
     private const LOCALE = 'en';
 
+    public const TEMPLATE = 'tournament_note_places';
+
     public function __construct(
         private TournamentNotes $notes,
         private StreamBotPublisher $publisher,
         private TournamentSignups $signups,
+        private BotVoice $voice,
     ) {}
 
     /**
@@ -197,44 +203,55 @@ class FreePlaceNotes
      */
     public function content(Tournament $tournament, int $free, int $places, CarbonImmutable $now, ?int $variant = null): string
     {
+        return StreamBotCopy::render(self::TEMPLATE, $variant ?? self::nextVariant(), $this->values($tournament, $free, $places, $now))
+            ."\n\nnostr:".$this->notes->naddr($tournament);
+    }
+
+    /**
+     * The values of a reminder, in English.
+     *
+     * @return array<string, string|int>
+     */
+    public function values(Tournament $tournament, int $free, int $places, CarbonImmutable $now): array
+    {
         $previous = app()->getLocale();
         app()->setLocale(self::LOCALE);
 
         try {
-            $body = StreamBotCopy::render('tournament_note_places', $variant ?? self::nextVariant(), [
+            return [
                 'free' => $free,
                 'places' => $places,
                 'name' => StreamBotCopy::clean($tournament->name, self::NAME_LENGTH),
                 'game' => $this->notes->gameLine($tournament),
-                'starts' => LeagueTime::stamp($tournament->starts_at, $tournament->isCasualCup() ? CasualCups::timezoneOf($tournament) : null),
+                // While the start is put to a vote, every offered start and the vote's close, never the earliest alone.
+                'starts' => $tournament->isCasualCup() ? LeagueTime::stamp($tournament->starts_at, CasualCups::timezoneOf($tournament)) : TournamentStartVote::startLine($tournament),
                 'left' => StreamBotCopy::duration((int) $tournament->signup_closes_at?->getTimestamp() - $now->getTimestamp()),
                 'url' => route('tournaments.show', $tournament),
-            ]);
+            ];
         } finally {
             app()->setLocale($previous);
         }
-
-        return $body."\n\nnostr:".$this->notes->naddr($tournament);
     }
 
     /**
      * The kind-1 note in the wording `$variant` (null: the next one): the
      * content and one NIP-18 `q` tag on the calendar event's address with
-     * its relay hint. No `t` tag, no `#`.
+     * its relay hint. No `t` tag, no `#`. With its switch on, the league
+     * voice writes the text from the same facts (BotVoice, `note_free_places`).
      */
     public function event(LeagueKey $key, Tournament $tournament, int $free, int $places, CarbonImmutable $now, ?int $variant = null): SignedEvent
     {
         $address = $tournament->address() ?? throw new LogicException('An unpublished tournament has no free-places note.');
-        $content = $this->content($tournament, $free, $places, $now, $variant);
-        $tags = [['q', $address, $this->notes->relayHint() ?? '']];
-        $body = explode("\n\nnostr:", $content, 2)[0];
-        $problems = StreamBotCopy::violations($body, $tags);
+        $composed = $this->voice->compose('note_free_places', self::TEMPLATE, $variant ?? self::nextVariant(), $this->values($tournament, $free, $places, $now),
+            [['q', $address, $this->notes->relayHint() ?? '']], $now, ['hold_template' => true, 'link_optional' => true])
+            ?? throw new HeldBack;
+        $problems = StreamBotCopy::violations($composed['content'], $composed['tags'], linkRequired: false);
 
         if ($problems !== []) {
             throw new LogicException('The stream bot refused its own free-places note: '.implode(', ', $problems));
         }
 
-        return $key->sign(TournamentNotes::KIND_NOTE, $tags, $content, $now->getTimestamp());
+        return $key->sign(TournamentNotes::KIND_NOTE, $composed['tags'], $composed['content']."\n\nnostr:".$this->notes->naddr($tournament), $now->getTimestamp());
     }
 
     /**
@@ -265,7 +282,12 @@ class FreePlaceNotes
         // Signed once; a retry sends the stored event again, never a new one.
         if ($post->event === null) {
             $variant = self::nextVariant();
-            $signed = $this->event($key, $tournament, $due['free'], $due['places'], $now, $variant);
+            try {
+                $signed = $this->event($key, $tournament, $due['free'], $due['places'], $now, $variant);
+            } catch (HeldBack $held) {
+                return $label.': '.$held->getMessage();
+            }
+
             $post->forceFill([
                 'event_id' => $signed->id,
                 'event' => json_encode($signed->toArray(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
@@ -286,6 +308,10 @@ class FreePlaceNotes
             'published_at' => $accepted > 0 ? $now : null,
         ])->save();
 
+        if ($accepted > 0) {
+            $this->voice->delivered('note_free_places', self::TEMPLATE, $event->content, $event->tags, $now, subjects: ['tournament:'.$tournament->id]);
+        }
+
         Log::info('Stream bot free-places note', [
             'tournament' => $tournament->id,
             'slot' => $due['slot'],
@@ -297,9 +323,9 @@ class FreePlaceNotes
     }
 
     /** The wording the next reminder takes (ProfileNotes). */
-    private static function nextVariant(): int
+    public static function nextVariant(): int
     {
-        return ProfileNotes::nextVariant(self::NOTE_TYPE, StreamBotCopy::variants('tournament_note_places'));
+        return ProfileNotes::nextVariant(self::NOTE_TYPE, StreamBotCopy::variants(self::TEMPLATE));
     }
 
     /**

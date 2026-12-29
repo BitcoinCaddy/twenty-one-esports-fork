@@ -41,6 +41,13 @@ final class Canvas
      */
     public static ?array $cuts = null;
 
+    /**
+     * Every text drawn, while a probe listens (tests only): what a card says, line by line.
+     *
+     * @var list<string>|null
+     */
+    public static ?array $drawn = null;
+
     public function __construct(public readonly int $width, public readonly int $height, public readonly int $scale = 2, string $ground = self::GROUND)
     {
         $image = imagecreatetruecolor(max(1, $width * $scale), max(1, $height * $scale));
@@ -125,6 +132,10 @@ final class Canvas
     {
         if (self::$cuts !== null && $x + $this->width($text, $face, $px) > $this->width) {
             self::$cuts[] = "overflow: {$text}";
+        }
+
+        if (self::$drawn !== null) {
+            self::$drawn[] = $this->printable($text);
         }
 
         imagettftext($this->image, $this->pt($px) * $this->scale, 0, (int) round($x * $this->scale), (int) round($baseline * $this->scale), $this->color($color), $this->font($face), $this->printable($text));
@@ -321,15 +332,18 @@ final class Canvas
     /** The TWENTY ONE mark, the wordmark and the site's host on the right. */
     public function footer(int|float $x, int|float $y, int $tile, int|float $right): void
     {
+        // The one frame of every share card (revamp P8, ShareCards.dc.html): the 21 tile bottom left and the
+        // host beside it, nothing on the right, so the art keeps the right side. `$right` bounds the host.
         $this->picture(public_path('icon-512.png'), $x, $y, $tile, (int) round($tile * 0.18));
-        $baseline = $y + $tile * 0.72;
-        $wordX = $x + $tile + 16;
-        $wordSize = (int) round($tile * 0.5);
-        $this->text('TWENTY ONE', 'display', $wordSize, $wordX, $baseline, self::INK);
-        $this->text('esports', 'mono', (int) round($tile * 0.34), $wordX + $this->width('TWENTY ONE', 'display', $wordSize) + 10, $baseline, self::INK_2);
-
+        $baseline = $y + $tile * 0.68;
         $host = (string) parse_url((string) config('app.url'), PHP_URL_HOST);
-        $this->textRight($host, 'mono', (int) round($tile * 0.36), $right, $baseline, self::INK_2);
+        $size = (int) round($tile * 0.42);
+
+        while ($size > 14 && $x + $tile + 16 + $this->width($host, 'mono', $size) > $right) {
+            $size -= 2;
+        }
+
+        $this->text($host, 'mono', $size, $x + $tile + 16, $baseline, self::INK_2);
     }
 
     /**
@@ -362,6 +376,35 @@ final class Canvas
         $fit = min($bw / $sw, $bh / $sh);
         [$fw, $fh] = [(int) round($sw * $fit), (int) round($sh * $fit)];
         imagecopyresampled($this->image, $source, $bx + intdiv($bw - $fw, 2), $by + intdiv($bh - $fh, 2), 0, 0, $fw, $fh, $sw, $sh);
+
+        return true;
+    }
+
+    /**
+     * The covers of a combined tournament as cards laid over one another ({@see CoverStack}), each whole, framed in the
+     * ground so the one on top stands apart. False, drawing nothing, unless at least two of the files can be read.
+     *
+     * @param  list<string>  $paths
+     */
+    public function covers(array $paths, int|float $x, int|float $y, int|float $w, int|float $h): bool
+    {
+        $readable = array_values(array_filter($paths, fn (string $path): bool => @imagecreatefromstring((string) @file_get_contents($path)) !== false));
+
+        if (count($readable) < 2) {
+            return false;
+        }
+
+        $frame = 3;
+
+        foreach (CoverStack::of(count($readable), $w / $h) as $index => $card) {
+            [$cx, $cy, $cw, $ch] = [$x + $card['x'] * $w, $y + $card['y'] * $h, $card['w'] * $w, $card['h'] * $h];
+
+            if ($index > 0) {
+                $this->rect($cx - $frame, $cy - $frame, $cw + 2 * $frame, $ch + 2 * $frame, self::GROUND);
+            }
+
+            $this->cover($readable[$index], $cx, $cy, $cw, $ch);
+        }
 
         return true;
     }

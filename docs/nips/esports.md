@@ -62,14 +62,18 @@ ladder of its own, every ladder rated only once published, and clan team matches
 order by rapid Elo, a lineup lock, board forfeits and friendly team matches, without a new kind or tag; **revision
 9.24** (2026-10-09, draft): Hyperbitcoinization, the league's own strategy game of 2 to 6 seats, with its table chat,
 reactions, team chat and spectator poll on existing kinds, a season of its own (free-for-all points, 1v1 and team Elo)
-outside the ladders, and its result as a `2154` of its own shape, without a new kind). Not
+outside the ladders, and its result as a `2154` of its own shape, without a new kind; **revision 9.25** (2026-11-06):
+clan team matches in Blockli rapid, on the terms of the chess team matches of revision 9.22, without a new kind or
+tag; **revision 9.28** (2026-11-23): the same clan team matches in Go rapid on each of its three board sizes, without a
+new kind or tag; **revision 9.30** (2026-12-06): consensus rule 2's minimum per game, and a pair of one anchor subtree
+mines once a season under rule 7, by a third value on `subtree` and per-game `moves` rows, without a new kind). Not
 submitted to
 `nostr-protocol/nips`. Kind
 numbers are checked against the official NIP index and other registries (see
 [Kind numbers and collision check](#kind-numbers-and-collision-check)); every example in this
 document is a real signed event that was published to and read back from local relays
 (`docs/plans/2026-09-25T1212-esports-v1-ladder/p1-relay-proof.md`, rounds 1 to 6). Revision 7 adds
-no example yet, and neither do revisions 8, 8.1, 9, 9.1, 9.2, 9.3, 9.5, 9.6, 9.7, 9.8, 9.9, 9.10, 9.11, 9.12, 9.13, 9.14, 9.15, 9.16, 9.18, 9.19, 9.20, 9.21 and 9.22 (see [Open points](#open-points)).
+no example yet, and neither do revisions 8, 8.1, 9, 9.1, 9.2, 9.3, 9.5, 9.6, 9.7, 9.8, 9.9, 9.10, 9.11, 9.12, 9.13, 9.14, 9.15, 9.16, 9.18, 9.19, 9.20, 9.21, 9.22, 9.25, 9.28 and 9.30 (see [Open points](#open-points)).
 Revision 9.10 needs none: it adds no event and no tag. Neither does revision 9.11: the league signs nothing new, and the zap
 request it describes is plain NIP-57. Nor does revision 9.12: a board game's tournament is an ordinary `31923` whose summary
 names the game and mode, and a board game has no ladder yet. Revision 9.13 does sign new events for the
@@ -85,6 +89,10 @@ match: a board forfeit (`resolution` `forfeit`, its `winner`, no `elo`, no block
 `resolution` `void`, `winner` `none`). The team match example below
 ([Chess: team match over boards](#chess-team-match-over-boards-correspondence-game)) stays as it was signed, a
 revision-3 match on the blitz ladder; under revision 9.22 the same events name the rapid ladder and lineup.
+Revision 9.25 adds no shape either: a Blockli team match's challenge, answer and board attestations are those of a
+chess team match with `blockli` for `chess` in every `a`, without an `e` to a game record (a board game has none).
+Nor does revision 9.28: a Go team match's events are a Blockli team match's with `go-9`, `go-13` or `go-19` for
+`blockli`.
 Revision 9.4 prints two, made by the app's own code and read back from a local `nak serve` relay, not
 from the ndak test bed.
 
@@ -171,11 +179,187 @@ League, EA Sports FC or Age of Empires II rule, ladder or event changes.
 The rules marked "rev. 9.23" add one game channel, `blockli` (Blockli, a board game by DerCaddy), on the terms of
 revision 9.3 and like the other board games only while the league runs it. Nothing else changes.
 
+The rules marked "rev. 9.26" add one game channel, `blockspace` (Blockspace, a board game by StackingJones), on the
+terms of revision 9.3 and like the other board games only while the league runs it. Blockspace and Go on its three
+board sizes (`go-9`, `go-13`, `go-19`) are board games of revision 9.13 in every respect: their ladders, rated games,
+attestations and blocks are a board game's, in the share group `board-games`, and they mine while the season gives
+their game and mode a `weight`. One rule is their own (draft): for consensus rule 2 a Blockspace game counts every
+transaction a side set as one move, and a pass as none (see rule 2).
+
+The rules marked "rev. 9.25" give Blockli rapid the clan team matches of revision 9.22, on the same terms. They apply
+to every Blockli team match whose challenge the league signs after it adopts revision 9.25, and only while the league
+runs Blockli. Blockli rapid keeps its ladder, its solo games and their attestations; blitz and correspondence Blockli
+get no team match (a `2150` with `boards` on their ladders is refused, rule 11). No chess, other board game, Rocket
+League, EA Sports FC or Age of Empires II rule, ladder or event changes.
+
+The rules marked "rev. 9.28" give Go rapid on each board size (`go-9`, `go-13`, `go-19`) the clan team matches of
+revision 9.25, on the same terms. They apply to every Go team match whose challenge the league signs after it adopts
+revision 9.28, and only while the league runs that size. Go rapid keeps its ladders, its solo games and their
+attestations; blitz and correspondence Go get no team match (a `2150` with `boards` on their ladders is refused, rule
+11). No chess, Blockli, other board game, Rocket League, EA Sports FC or Age of Empires II rule, ladder or event changes.
+
 The rules marked "rev. 9.24" are a draft: they add Hyperbitcoinization, which no league runs yet (its switch is off). It
-has no ladder event and no block, so no existing ladder, attestation, block, consensus rule or season parameter
+has no ladder event and no block (a block only by rev. 9.26 and a season's `weight`), so no existing ladder,
+attestation, block, consensus rule or season parameter
 changes; a validator of the other games' `2154` skips a `2154` whose `game` is `hyperbitcoinization`. They apply to
 every Hyperbitcoinization match that starts after the league adopts revision 9.24, and to every tournament of it whose
 first `31923` version the league signs after that.
+
+The rules marked "rev. 9.26" are a draft: they let Hyperbitcoinization mine blocks of the season chain as **table
+blocks**. They apply to every chain season whose genesis or a parameter change carries a `weight` for
+`hyperbitcoinization/<mode>`, and to every match that starts while that weight is in force. Without such a weight
+nothing changes: revision 9.24 holds word for word, the result has no `block`, and no existing ladder, attestation,
+block, consensus rule or season parameter changes. A validator that does not know revision 9.26 MUST reject a chain
+with a `weight` for a game it has no rules for, rather than skip its blocks.
+
+The rules marked "rev. 9.27" are a draft: they replace the calendar halving of the season chain with a halving by
+amount, under a new rule set name, `season-chain-v2`. They apply to every chain season whose genesis carries
+`consensus` `season-chain-v2`; such a genesis has an `eras` tag and no `halving` tag. A genesis with `consensus`
+`season-chain-v1` (the test bed's Pre-Season, printed in the [examples](#examples)) is read by revision 9.26 as it
+was signed; this league signs no such genesis any more. A validator that does not know `season-chain-v2` MUST reject
+a chain that names it rather than read it by the dates of `season-chain-v1`.
+
+The rules marked "rev. 9.30" change two consensus rules of `season-chain-v2` by parameters, under the same rule set
+name. They apply to every attestation with a `created_at` at or after the `effective` of a genesis or parameter
+change that carries them: a `moves` row with a game (rule 2) or a third value on `subtree` (rule 7). An event
+without them is read as it was signed: one `moves` for every game, and a same-subtree pair never mines. So no block
+attested before such a change moves, and a season's existing events stay valid. A validator that does not know
+revision 9.30 MUST reject a chain whose genesis or change carries a `moves` tag with two values after the tag name
+(`["moves", "<game>", "<n>"]`) or a `subtree` tag with two values after the tag name (`["subtree", "<percent>",
+"<pair limit>"]`), rather than read the first `moves` row alone or drop the pair limit. Counted the same way, the
+older forms `["moves", "<n>"]` and `["subtree", "<percent>"]` carry one value and stay valid.
+
+### Changelog of revision 9.30 (2026-12-06)
+
+Two consensus rules follow what the league decided on 2026-12-06 for its live season: short board games mine from
+fewer moves, and two players of one trust circle may mine against each other once a season instead of never. No new
+kind; two tags gain a form (`moves` per game, `subtree` with a pair limit). Checked against the app's tests, not on a
+public relay, and without signed examples (see [Open points](#open-points)).
+
+- **Rule 2 per game** ([Consensus rules](#consensus-rules-season-chain-v2)): `["moves", "<game>", "<full moves>"]`
+  sets the minimum for one game; the row `["moves", "<full moves>"]` stays the minimum of every game without its own
+  row. This league: Blockli and nine men's morris 10, chess and every other game 20. How moves are counted does not
+  change.
+- **Rule 7 once a season**: `["subtree", "<percent>", "<pair limit>"]`. Two players of the same anchor subtree mine
+  while the two of them have fewer blocks against each other in the season than the pair limit, counted over every
+  game (unlike rule 8, which counts per game) and whoever of the two won; from then on they are refused
+  `same-subtree` in every game. This league: threshold 90, pair limit 1.
+  Without the third value the limit is 0 in a genesis (never, as before) and unchanged in a change.
+- **Parameter Change (`2158`)** carries both forms. A change of the pair limit alone repeats the threshold in force,
+  so the row is never without its first value; a `moves` row with a game is valid for chess and the board games only.
+- **The digest** ([Season Genesis](#season-genesis-2156)) takes the new rows as it takes every `moves` and `subtree`
+  row, in event order.
+
+### Changelog of revision 9.28 (2026-11-23)
+
+Clan team matches in Go, on each of its three board sizes, built on the Blockli team matches of revision 9.25 and
+through them on the chess ones of revision 9.22 (DerCaddy, 2026-11-23: „Go sollte auch als Mannschaftsspiel möglich
+sein!“, all three sizes in rapid). No new kind and no new tag; checked against the app's tests, not on a public relay,
+and without printed examples.
+
+- **Go rapid with boards** ([Game registry](#game-registry), [Go team matches](#go-team-matches-rev-928)): mode
+  `rapid` of `go-9`, `go-13` and `go-19` allows `boards` 2 or 3; Go blitz (9 x 9 only) and correspondence have no team
+  match. Each size is a game of its own, so a clan has one Go lineup per size (`<clan>/go-9/rapid`, ...), each only to
+  field team matches and without a rating of its own.
+- **The rules of revision 9.25**, read with the size: the board order by that size's rapid Elo, rated boards on that
+  size's rapid ladder, the pair limit per pair of lineups (Go team matches of two sizes never block each other).
+- **The challenger moves first on odd boards, with Black.** Go's first side is Black: the challenger has Black, the
+  first move, on boards 1 and 3; White's komi of 7.5 stays as in every Go game.
+- **Attestations and clan hashrate** as for a Blockli team match, on the size's rapid ladder.
+
+### Changelog of revision 9.27 (2026-11-18, draft)
+
+A game halves by what it has mined, never by a date (user, 2026-11-18: a slow week must not burn an era, and a busy
+one must not empty the supply). No new kind; one tag replaces another in the `2156` (`eras` for `halving`), one tag
+leaves the `2158` (`share`), and the rule set is `season-chain-v2`. Checked against the app's tests and against an
+independent recomputation of the sample ledger (336 candidates, 125 blocks); not on a public relay, and no printed
+event is signed under it (see [Examples not signed again](#examples-not-signed-again-rev-927)).
+
+- **A pot per share key** ([Eras and rewards](#eras-and-rewards)): `pot = floor(supply * share / 100)`, fixed at
+  Block 0. What the rounding loses and every percent no share key has belong to no game: the **rest**.
+- **Halving by amount.** Era `n` of a share key ends when the key has mined `pot - floor(pot / 2^n)`. The era of a
+  block follows from the sats of all earlier blocks of its share key, voided ones included. The reward formula is
+  unchanged; `created_at` no longer moves a reward.
+- **`eras` replaces `halving`** in the `2156` and in the parameter digest: the number of eras of every share key
+  (this league: 6). After its last era a share key is **closed** and mines nothing more in the season.
+- **A block may cross a bound.** It pays the full reward of the era it began in, also across the last bound, as long
+  as its share key stays within its pot and the chain within the supply.
+- **Rule 9 is the closed key** (`key-closed`), in place of the share cap per era (`share-cap`); rule 0 keeps the
+  supply.
+- **Shares are fixed at Block 0.** The `2158` has no `share` row any more. A game can still start to mine in a season
+  by a `weight`, but only under a share key that has a `share` in the genesis; a `share` absent from the genesis now
+  means no pot (before: 100).
+- **The league checks a draft before it signs** ([Draft check](#draft-check-rev-927)): every weight pays at least 1
+  sat in the last era, and the largest block of the last era fits what that era holds. Every `weight` change of a
+  live season is held to the same check.
+- **The season still ends at `ends`,** not when the keys close. The review states the rest, `supply` minus
+  everything mined, as a number; nobody is paid from it.
+- **Unchanged:** the block order (height and link), rules 1 to 8, the per-game readings of rule 2 including
+  Blockspace's count of transactions (rev. 9.26), solo and table blocks apart from rule 9, voids, payouts.
+- **History.** Under `season-chain-v1` (revisions 5 to 9.26) the genesis carried `halving` `<seconds>`, era `n`
+  began at `T0 + (n - 1) * halving` for all games at once, the era budget was `floor(supply / 2^n)`, and rule 9 held
+  the blocks of a share key within `floor(budget * share / 100)` per era; a `2158` could change a `share`.
+
+### Changelog of revision 9.26 (2026-11-18, draft)
+
+Hyperbitcoinization mines (user, 2026-11-18: from Block 0 if it is solid, otherwise by a parameter change in the
+season). No new kind; two new tags (`listed`, `conquests`) and a `block` tag in the Hyperbitcoinization `2154`. Checked against the
+app's tests, not on a public relay, and without printed signed examples. The league's chain defaults carry a weight
+for the game while the league has switched it on, and none otherwise.
+
+- **One block per match, for the winner alone** ([Table blocks](#table-blocks-rev-926-draft)): a rated free-for-all
+  or 1v1 between players, begun and ended in the season, outside a tournament. No block per round, none for a bot,
+  none for a team match (rev. 9.26 does not define a team's winner for the chain), none for a match with a bot seat
+  at its start (it is not rated, rev. 9.24).
+- **Every seat is checked.** The winner mines only if they would have mined against every other seat one by one:
+  rules 1, 3, 4, 7 and 8 are read for each pair of the winner and a loser. Two players have the same pairing at a
+  table of two and at a table of six, so more seats never open a fresh pairing.
+- **Pinned at the start.** Every seat's trust rank and anchor, the pairs of seats that list each other as opponents,
+  and every seat's clan are pinned when the match starts, and only while the game has a weight then. A match without
+  that pin never mines, with its own reason (`not-pinned`). Rated Hyperbitcoinization itself has no trust gate (rev. 9.24) and gets none: a table that
+  fails a rule plays for its points or Elo and mines nothing.
+- **Only a fully played match mines** (user, 2026-11-18). A forfeiter never wins, and a forfeit of any seat, by
+  leaving or by letting its turns run out, makes the match a `forfeit` for rule 2: it mines nothing, at a table of two
+  as at a table of six, also when other losers stayed. A seat that was knocked out has played to its end: when its
+  player leaves afterwards, that is no forfeit and the match still mines. The rating of the match is untouched. And the winner took at
+  least one territory in the match (`no-conquest`): a match of passed turns that the round limit decides mines nothing.
+- **No ladder event.** The game still has no `32152`; its `weight`, `share` and `daily` are in the `2156` or a `2158`
+  as for every game, and the attestation names the season by its `season` tag.
+- **Blockspace counts the transactions set** (league's decision, 2026-11-18; [consensus rule 2](#consensus-rules-season-chain-v2)):
+  its sides move in the order first, second, second, first, so it has no full moves, and a game sets 42 transactions
+  at most. For rule 2 the length of a Blockspace game is the number of transactions both sides set; a pass is not
+  counted, as passes alone could lengthen any game. Every other board game keeps its full moves. The league publishes
+  no game record of a board game, so this count is the league's own, as a board game's full moves are.
+- **Defaults of the league's chain draft** (not a protocol rule): Rocket League and both EA Sports FC editions do not
+  mine at Block 0; chess has a share of 50 %, the board games 30 % and Hyperbitcoinization 20 %, each only while the
+  league has switched the game on. The board games' group is `blockli`, `nine-mens-morris`, `checkers`, `blockspace`,
+  `go-9`, `go-13` and `go-19`; each mode a board game offers has weight `1` (blitz), `1.5` (rapid) or `2`
+  (correspondence), and a board game that is switched off has no weight. Hyperbitcoinization has weight `1` in both modes and 5 blocks a day. A draft or a
+  season that began without the game is offered the same values as a proposal; nothing of a proposal is in force
+  until the board saves it.
+
+### Changelog of revision 9.25 (2026-11-06)
+
+Clan team matches in Blockli, built strictly on the chess team matches of revision 9.22 (DerCaddy, 2026-11-06: „Bei den
+Clans fehlt die Möglichkeit, ein Lineup für Blockli anzulegen“; „Bau mir Rapid und orientiere dich strikt an dem
+Pendant von Schach!“). No new kind and no new tag; checked against the app's tests, not on a public relay, and without
+printed examples.
+
+- **Blockli rapid with boards** ([Game registry](#game-registry), [Blockli team matches](#blockli-team-matches-rev-925)):
+  mode `rapid` of `blockli` allows `boards` 2 or 3, as chess rapid; blitz and correspondence Blockli have no team match.
+  A Blockli lineup is `<clan>/blockli/rapid` and exists only to field team matches; it has no rating of its own.
+- **The rules of the chess team matches** (rev. 9.22, points 1 to 6): challenge and answer, friendly team matches and
+  the pair limit, the lineup lock, the board order, the start with board forfeit and void, and the team result, with
+  Blockli rapid Elo for the board order and the Blockli rapid ladder for rated boards. The pair limit counts per game:
+  a Blockli and a chess team match of the same two clans never block each other.
+- **The challenger moves first on odd boards.** Blockli's first side is White in the league's tables, as in chess; the
+  challenger has White, the first move, on boards 1 and 3.
+- **Attestations**: each board as a chess team match board is attested, on the Blockli rapid ladder, without an `e` to
+  a game record (a board game has none); a board forfeit `forfeit` without `elo` or block, a void board `*`, `void`,
+  `none`; a whole-team forfeit or void once for the challenge, unrated.
+- **Clan hashrate**: a Blockli team match won on board points adds the team win bonus once, as a chess one.
+- **No take-back on a board**: a team match board offers no take-back, as chess boards have none; Blockli's take-back
+  stays for its other games.
 
 ### Changelog of revision 9.24 (2026-10-09, draft)
 
@@ -198,8 +382,8 @@ computed test vectors). Everything the league signs for it is off by default (it
 - **Season, outside the ladders**: a match is rated when every seat is a player at its start and a chain season is
   live. A free-for-all scores points by place, a 1v1 and a clan match move an Elo of their own (`duel`, `team`) with the
   season's rating values. Leaving or timing out is a forfeit: last place, 0 points, a loss. There is no `32152` for
-  Hyperbitcoinization, and its results mine nothing.
-- **The result**: a `2154` without a ladder and a block, with `format`, `place`, `forfeit`, `points` or `elo` rows.
+  Hyperbitcoinization, and its results mine nothing (rev. 9.26, draft: unless the season gives the game a `weight`).
+- **The result**: a `2154` without a ladder and a block (rev. 9.26, draft: with a `block` while the game mines), with `format`, `place`, `forfeit`, `points` or `elo` rows.
 - **Tournaments and cups**: free-for-all tables of 3 to 6 whose best move on, or a 1v1 knockout, each table one
   match on the league server; a weekly weekend cup is unrated and bots fill its short tables.
 
@@ -443,7 +627,7 @@ new tag.
 ### Changelog of revision 9.13 (2026-09-29)
 
 Board games in the season chain ([Board games](#board-games-rev-912),
-[Consensus rules](#consensus-rules-season-chain-v1), [Season Genesis](#season-genesis-2156)). No new kind and
+[Consensus rules](#consensus-rules-season-chain-v2), [Season Genesis](#season-genesis-2156)). No new kind and
 no new tag.
 
 - **Rated board games.** Besides its casual queue each board game has a rated queue, open while the
@@ -920,7 +1104,7 @@ and khatru, and without printed examples (see [Open points](#open-points)).
   clan leaves every lineup at once, so a lineup can fall below its size without a new `32151`.
 - **Lineups list active members only** (validation rule 8): the owner places members; nobody else
   signs anything for a lineup.
-- **Consensus rule 7 compares the two gatekeepers** ([Consensus rules](#consensus-rules-season-chain-v1)),
+- **Consensus rule 7 compares the two gatekeepers** ([Consensus rules](#consensus-rules-season-chain-v2)),
   as rule 1 does, not every winning and losing player of a series. This corrects the wording of
   revision 5: the revision-5 examples, the sample ledger and the reference engine were computed this
   way, so no revision-5 block changes.
@@ -1098,7 +1282,7 @@ by this NIP.
 | `2151` | regular | Challenge Answer | the challenged side (`accepted`, `declined`) or the challenger side (`withdrawn`): an acting captain, or the player in a solo game |
 | `2152` | regular | Result Report | acting captain of either lineup |
 | `2153` | regular | Result Response | acting captain of the lineup that did **not** author the report (series only: a chess game has none, see [Game Record](#game-record-64-reused-from-nip-64)) |
-| `2154` | regular | League Attestation | league key; rev. 9.24 (draft): also a Hyperbitcoinization result, of its own shape |
+| `2154` | regular | League Attestation | league key; rev. 9.24 (draft): also a Hyperbitcoinization result, of its own shape; rev. 9.26 (draft): with a `block` while the game mines |
 | `2155` | regular | Tournament Draw (optional) | league key |
 | `64` | regular | Game Record, **reused from NIP-64** (chess) | league key (the record, rev. 9.4; before, a player); a player of the game (their own post of it, rev. 9.4) |
 | `12150` | replaceable | Clan Membership | the player |
@@ -1244,9 +1428,10 @@ it and returns non-matching events; see the relay proof).
 | `ends` | `<unix seconds>` | 2156 (rev. 5) | the fixed end of the chain season |
 | `supply`, `subsidy` | `<sats>` | 2156 (rev. 5) | the season's supply; the base reward per winning player, see [Season Genesis](#season-genesis-2156) |
 | `weight` | `<game>/<mode>`, `<factor>` | 2156 (rev. 5) | reward factor per winning player |
-| `share`, `daily` | `<game>`, `<percent>` / `<blocks>` | 2156 (rev. 5) | share cap per era; block weight limit per player and UTC day |
-| `halving`, `claim` | `<seconds>` | 2156 (rev. 5) | length of an era; claim window for unpaid players |
-| `consensus` | `season-chain-v1` | 2156 (rev. 5) | the rule set of [Consensus rules](#consensus-rules-season-chain-v1) |
+| `share`, `daily` | `<share key>`, `<percent>` / `<blocks>` | 2156 (rev. 5) | the share key's part of the supply, its pot (rev. 9.27; before: a share cap per era); block weight limit per player and UTC day |
+| `eras` | `<count>` | 2156 (rev. 9.27) | the eras of every share key; replaces `halving` `<seconds>` (rev. 5 to 9.26) |
+| `claim` | `<seconds>` | 2156 (rev. 5) | claim window for unpaid players |
+| `consensus` | `season-chain-v2` | 2156 (rev. 5; the value rev. 9.27) | the rule set of [Consensus rules](#consensus-rules-season-chain-v2) |
 | `block` | `<height>` or empty, `<previous block id or tip id>` | 2154 (rev. 5) | the block this attestation mines, and the block before it; an empty height: the win does not mine, and the id is the tip it was checked against |
 | `anchor` | `<anchor pubkey>`, `<percent>` | 30382 (rev. 5) | the anchor with the largest share in the player's trust, and that share |
 | `x` | `<sha256 hex>` | 1985 (rev. 5) | the parameter digest a release label releases |
@@ -1302,6 +1487,14 @@ A chess lineup exists only to field team matches; it has no rating of its own. C
 games never produce match-flow events and get no league record (rev. 9.4); a player may post the
 finished game to their own profile as a plain NIP-64 note.
 
+Rev. 9.25: Blockli's mode `rapid` (`time_control` `600+5`, `rates` `player`) also allows `boards` 2 or 3, as chess
+rapid; a Blockli lineup (`<clan>/blockli/rapid`) exists only to field team matches, needs at least `boards` active
+players and has no rating of its own. See [Blockli team matches](#blockli-team-matches-rev-925).
+
+Rev. 9.28: Go's mode `rapid` on each size (`go-9` and `go-13` `600+5`, `go-19` `900+10`, `rates` `player`) also allows
+`boards` 2 or 3; a Go lineup (`<clan>/go-9/rapid`, ...) exists only to field team matches, needs at least `boards`
+active players and has no rating of its own. See [Go team matches](#go-team-matches-rev-928).
+
 ### Chess team matches (rev. 9.22)
 
 A clan team match is played in `rapid` only, on 2 or 3 boards at once, between two chess lineups
@@ -1343,6 +1536,38 @@ A clan team match is played in `rapid` only, on 2 or 3 boards at once, between t
    0, board forfeit 1 for the side that showed up): more points win the team match, equal points are a team draw.
    Only a team win adds the team win bonus ([Clan hashrate](#clan-hashrate)); in a team draw each clan keeps the
    hashrate of its own boards.
+
+### Blockli team matches (rev. 9.25)
+
+A clan team match in Blockli is played in `rapid` only, on 2 or 3 boards at once, between two Blockli lineups
+(`<clan>/blockli/rapid`), by points 1 to 6 of [Chess team matches](#chess-team-matches-rev-922) word for word, with
+these readings:
+
+- **Ladder and rating.** The challenge names `blockli/rapid/<season>`; each board is a solo Blockli game on that
+  player ladder, and the board order at the lock follows Blockli rapid Elo (the rated rapid rating of the season, else
+  the casual one, else the start rating; ties as in chess). There is no team rating.
+- **Sides.** White is the side that moves first. The challenger side has White on odd boards and Black on even boards,
+  as in chess.
+- **Pair limit.** One rated Blockli team match per pair of clans in seven days. It is counted per pair of lineups, so a
+  chess and a Blockli team match of the same two clans never block each other.
+- **Attestations.** A board is attested as a chess team match board ([League Attestation](#league-attestation-2154)):
+  `e` to the challenge and the answer, the Blockli rapid ladder and both lineup `a`, the players by side, one `board`
+  row, `resolution`, `winner` by side, `elo` for a rated result, the challenge's `match`. A board game has no game
+  record (`64`), so no `e` names one; a whole-team forfeit or void names none either.
+- **Moves.** Blockli moves stay on the league server, as every board game's.
+
+### Go team matches (rev. 9.28)
+
+A clan team match in Go is played in `rapid` only, on 2 or 3 boards at once, between two Go lineups of the same board
+size (`<clan>/go-9/rapid`, `<clan>/go-13/rapid` or `<clan>/go-19/rapid`), by [Blockli team
+matches](#blockli-team-matches-rev-925) word for word, with `go-9`, `go-13` or `go-19` for `blockli` and these
+readings:
+
+- **Ladder and rating.** The challenge names `<size>/rapid/<season>` (for example `go-13/rapid/<season>`); the board
+  order at the lock follows that size's rapid Elo, never another size's.
+- **Sides.** The side that moves first is Black. The challenger side has Black on odd boards and White on even boards;
+  each board is an ordinary Go game of its size, komi included.
+- **Clocks.** Each board runs on its size's rapid time control: `600+5` on 9 x 9 and 13 x 13, `900+10` on 19 x 19.
 
 ### Board games (rev. 9.12)
 
@@ -1500,7 +1725,7 @@ action log, which stay off Nostr.
 | field | value |
 |---|---|
 | game, mode | `hyperbitcoinization`: `live` (90 seconds a turn), `correspondence` (24 hours a turn) |
-| ladder | none: no `32152`, no `rates`, no tier, no block; the season is the league's own table (below) |
+| ladder | none: no `32152`, no `rates`, no tier; the season is the league's own table (below). No block, unless the season gives the game a `weight` (rev. 9.26, draft: [Table blocks](#table-blocks-rev-926-draft)) |
 | result | one `2154` of its own shape (below), for a rated or tournament match only |
 | chat | a table chat per match (NIP-28), a team chat per team of a clan match (NIP-17) |
 
@@ -1557,9 +1782,25 @@ end. Tags, in this order: `["game", "hyperbitcoinization"]`, `["mode", "live" | 
 match's winning team shares place 1), one `["forfeit", "<pubkey>"]` per forfeited player, `["points", "<pubkey>",
 "<n>"]` per player of a rated free-for-all, `["elo", "<pubkey>", "<before>", "<after>"]` per player of a rated 1v1 or
 team match, the table chat's `["e", <channel id>, "", "root"]`, a tournament match's `["a", "31923:<league
-pubkey>:<d>", ""]`, and `alt`. The content states a forfeit's public reason, else it is empty. No ladder `a`, no
-`challenger`/`challenged`, no `block`: the result mines nothing, and the consensus rules do not read it. The season
-table of a client is the sum of these rows of one `season`.
+pubkey>:<d>", ""]`, and `alt`. The content states a forfeit's public reason, else it is empty. No ladder `a` and no
+`challenger`/`challenged`. While the season has no `weight` for the game, there is no `block` either: the result
+mines nothing, and the consensus rules do not read it. The season table of a client is the sum of these rows of one
+`season`.
+
+**The result while the game mines (rev. 9.26, draft).** While a `weight` for `hyperbitcoinization/<mode>` is in
+force, the one `2154` of a rated free-for-all or 1v1 outside a tournament is a block candidate
+([Table blocks](#table-blocks-rev-926-draft)). Its `created_at` is then the time of the attestation, as for every
+block candidate (never before the previous attestation of the season), not the end of the match. After the tags above
+and before `alt` it carries, in this order: `["trust", <trust key>, "<minimum>"]`; one `["gate", "<pubkey>",
+"<rank>", "<assertion id>", ""]` per seat that was pinned, the winner first, then the losers in seat order (the list
+id is empty: a table has no two gatekeepers); one `["listed", "<pubkey>", "<pubkey>", "<list id>", "<list id>"]` per
+loser the winner and they list each other as opponents, with the newest opponent list of each of the two at the
+start; one `["clan", "<pubkey>", "<clan address>"]` per seat that was in a clan at the start;
+`["conquests", "<winner's pubkey>", "<count>"]`, the territories the winner took in the match; and
+`["block", "<height>" | "", "<previous block's id>"]`. A match without a single winner (below) is attested without
+`trust`, `gate`, `listed`, `clan`, `conquests` and `block`; a match that was not pinned at its start has a `block`
+with an empty height and none of the five. A team match, a tournament match and every match while the game has no
+weight keep the result of rev. 9.24 unchanged. The league signs one `2154` per match in either case, never both.
 
 **Tournaments.** A Hyperbitcoinization tournament is an ordinary `31923` and is played as free-for-all tables of 3 to 6
 whose best move on until one final table, or as a 1v1 knockout. Every table is one match the league starts on its
@@ -2542,7 +2783,7 @@ gets a new key, and the ladders name the key in their `trust` tag.
   version of the anchor list the rank was computed from.
 - **Anchor subtree** (rev. 5). Each assertion also carries `["anchor", "<anchor pubkey>", "<percent>"]`,
   the anchor with the largest share in the player's trust; consensus rule 7 of the
-  [season chain](#consensus-rules-season-chain-v1) uses it. It is an additional output of the same
+  [season chain](#consensus-rules-season-chain-v2) uses it. It is an additional output of the same
   algorithm; the rank does not change, so the trust key stays the same.
 
 ### Anchor list (`30000`, rev. 4)
@@ -2551,8 +2792,9 @@ The association decided that paid membership is public; the site shows a member 
 therefore publishes the anchors as a NIP-51 follow set: `d` = `esports/<league key>/anchors`,
 `title`, `description`, one `p` per anchor, `alt`. It publishes a new version whenever the anchor set
 changes, before the trust run that uses it, and every assertion of that run references the version by
-`e`. With the anchor list, the players' opponent lists and the counted reports, anyone can recompute
-every rank (relay proof, round 4).
+`e`. With the anchor list and the players' opponent lists, anyone can recompute every rank that no
+admin decision touched (relay proof, round 4); which reports an admin confirmed and which keys are
+excluded stays on the league server in V1 (see [Reports](#reports-1984-reused-from-nip-56)).
 
 The list is addressable, so relays keep only its newest version, while older assertions still point at
 the version they were computed from. The league archives every version and serves it by id, like the
@@ -2617,7 +2859,8 @@ ranks can be recomputed too (see [Anchor list](#anchor-list-30000-rev-4)).
 
 Inputs: the **anchors** (the paid members of the association for the current or the previous year,
 from the association's API, and the league admins; published as the [anchor list](#anchor-list-30000-rev-4)),
-the newest opponent list of every pubkey, the counted reports and the admin exclusions (see
+the newest opponent list of every pubkey, the reports an admin confirmed that count, and the admin
+exclusions (see
 [Reports](#reports-1984-reused-from-nip-56)).
 
 1. Remove excluded pubkeys.
@@ -2670,16 +2913,20 @@ A player reports another with a NIP-56 report: `p` with the target and a NIP-56 
 `l` of `multi-account`, `result-fixing`, `cheating`, `abuse`. `content` is a public reason; evidence
 never goes into the event.
 
-A report **counts** for a run if it carries the league namespace, its author had rank at least 50 in
-the previous run, it is at most 365 days old and no admin has dismissed it; one report per author and
-target. Each counted report halves the target's raw trust, at most two before an admin decides. An
-admin either dismisses the report (it stops counting) or excludes the target (raw 0; the target is
-removed from the graph, so its own entries stop vouching for anyone). In V1 these decisions stay on
-the league server; their effect is public in the assertion.
+A report **counts** for a run only after a league admin **confirmed** it. Until then it is waiting:
+it is read and archived, admins see it, and it has no effect on anyone's rank. A confirmed report
+counts if it carries the league namespace, its author had rank at least 50 in the previous run and is
+not excluded, and it is at most 365 days old; one report per author and target. Each counted report
+halves the target's raw trust, and at most two count. An admin confirms a report, dismisses it (it
+does not count; withdrawing a confirmation is a dismissal, and the report stops counting from the
+next run) or excludes the target (raw 0; the target is removed from the graph, so its own entries
+stop vouching for anyone). In V1 these decisions stay on the league server; their effect is public in
+the assertion.
 
-The cap is deliberate: a player who lost must not be able to eject the winner with a report. Two
-independent trusted reports push an account near the minimum below it until an admin looks.
-Reports without the league namespace (general Nostr moderation) do not count.
+The confirmation is deliberate: a report on its own must not lower a rank, or two trusted accounts
+could push a player below the minimum by reporting. The cap stays: confirmed reports take a player at
+most two halvings down; removing a key from the graph is an exclusion. Reports without the league
+namespace (general Nostr moderation) do not count.
 
 ### New players
 
@@ -2705,8 +2952,8 @@ players; at 0 only the mutual listing remains.
   are not usable, because the league cannot read them. The app says so next to the button, since its
   users do not see that it runs on Nostr.
 - **Reports are public**, with the reporter's pubkey. A player who does not want to be seen reporting
-  uses the league's support channel; an admin handles such a report, and it is not counted
-  automatically.
+  uses the league's support channel; an admin handles such a report; it never enters the rank,
+  since only public league reports that an admin confirmed count.
 - **Ranks are public** for every player who ever had a rank above 0; newcomers nobody listed have no
   assertion.
 - **Membership is public** (decision of the association for this league). The anchor list names the
@@ -2794,7 +3041,7 @@ the unrated semi-final #422 gives nothing (relay proof, round 4).
 ## Season chain (rev. 5)
 
 From revision 5 on, every season is its own **chain** with a fixed **supply** of sats, and winning is
-the proof of work. A win that passes the [consensus rules](#consensus-rules-season-chain-v1) is a
+the proof of work. A win that passes the [consensus rules](#consensus-rules-season-chain-v2) is a
 **block** and earns a **block reward**. Blocks count in the order the league signs its attestations,
 and each attestation names the block before it, as in Bitcoin. Rewards stay pending during the season
 and are paid once, at season end, after a public review. The league signs the order and its
@@ -2831,19 +3078,20 @@ Its `created_at` is the time of Block 0 (`T0`), and its id is the hash that bloc
 |---|---|---|
 | `season` | `<season slug>` | the season, as in the ladders |
 | `supply` | `<sats>` | the season's supply: the most its blocks pay out, settled after the season end (rev. 9.5: no reserve balance is required at Block 0) |
-| `subsidy` | `<sats>` | the base reward per winning player in era 1 at weight 1 |
+| `subsidy` | `<sats>` | the base reward per winning player in era 1 of the game's share key at weight 1 |
 | `weight` | `<game>/<mode>`, `<factor>` | one row per game and mode that mines: the factor **per winning player**, a decimal with at most three decimal places. A game and mode without a row does not mine |
 | `group` | `<share key>`, `<game>`, `<game>`, ... | rev. 9.5, optional: the listed games count as one for rules 5 and 9, under the share key; a game is in at most one group, and a share key is never the slug of a game |
-| `share` | `<share key>`, `<percent>` | share cap of the game per era (rule 9), 1 to 100; absent means 100. The share key is the game's `group`, otherwise the game |
+| `share` | `<share key>`, `<percent>` | the share key's part of the supply, 1 to 100: its **pot** is `floor(supply * percent / 100)` (rev. 9.27). The shares add up to at most 100; a share key without a row has no pot and never mines. The share key is the game's `group`, otherwise the game. Fixed for the season |
 | `daily` | `<share key>`, `<blocks>` | block weight limit: blocks per winning player, share key and UTC day (rule 5); absent means no limit |
-| `halving` | `<seconds>` | length of an era; era `n` starts at `T0 + (n - 1) * halving` |
+| `eras` | `<count>` | rev. 9.27: the number of eras of every share key, a positive integer; after its last era a share key is closed. No date is part of it |
 | `ends` | `<unix seconds>` | the fixed end of the season; every ladder of the season closes with this `ends` |
 | `claim` | `<seconds>` | claim window for players who cannot be paid at settlement |
-| `consensus` | `season-chain-v1` | the rule set of this NIP by which blocks are valid |
+| `consensus` | `season-chain-v2` | the rule set of this NIP by which blocks are valid (rev. 9.27) |
 | `a` | the season's announcement `31923` | |
 | `pairlimit` | `<per UTC day>`, `<per season>` | blocks per pairing (rules 4 and 8); absent means `1`, `3` |
-| `subtree` | `<percent>` | rule 7: two players are in the same anchor subtree if both shares of the same anchor are at least this; absent means `51`; `101` switches rule 7 off |
-| `moves` | `<full moves>` | rule 2: the minimum length of a chess game; absent means `20` |
+| `subtree` | `<percent>`, `<pair limit>` | rule 7: two players are in the same anchor subtree if both shares of the same anchor are at least this; absent means `51`; `101` switches rule 7 off. Rev. 9.30, optional: the blocks such a pair may mine against each other in a season over every game, a non-negative integer; absent means `0`, they never mine |
+| `moves` | `<full moves>` | rule 2: the minimum length of a game in full moves, for chess and the board games; absent means `20` |
+| `moves` | `<game>`, `<full moves>` | rev. 9.30, optional, one row per game: that game's minimum in place of the row above; only chess and the board games. This league: `blockli` and `nine-mens-morris` `10` |
 | `solo` | `<entrants>`, `<window wins>`, `<review seconds>` | rev. 9.18, optional: the [solo rules](#solo-blocks-rev-918-draft) of a score window: trusted entrants with a verified value a window needs (the winner included), blocks from score windows per player, share key and season, and the time after a window's end before it can be attested; absent means `5`, `3`, `172800`. The league signs it when a score game has a `weight` |
 | `e` | the release label (`1985`); the admin list version (`30000`); optionally the reserve (`9041`, rev. 9.5: optional) | which reference is which follows from the kind |
 | `p` | `<admin>`, `<relay>`, `release` | the admin who released Block 0 |
@@ -2857,7 +3105,8 @@ in the ladders, where they were; the genesis holds only what spans all games: on
 reward schedule, one set of caps.
 
 **Parameter digest.** `P` is the list of the genesis tags whose name is one of `season`, `supply`,
-`subsidy`, `weight`, `group` (rev. 9.5), `share`, `daily`, `pairlimit`, `subtree`, `moves`, `solo` (rev. 9.18), `halving`,
+`subsidy`, `weight`, `group` (rev. 9.5), `share`, `daily`, `pairlimit`, `subtree`, `moves`, `solo` (rev. 9.18), `eras`
+(rev. 9.27),
 `ends`, `claim`, `consensus`, in event order. The
 digest is `SHA-256` of the UTF-8 JSON serialization of `[<content>, P]`, without whitespace and with
 the escaping rules of NIP-01's event serialization.
@@ -2880,16 +3129,86 @@ admins; the test bed's season 5 was released that way.)
 
 ### Eras and rewards
 
-For an attestation with `created_at` `t`: era `n = floor((t - T0) / halving) + 1`, and the reward per
-winning player is `floor(subsidy * w / 2^(n - 1))`, with the weight `w` of the ladder's game and mode,
-computed in integers (`w` in thousandths: `subsidy * w_milli / (1000 * 2^(n - 1))`, rounded down).
-The era and the reward are fixed when the league signs the attestation; within an era every valid win
-of a game and mode pays the same, and a halving never reverses. Before a game the app can only say
-"about" the reward: the attestation may fall into the next era.
+Every number here is an integer, and every division rounds down.
 
-The **era budget** `B_n = floor(supply / 2^n)` (half the supply in era 1, a quarter in era 2, ...)
-exists only for the share cap (rule 9). Mining stops when a block no longer fits the remaining supply;
-ratings go on until `ends`.
+**Pot.** Every share key `k` (a game's `group`, otherwise the game) has a pot, fixed by the genesis:
+
+    pot_k = floor(supply * share_k / 100)
+
+A share key without a `share` has no pot. What the rounding loses, and every percent that no share key has, belong
+to no game: they are part of the **rest**.
+
+**Bounds.** A share key halves `eras` times, by what it has mined. Its era `n` (1 to `eras`) ends when the key
+has mined
+
+    bound_k(n) = pot_k - floor(pot_k / 2^n)
+
+so era 1 holds about half the pot, era 2 a quarter, and the last era ends `floor(pot_k / 2^eras)` below the pot.
+
+**The era of a block.** Let `m` be the sum of the block rewards of all earlier blocks of the candidate's share key
+in this chain, the blocks voided by the review included. The candidate's era is the smallest `n` from 1 to `eras`
+with `m < bound_k(n)`. If there is none, the share key is **closed**: the win does not mine (rule 9), and no later
+win of that share key does. `created_at` plays no part: a win pays the same on the first day of the season and on
+the last, as long as its game stands in the same era.
+
+**Reward.** The reward per winning player is `floor(subsidy * w / 2^(n - 1))`, with the weight `w` of the ladder's
+game and mode in force for the candidate, computed in integers (`w` in thousandths:
+`subsidy * w_milli / (1000 * 2^(n - 1))`, rounded down). The block reward is that times the winning players
+(rule 6).
+
+**Crossing a bound.** The era is decided by `m` before the block. The block pays the full reward of that era and
+may end above the bound, also above the last one; the next block of the share key is then judged by the new `m`.
+Two guards hold for every block, with `mined` the rewards of all earlier blocks of the chain: `m + reward <= pot_k`
+(rule 9) and `mined + reward <= supply` (rule 0).
+
+The era and the reward follow from the order of the blocks alone, and the league signs that order; a halving never
+reverses, since a voided block keeps its sats in `m`. Before a game the app can only say "about" the reward: another
+win of the same share key may be attested first and take the key into its next era.
+
+**The rest.** `supply` minus the rewards of all blocks is what no block mined: the rounding, the percent without a
+share key, what a closed share key left of its pot, and what the season's end left unmined. The season review
+states it as one number. It is paid to nobody; like a voided reward it stays with the league reserve
+([Season end](#season-end)). Mining of a share key stops when it is closed; the season, and the ratings, go on until
+`ends`.
+
+#### Draft check (rev. 9.27)
+
+The league signs a genesis only if, for every `weight` above 0 with a pot behind it:
+
+- the reward per winning player in the last era is at least 1 sat: `floor(subsidy * w_milli / (1000 * 2^(eras - 1))) >= 1`;
+- the largest block of that game and mode in the last era (the reward per winning player times the most winners its
+  mode has) is at most what the last era holds, `floor(pot_k / 2^eras)`.
+
+With the second condition a block that begins in the last era ends at or below the pot. It does not bind the earlier
+eras: where a weight is large against its pot, one block can pass more than one bound, and the pot guard of rule 9
+refuses a block that would end above the pot while a smaller one of the same share key still mines. The check is the
+league's; a reader needs only the rules above. A `weight` change of a live season
+([Parameter changes](#parameter-changes-2158)) is held to the same two conditions.
+
+#### Worked example (rev. 9.27)
+
+A season with `supply` 10 001, `subsidy` 1 000, `eras` 2, `share` chess 60 and board-games 30 (a `group` of the
+board games), and the weights chess blitz 1, chess correspondence 2, Blockli blitz 1. No other limit is in the way.
+
+| share key | pot | bound(1) | bound(2) | the last era holds |
+|---|---|---|---|---|
+| chess | floor(10 001 * 60 / 100) = 6 000 | 6 000 - 3 000 = 3 000 | 6 000 - 1 500 = 4 500 | 1 500 |
+| board-games | floor(10 001 * 30 / 100) = 3 000 | 3 000 - 1 500 = 1 500 | 3 000 - 750 = 2 250 | 750 |
+
+Draft check: in era 2 chess blitz pays 500, correspondence 1 000 (at most 1 500), Blockli blitz 500 (at most 750).
+
+| win | `m` before | era | reward | `m` after | |
+|---|---|---|---|---|---|
+| chess correspondence | 0 | 1 (0 < 3 000) | 2 000 | 2 000 | block 1 |
+| chess correspondence | 2 000 | 1 (2 000 < 3 000) | 2 000 | 4 000 | block 2: it **crosses** bound(1) and pays era 1 in full |
+| Blockli blitz | 0 | 1 (0 < 1 500) | 1 000 | 1 000 | block 3; chess does not move the board games |
+| chess correspondence | 4 000 | 2 (4 000 >= 3 000, 4 000 < 4 500) | 1 000 | 5 000 | block 4: it crosses the last bound; 5 000 <= 6 000 |
+| chess blitz | 5 000 | none (5 000 >= 4 500) | 0 | 5 000 | no block, rule 9: chess is **closed** |
+| Blockli blitz | 1 000 | 1 (1 000 < 1 500) | 1 000 | 2 000 | block 5: it crosses bound(1) of the board games |
+
+Mined: 7 000. The rest is 10 001 - 7 000 = 3 001: 1 001 that no share key had (10 001 - 6 000 - 3 000), 1 000 that
+chess left of its pot when it closed, and 1 000 the board games had not mined at `ends`. The app's tests hold the
+engine to this table (`AmountHalvingTest`).
 
 ### Blocks (`block` in `2154`)
 
@@ -2920,7 +3239,7 @@ attests its first place once, with the window's `31923` as `a` and a `block` tag
 [solo rules](#solo-blocks-rev-918-draft) decide whether it mines. A score window has no other attestation and no
 loser. A leaderboard an organizer opened is a tournament like any other: no attestation, no block.
 
-### Consensus rules (`season-chain-v1`)
+### Consensus rules (`season-chain-v2`)
 
 A candidate mines if, checked against the blocks up to the id in its `block` tag and with the
 parameters in force at its `created_at` (the genesis, changed by every [parameter change](#parameter-changes-2158)
@@ -2937,8 +3256,10 @@ the first rule it fails, in this order.
    also where the trust gate does not need it.
 2. **A real game.** `resolution` `confirmed` or `admin`; a forfeit never mines. Chess: the counted
    game record has at least `moves` full moves (default 20: the last move number is 20 or more), which
-   also excludes a resignation before move 10. Board games (rev. 9.13): the game the league played has at
-   least `moves` full moves too, counted the same way (a player's move and the answer to it are one). Rocket League: a complete series, which the report rules guarantee.
+   also excludes a resignation before move 10. Rev. 9.30: `moves` is the game's own row (`["moves", "<game>", "<n>"]`)
+   if the parameters in force have one, otherwise the row without a game; for this league Blockli and nine men's
+   morris need 10, chess and every other game 20. Board games (rev. 9.13): the game the league played has at
+   least `moves` full moves too, counted the same way (a player's move and the answer to it are one); Blockspace (rev. 9.26, draft), whose sides do not move in turn, has at least `moves` transactions set by both sides together, passes not counted. Rocket League: a complete series, which the report rules guarantee.
 3. **Not the same clan**: no winning and losing player share a `clan` row value.
 4. **Blocks per pairing and day.** Fewer earlier blocks of the same pairing on the same UTC day of
    `created_at` than the first value of `pairlimit` (default 1). The pairing is the two rated entities: two players, or two lineups in a series.
@@ -2951,11 +3272,17 @@ the first rule it fails, in this order.
    their `gate` rows) that name the same `anchor` with a share of at least `subtree` percent (default
    51; `101` switches the rule off). The other roster players of a series are not compared. Revision 5
    worded this rule for every winning and losing player; revision 6 corrects the wording to what the
-   revision-5 examples and the sample ledger compute.
+   revision-5 examples and the sample ledger compute. Rev. 9.30: such a pair still mines while the two players have
+   fewer earlier blocks against each other in the season, over every game and whoever won (unlike rule 8, which counts
+   per game), than the third value of `subtree` (default 0: never). This league allows 1: a pair of one subtree mines
+   its first block of a season in any game, and every later win of the two, in any game, is refused `same-subtree`.
 8. **Blocks per pairing and season.** Fewer earlier blocks of the same pairing in the season than the
    second value of `pairlimit` (default 3).
-9. **Share cap per game and era.** The rewards of the blocks of the game's share key (its `group`,
-   otherwise the game) in this era, this one included, stay within `floor(B_n * share / 100)`.
+9. **The share key is open** (rev. 9.27; reason `key-closed`). The game's share key (its `group`, otherwise the
+   game) is not closed: with `m` the rewards of its earlier blocks, an era `n` from 1 to `eras` has
+   `m < bound(n)` ([Eras and rewards](#eras-and-rewards)), and the block stays within the pot:
+   `m + reward <= pot`. A share key without a `share` in the genesis has pot 0 and is closed from Block 0 on.
+   Rule 9 comes last: a win that fails another rule has that rule's reason, also while its share key is closed.
 
 #### Solo blocks (rev. 9.18, draft)
 
@@ -2990,6 +3317,57 @@ winner and the field, the genesis' `solo` and `subtree`, and the earlier blocks.
 field's values were verified: those values stay league data (rev. 9.17), so rule 1 rests on the league's word
 that each `gate` row of the field belongs to an entrant with a verified value, as rule 2 rests on it for the winner.
 
+#### Table blocks (rev. 9.26, draft)
+
+A **table candidate** is the winner of a rated Hyperbitcoinization match of 2 to 6 seats
+([Hyperbitcoinization](#hyperbitcoinization-rev-924-draft)): one winning player, and every other seat a loser. One
+match is at most one block, and the block has one winner whatever the number of seats. The principle: **the winner
+mines only if they would have mined against every other seat one by one.**
+
+The candidate exists only for a free-for-all or a 1v1 that is rated (every seat a player at the start, begun in the
+live season), not part of a tournament, and has a single winner: the seat the rules named the winner holds place 1
+alone and did not forfeit. A team match is no candidate (rev. 9.26 defines no winner of a team for the chain). If the
+bot that played a forfeited seat on wins, nobody won: no candidate. A match that began before Block 0 is not rated; a
+match that ends after the season ended has no season to be attested in.
+
+**Pinned at the start.** While the game has a `weight`, the league pins when the match starts: for every seat the
+trust rank, the assertion and the anchor (a player barred under the fair-play rules is not pinned and so counts as not
+trusted), for every pair of seats whether each one's newest opponent list names the other, and every seat's clan.
+These are the `gate`, `listed` and `clan` rows of the attestation. A match that started while the game had no weight
+has no pin and fails rule 1 with its own reason (`not-pinned`). The pin refuses no match: rated play stays as open as in rev. 9.24.
+
+Rules 1 to 4, 7 and 8 read as follows; rules 0, 5, 6 and 9 hold as above, and the reason is again the first rule the
+candidate fails.
+
+1. **Pinned, trusted and connected, every seat.** The match was pinned at its start (`not-pinned`: the attestation
+   has no `trust` row). The winner and every loser are at or above the trust minimum in their `gate`
+   rows (`not-trusted`), and the winner has a `listed` row with every loser (`not-connected`).
+2. **A fully played match.** Every seat played to the end: if any seat forfeited, by leaving or by letting its turns
+   run out, the match is a `forfeit` and mines nothing, whether or not other losers stayed. A forfeiter is placed
+   last and is never the winner; the match stays rated and the forfeiter keeps the loss. And the winner took at
+   least one territory: a `conquests` count of 0 mines nothing (`no-conquest`). The count is the territories taken by
+   the actions the winner sent themselves, an attack or a 51% attack; a turn the clock ended takes none. There is no
+   minimum length: `moves` counts for chess and the board games only.
+3. **Not the same clan.** No loser shares the winner's clan of the start (`same-clan`).
+4. **Pairing limit per day.** For every loser, the pairing of the winner and that loser, per game and whoever of the
+   two won, has fewer blocks on the UTC day than `pairlimit` allows (`pairing-daily-limit`). A block of a table counts
+   once in the pairing of its winner with each of its losers. The pairing of two players is the same at a table of two
+   and at any larger table, so a third seat never resets it.
+7. **Not the winner's anchor subtree.** No loser shares the winner's `anchor` with both shares at least `subtree`
+   percent (`same-subtree`), unless the pairing of the two has fewer blocks in the season than the third value of
+   `subtree` (rev. 9.30).
+8. **Pairing limit per season.** As rule 4, over the season (`pairing-season-limit`).
+
+Rule 5 counts the block for the winner alone, rule 9 for the share key `hyperbitcoinization`; the reward is the
+subsidy of that share key's era times the `weight`, for one player.
+
+A reader recomputes every table rule from the attestation alone: its `place` and `forfeit` rows give the winner, the
+losers and whether the match had a forfeit; its `conquests` row gives the rest of rule 2, which rests on the league's
+word as the match's log is not published; its `gate`, `listed` and `clan` rows give rules 1, 3 and 7 (the anchor of a seat is in the assertion its `gate`
+row names); the earlier blocks
+give rules 4, 5, 8 and 9. What it cannot check is that the pin was taken at the start and not later: that rests on
+the league's word, as the pin of every other game does.
+
 Rules 4, 5, 8, 9 and the supply part of 0 depend on earlier blocks; that is why the tip is pinned.
 Blocks that the review voids later keep their place for all counters: a correction never changes a
 later block or its reward.
@@ -3004,19 +3382,21 @@ re-forecasts from the live data. Every change is a regular event signed by the l
 | `e` | the genesis of the season; the version of the admin list |
 | `effective` | `<unix seconds>`: the change is in force for every attestation with a `created_at` from here on; not earlier than the change's own `created_at` |
 | `tip` | the newest block of the chain when the change was signed |
-| `weight`, `share`, `daily`, `pairlimit`, `subtree`, `moves` | the changed parameters, in the formats of the genesis. A `weight`, `share` or `daily` row adds or replaces the row for its game (and mode) or share key; weight `0` stops a game from mining. Rev. 9.5: a game or mode that starts to mine needs a `share` and a `daily` row for its share key in force, so a new game brings its weight, share and daily limit in the same change |
+| `weight`, `daily`, `pairlimit`, `subtree`, `moves` | the changed parameters, in the formats of the genesis (rev. 9.30: a `moves` row with a game adds or replaces that game's minimum; a `subtree` row without a third value keeps the pair limit in force). A `weight` or `daily` row adds or replaces the row for its game (and mode) or share key; weight `0` stops a game from mining. Rev. 9.27: there is no `share` row, the shares are those of the genesis. A game or mode that starts to mine needs a `share` of its share key in the genesis and a `daily` row in force, so a new game brings its weight and its daily limit in the same change, and a game whose share key has no share in the genesis cannot start to mine before the next season. The changed weights pass the [draft check](#draft-check-rev-927) |
 | `p` | `<admin>`, `<relay>`, `change`: who made the change, a key of the admin list |
 | `alt` | NIP-31 text |
 
-`content` states why. Supply, subsidy, eras, `ends`, `claim`, the share groups, `solo` (rev. 9.18) and the rule
+`content` states why. Supply, subsidy, `eras`, the shares (rev. 9.27: a share is a pot, and every bound follows
+from it), `ends`, `claim`, the share groups, `solo` (rev. 9.18) and the rule
 set cannot change during a season. Changes apply in the order of `effective` (then `created_at`, then id); the last one that sets
 a parameter wins.
 
 **Never retroactive.** A change applies only to attestations signed at or after `effective`, and the
 league signs no attestation at or after `effective` whose `block` tag names a block before `tip`.
 Blocks attested before are evaluated, and paid, with the parameters that were in force for them.
-Within an era every valid win of a game pays the same **between two changes**; the app says "about"
-before a game for this reason too.
+Within an era of its share key every valid win of a game and mode pays the same **between two changes**; the app
+says "about" before a game for this reason too. A changed weight never moves an era: `m` is the sats that were
+mined, whatever weight mined them.
 
 **What a reader can check.** The parameters for every candidate follow from the genesis and the
 changes on the relays (`{"kinds":[2158],"authors":["<league>"],"#e":["<genesis id>"]}`). A change
@@ -3159,7 +3539,7 @@ memberships, opponent lists, tournament sign-ups and zaps to the reserve go on. 
 
 | signed by the league | derived by everyone |
 |---|---|
-| the parameters (genesis), released by a listed admin's label; their changes (`2158`) | eras, rewards, the era budgets; the parameters in force for each block |
+| the parameters (genesis), released by a listed admin's label; their changes (`2158`) | pots and bounds, the era of every block, rewards, the rest; the parameters in force for each block |
 | the order of blocks (`block`: height and link, or the tip) | whether a win mines, and why not |
 | the corrections of the review (`void-block` labels) | mined, remaining and voided supply; share per game |
 | the payouts (`2157`) with invoice and preimage | the amount each player is owed; fee shares; the reserve balance |
@@ -3510,7 +3890,8 @@ Per kind:
 11. **2150**: the author is an acting captain of the `challenger` lineup (solo game: is the
     `challenger` `p`); there is exactly one `challenger`, one `challenged` (lineup `a` or player `p`,
     never both) and one ladder reference; lineups belong to the ladder's game and mode; a chess team
-    match carries one `boards` allowed by the registry and no `bo`, `zap` or `color` (rev. 9.22), a solo chess game
+    match carries one `boards` allowed by the registry and no `bo`, `zap` or `color` (rev. 9.22; a Blockli team match
+    the same, rev. 9.25), a solo chess game
     carries `color` and neither `bo` nor `boards`; the ladder belongs to this league and
     `created_at` lies in its season window (at submission: the ladder has no `ends` yet); `bo` is allowed for the game; one to three
     `start` values, each later than `created_at`; `respond_by` is later than `created_at` and within
@@ -3641,13 +4022,16 @@ Per kind:
     and `thumb` are the URLs of that game and tier. **8**: signed by the badge key; one `a` to a rank
     badge definition and one `p`, the player of its `d`; at most one award per definition.
 26. **2156** (rev. 5): signed by the league key; `season`, `supply`, `subsidy`, at least one `weight`,
-    `halving`, `ends`, `claim`, `consensus` `season-chain-v1` present; integers positive, weights
-    positive decimals with at most three decimal places, `share` between 1 and 100, `ends` later than
+    `eras`, `ends`, `claim`, `consensus` `season-chain-v2` present and no `halving` (rev. 9.27; a genesis
+    with `halving` and `season-chain-v1` is read by revision 9.26); integers positive, weights
+    positive decimals with at most three decimal places, `share` between 1 and 100 and the shares at most 100
+    together, `ends` later than
     `created_at`; one `a` to the season's `31923` announcement; at most one `e` to the league's
     reserve goal (`9041`; rev. 9.5: optional, before it required); one `e` to the release label, one
     `e` to a version of the admin list and one `p` with role `release` as in
-    [Release](#season-genesis-2156); `pairlimit` two positive integers, `subtree` 51 to 101, `moves` a
-    positive integer; every `group` (rev. 9.5) names a share key that is no game slug and at least two
+    [Release](#season-genesis-2156); `pairlimit` two positive integers, `subtree` 51 to 101 and optionally a
+    non-negative pair limit (rev. 9.30), `moves` a positive integer, and every `moves` row with a game (rev. 9.30)
+    names chess or a board game, at most once; every `group` (rev. 9.5) names a share key that is no game slug and at least two
     games, and no game is in two groups; at most one genesis per season; the previous chain season has
     ended (its `ends` is not later than this `created_at`). Revision 5 also required that `supply` does
     not exceed the reserve balance at `created_at`; revision 9.5 drops that: the supply is the most the
@@ -3656,7 +4040,7 @@ Per kind:
     with a winner, none on others; a non-empty height is the previous block's height plus 1 (1 after
     the genesis), and no other block names the same previous block; an empty height names the newest
     block at signing; a block passes, and a non-mining candidate fails, the
-    [consensus rules](#consensus-rules-season-chain-v1) checked against the blocks up to the named id.
+    [consensus rules](#consensus-rules-season-chain-v2) checked against the blocks up to the named id.
     The `gate` rows follow the revision-5 rule for opponent-list ids. Rev. 7: an attestation with a
     tournament `a` has no `block` tag; it is not a rated result "with a winner" for this rule, and no
     block counts it.
@@ -3677,11 +4061,12 @@ Per kind:
     `e` to a version of the admin list and one `p` with role `change` listed in it; `effective` not
     earlier than `created_at` and not later than the genesis' `ends`; `tip` is the newest block of the
     chain at `created_at`, and no attestation with a `created_at` at or after `effective` names an
-    earlier block in its `block` tag; only `weight`, `share`, `daily`, `pairlimit`, `subtree` and
-    `moves` rows, with the formats of the genesis; `content` the reason.
+    earlier block in its `block` tag; only `weight`, `daily`, `pairlimit`, `subtree` and
+    `moves` rows, with the formats of the genesis (rev. 9.30 included), and no `share` row (rev. 9.27: a change that carries one is
+    invalid as a whole); `content` the reason.
 33. **30000** (admin list, rev. 5): signed by the league key; `d` = `esports/<league key>/admins`.
 31. **30382** (rev. 5): the `anchor` row names an anchor of the anchor list the assertion references,
-    with an integer share from 0 to 100, as computed in [Anchor subtree](#consensus-rules-season-chain-v1).
+    with an integer share from 0 to 100, as computed in [Anchor subtree](#consensus-rules-season-chain-v2).
 34. **22150** (tournament consent, rev. 7): checked by the league only, never published; see
     [Tournament Consent](#tournament-consent-22150) for the checks. A league relay refuses the kind like
     any event not from the league publisher. A reader that meets a `22150` anywhere gives it no meaning:
@@ -4717,7 +5102,7 @@ These stay on the league server, on purpose:
 | every earlier version of a membership (`12150`) | relays keep only the newest; a membership history needs the league's own archive |
 | earlier versions of opponent lists (`30000`) and trust assertions (`30382`) referenced by a `gate` | relays keep only the newest; the league archives them and serves them by id as gate evidence |
 | the ranks of all active lineup players at each accept | the eligibility snapshot behind condition 3 of the trust gate; only the rated players' rows go into the attestation |
-| report reviews (dismissed, excluded) and their reasons | admin decisions in V1; their effect is public in the assertion |
+| report reviews (confirmed, dismissed, excluded) and their reasons | admin decisions in V1; their effect is public in the assertion |
 | Nostr contact lists (kind `3`) | read and cached for suggestions and mutual contacts; never written |
 | Block Height, Global Rating | views computed from public ladders and attestations, like the clan rating |
 | rewards, eras, pending sums, mined and remaining supply, reserve balance (rev. 5) | derived from the genesis, the `block` tags, the labels and the receipts; a signed copy would be a second truth |
@@ -4814,7 +5199,7 @@ table of the `nostr-protocol/nips` README at `b82211e` (head, 2026-09-25 13:51 U
 `"kind === 2156"`, `"kind == 2156"`, `"kind\":2156"` and the same five for `2157` 0 hits (controls
 `"kind: 30023"` 954, `"kind === 30023"` 353); the four EINUNDZWANZIG repositories contain neither number
 (control `32121`: 7 files in `einundzwanzig-verein`). The new tags `block`, `supply`, `subsidy`,
-`weight`, `share`, `daily`, `halving`, `consensus` and `anchor` appear in none of the 100 NIP files
+`weight`, `share`, `daily`, `halving` (until rev. 9.26; its successor `eras` of rev. 9.27 was not searched for), `consensus` and `anchor` appear in none of the 100 NIP files
 (snapshot at `62d5fed`; `b82211e` changed only the README) nor in the README's tag table (controls:
 `["zap"` in `57.md`, `["rank"` in `85.md`). `claim` is a tag of NIP-43 (`["claim", "<invite code>"]` in
 a relay join request); tags are read per kind, and in `2156` it only names the claim window. `x` is
@@ -5608,6 +5993,9 @@ the association's API). Trust minimum 50.
   erin 1001, bob 979, carol 971.
 
 #### Trust key description (kind `0`, NIP-85 appendix 1)
+
+This example was signed before rev. 9.26. Since then the `about` text ends "a report counts only
+after a league admin confirmed it, each counted report halves, at most two count."
 
 ```json
 {
@@ -6443,11 +6831,90 @@ Signed by the league's LNURL server key. `description` is the sponsor desk's zap
 
 ### Revision 5: the Pre-Season, the season chain, rank badges and a bounty
 
-The test bed's **Pre-Season** is its chain season under the final rules of revision 5, **compressed
-for the examples**: eras of 15 minutes and forty minutes in all (production: eras of weeks, a season of
-months). In production it is the league's first chain season. Supply 1 000 000 sats, subsidy 2 100,
-weights per winning player chess blitz 1, correspondence 2, Rocket League 2v2 2.5, share cap 50 % per
-game and era, 10 blocks per player, game and day, and the looser Pre-Season defaults `pairlimit` 3 per
+#### Examples not signed again (rev. 9.27)
+
+The events of this section were signed on the test bed under `season-chain-v1`, before revision 9.27, and are
+printed unchanged: the throwaway keys of the test bed are not kept with this document, so nothing here was signed
+again, and no signature was altered. They stay valid examples of their kinds and of the chain's links. What differs
+from a `season-chain-v2` season:
+
+| printed example | difference to revision 9.27 |
+|---|---|
+| Season Genesis (`2156`) | carries `["halving", "900"]` where rev. 9.27 has `["eras", "<count>"]`, and `["consensus", "season-chain-v1"]` where rev. 9.27 has `["consensus", "season-chain-v2"]`; its message speaks of eras of 15 minutes. All other tags are as in rev. 9.27 |
+| Release (`1985`) | its `x` is the digest over the tag list of revision 5 (with `halving`); the tags are the same, the value differs. With the tags of the [unsigned genesis below](#season-genesis-2156-under-season-chain-v2-unsigned) it is `314e25bb8e2642cd7f7532b3a7bbfd83ad9c0bba84effaa186cc88fa5eb5a638` |
+| Parameter Change (`2158`) | no tag differs (it changes `pairlimit` and `subtree`, no `share`); it names the genesis above by `e` |
+| Ladder (`32152`), League Attestations (`2154`) #431, #434 and #435, Correction (`1985`), Payouts (`2157`) of alice and carol | no tag differs; each names the genesis above or a block of its chain by id, so it belongs to that `season-chain-v1` chain |
+| the narrative and the table below | eras, rewards and settlement sums are those of the 15-minute eras: #433 in era 2 (1 050), #435 in era 3 (1 312 each) |
+
+**Revision 9.30.** The two genesis examples (the signed one under `season-chain-v1` and the unsigned one under
+`season-chain-v2`) carry `["subtree", "90"]` without a pair limit and `["moves", "20"]` without per-game rows, and
+the parameter change carries `["subtree", "51"]`. Revision 9.30 reads them as they were signed: 20 full moves for
+every game, and a same-subtree pair never mines (the change keeps the genesis' pair limit, 0). A genesis of this
+league under revision 9.30 carries `["subtree", "90", "1"]`, `["moves", "20"]`, `["moves", "blockli", "10"]` and
+`["moves", "nine-mens-morris", "10"]`; a live season takes the same values by a `2158` with these rows (the first
+`moves` row may be left out, as it changes nothing). Nothing here was signed again.
+
+Read under `season-chain-v2` with `eras` 3, the same four blocks would all stand in era 1 of their game (chess mined
+6 300 of its pot of 500 000, Rocket League 10 500): 2 100 each for #431, #432 and #433, and 5 250 each for alice and
+bob in #435. The settlement would be alice 8 400 (2 100 + 5 250, fees 1 050), bob 6 300, carol 23 100 (2 100,
+bounty 21 000), the rest 983 200 and the voided 2 100. No event with these sums exists.
+
+Every other example of this document (rounds 1 to 4, round 6, revision 9.4, and in this section the reserve, the zap
+receipts, the trust assertion, the admin list, the season announcement, the challenge, the bounty and the badge
+events) carries no tag that revision 9.27 touches.
+
+#### Season Genesis (`2156`) under `season-chain-v2`, unsigned
+
+The tags of the printed genesis as revision 9.27 writes them, with three eras per game. It has no `id` and no `sig`:
+nobody signed it, and the id of its release label (the first `e` after the reserve) would follow from a label that
+carries the new digest. The parameter digest of this content and these tags is
+`314e25bb8e2642cd7f7532b3a7bbfd83ad9c0bba84effaa186cc88fa5eb5a638`; computed the same way, the printed genesis gives
+the `x` of the printed release.
+
+```json
+{
+  "kind": 2156,
+  "pubkey": "8a0f19d2c34bc11582c2ee67470d69379673852cb1939bc9a2eaf81d1ddc4753",
+  "created_at": 1790351100,
+  "tags": [
+    ["season", "pre-season"],
+    ["supply", "1000000"],
+    ["subsidy", "2100"],
+    ["weight", "chess/blitz", "1"],
+    ["weight", "chess/correspondence", "2"],
+    ["weight", "rocket-league/2v2", "2.5"],
+    ["share", "chess", "50"],
+    ["share", "rocket-league", "50"],
+    ["daily", "chess", "10"],
+    ["daily", "rocket-league", "10"],
+    ["pairlimit", "3", "5"],
+    ["subtree", "90"],
+    ["moves", "20"],
+    ["eras", "3"],
+    ["ends", "1790353500"],
+    ["claim", "7776000"],
+    ["consensus", "season-chain-v2"],
+    ["a", "31923:8a0f19d2c34bc11582c2ee67470d69379673852cb1939bc9a2eaf81d1ddc4753:season/pre-season", "wss://relay.example.org"],
+    ["e", "760523a302a189819997f038aedf3eba738a36eff5486dda6427c98bb64f3564", "wss://relay.example.org"],
+    ["e", "<id of the release label that carries this digest>", "wss://relay.example.org"],
+    ["e", "d957dc7bb9ff198912695ccc1cfd314e6d86fc20349189d25f3817b7b69b56e6", "wss://relay.example.org"],
+    ["p", "2a0335d330a81f7c1d701d8c750593d03a0ab3d2c19bbcebd66faa21cb6c078c", "", "release"],
+    ["alt", "Season genesis: TWENTY ONE Esports Pre-Season, Block 0"]
+  ],
+  "content": "25/Sep/2026 TWENTY ONE Esports: Chancellor on brink of second checkmate. Block 0 of the Pre-Season. Demo season of the protocol examples: three eras per game, forty minutes in total."
+}
+```
+
+Each pot is 500 000 sats, with the bounds 250 000, 375 000 and 437 500; the draft check passes (in era 3 chess
+blitz pays 525, correspondence 1 050, a 2v2 block 2 * 1 312 = 2 624, each at most 62 500).
+
+#### The test bed's Pre-Season, as signed
+
+The test bed's **Pre-Season** is its chain season under the final rules of revision 5 (`season-chain-v1`, which
+halved by date), **compressed for the examples**: eras of 15 minutes and forty minutes in all. In production it is
+the league's first chain season. Supply 1 000 000 sats, subsidy 2 100,
+weights per winning player chess blitz 1, correspondence 2, Rocket League 2v2 2.5, a share cap of 50 % per
+game and era (the `share` of `season-chain-v1`), 10 blocks per player, game and day, and the looser Pre-Season defaults `pairlimit` 3 per
 day and 5 per season, `subtree` 90.
 
 It follows the test bed's **season 5** (13:15 to 15:15), which the first draft of revision 5 released
@@ -6605,6 +7072,8 @@ All of it recomputes from relay data alone, on each of the three relays (relay p
 
 #### Release (`1985`) by one admin
 
+Signed before revision 9.27: its `x` is the digest of the `season-chain-v1` genesis below.
+
 ```json
 {
   "kind": 1985,
@@ -6624,6 +7093,9 @@ All of it recomputes from relay data alone, on each of the three relays (relay p
 ```
 
 #### Season Genesis (`2156`), Block 0 of the Pre-Season
+
+Signed before revision 9.27: `halving` and `season-chain-v1` (see
+[Examples not signed again](#examples-not-signed-again-rev-927)).
 
 ```json
 {
@@ -7197,6 +7669,24 @@ record, and its post no `q`.
 ```
 
 ## Open points
+
+- **Revision 9.27 (halving by amount) has no signed example and no relay round-trip.** The printed chain examples
+  are those of `season-chain-v1` ([Examples not signed again](#examples-not-signed-again-rev-927)); the genesis under
+  `season-chain-v2` is printed unsigned. Open as well: the collision check of the tag name `eras` against the NIP
+  repository, which was made for `halving` only; and whether the draft check should also hold the blocks of the
+  earlier eras below their next bound, so that no block passes two bounds (today only the last era is bound, and
+  the pot guard of rule 9 catches the rest).
+
+- **Revision 9.30 (moves per game, rule 7 once a season) prints no signed example.** The app's tests check the
+  tags, the rules and that events without the new forms read as before; no relay round-trip was made, and the tag
+  forms (`moves` and `subtree`, each with two values after the tag name) were not checked against the NIP repository for
+  collisions.
+
+- **Revision 9.28 (Go team matches) prints no example.** Its events are a Blockli team match's with the Go size in the
+  ladder and lineup `a`; the app's tests check them, no relay round-trip was made.
+
+- **Revision 9.25 (Blockli team matches) prints no example.** Its events are a chess team match's with `blockli` in the
+  ladder and lineup `a` and no record `e`; the app's tests check them, no relay round-trip was made.
 
 - **Revision 9.18 (solo blocks) is a draft with conservative defaults the board has not decided** (plan
   "AoE2 und Trackmania", P7). Open: the values of `solo` (5 entrants, 3 window wins per player and share key,

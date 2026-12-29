@@ -5,9 +5,12 @@ namespace App\Support\Navigation;
 use App\Enums\InviteStatus;
 use App\Enums\TournamentStatus;
 use App\Games\Blockfill;
+use App\Games\Blockspace;
 use App\Games\Contracts\Game;
+use App\Games\Contracts\PlayedOnOwnCopy;
 use App\Games\GameKind;
 use App\Games\GameRegistry;
+use App\Games\Go;
 use App\Games\Hyperbitcoinization;
 use App\Games\ProofOfPong;
 use App\Models\BoardGame;
@@ -18,6 +21,7 @@ use App\Models\Tournament;
 use App\Models\User;
 use App\Support\Chess\ChessModes;
 use App\Support\Dock\UpcomingEvents;
+use App\Support\Engagement\HomeBoard;
 use App\Support\GameNames;
 use App\Support\Matches\MempoolStrip;
 use App\Support\RequestMemo;
@@ -42,7 +46,7 @@ use Throwable;
  * same on every page and row 2 always names the game it is about.
  *
  * @phpstan-type NavLink array{key: string, href: string, label: string, short: string, icon: string, test: ?string, mobileTest: ?string, tab: ?string, routes?: list<string>, count?: int}
- * @phpstan-type NavGame array{slug: string, name: string, short: string, colour: string, formats: string, kinds: list<string>, page: string, played: bool, actions: list<NavLink>}
+ * @phpstan-type NavGame array{slug: string, name: string, short: string, colour: string, formats: string, kinds: list<string>, page: string, played: bool, lastAt: ?string, browser: bool, kind: string, meta: string, actions: list<NavLink>}
  */
 final class ShellNavigation
 {
@@ -99,10 +103,10 @@ final class ShellNavigation
     }
 
     /**
-     * Every registered game, the viewer's games first (by their last match),
-     * the others in registry order; the games the config keeps last (user
-     * 2026-10-03: Nine Men's Morris and Checkers) close the list in their
-     * order, played or not.
+     * Every registered game in the registry's display order (`esports.game_order`, rule R19: the browser games
+     * first, Proof of Pong second, then the own-copy games), each marked with whether and when the viewer last
+     * played it. The order no longer moves with what the viewer played (revamp P4, user 2026-10-10): the games
+     * menu shows the viewer's games apart, as "Zuletzt gespielt" (recent()).
      *
      * @return list<NavGame>
      */
@@ -113,24 +117,106 @@ final class ShellNavigation
         }
 
         $lastPlayed = $this->lastPlayed();
-        $tail = array_values(array_filter((array) config('esports.game_order.last', []), is_string(...)));
-        $games = [];
+        // A group of games (Go's sizes) is one entry: its home, under the group's name, played when any member was.
+        $last = fn (Game $game): ?string => max([null, ...array_map(fn (string $slug): ?string => $lastPlayed[$slug] ?? null, $this->registry->covered($game->slug()))]);
 
-        foreach (array_values($this->registry->all()) as $index => $game) {
-            $games[] = [$game, $lastPlayed[$game->slug()] ?? null, $index, array_search($game->slug(), $tail, true)];
-        }
-
-        // The tail games last, in their order; before them the played games by their last match, newest first, then the rest in registry order.
-        usort($games, fn (array $a, array $b): int => [$a[3] === false ? -1 : $a[3], $a[1] === null, $b[1] ?? '', $a[2]] <=> [$b[3] === false ? -1 : $b[3], $b[1] === null, $a[1] ?? '', $b[2]]);
-
-        return $this->games = array_map(fn (array $entry): array => $this->describe($entry[0], $entry[1] !== null), $games);
+        return $this->games = array_map(fn (Game $game): array => $this->describe($game, $last($game), true), array_values($this->registry->listed()));
     }
 
     /**
-     * The order /play, home and the header list the games in: games(), so
-     * Nine Men's Morris and Checkers stand at the end (user 2026-10-03:
-     * "überall ganz nach hinten"), no longer as one block next to chess
-     * (plan "Mühle und Dame", P7).
+     * The viewer's last played games, newest first (the games menu's "Zuletzt gespielt", GamesMenu20.dc.html).
+     *
+     * @return list<NavGame>
+     */
+    public function recent(int $limit = 3): array
+    {
+        $played = array_values(array_filter($this->games(), fn (array $game): bool => $game['lastAt'] !== null));
+        usort($played, fn (array $a, array $b): int => strcmp((string) $b['lastAt'], (string) $a['lastAt']));
+
+        return array_slice($played, 0, $limit);
+    }
+
+    /**
+     * The fixed tabs of a game's bar (rule R5, GameLobby.dc.html `.sn`): Spielen, Matches, Ladder (Blockfill: its
+     * leaderboard and replays), Turniere, Regeln, always in this order; a tab the game does not have is left out,
+     * never moved. Built from the game's own links (actions()), so the bar never promises a page the menus do not
+     * reach. Keys stay those of the old context bar (`ctx-<key>` test hooks).
+     *
+     * @return list<NavLink>
+     */
+    public function gameTabs(string $slug): array
+    {
+        $game = $this->registry->find($slug);
+
+        if ($game === null) {
+            return [];
+        }
+
+        /** @var array<string, NavLink> $actions */
+        $actions = [];
+        foreach ($this->actions($game) as $link) {
+            $actions[$link['key']] = $link;
+        }
+
+        $tabs = [];
+        if (isset($actions['play'])) {
+            $tabs[] = [...$actions['play'], 'label' => __('Play'), 'short' => __('Play')];
+        }
+        if (isset($actions['matches'])) {
+            $tabs[] = $actions['matches'];
+        }
+        if (isset($actions['ladder'])) {
+            $tabs[] = [...$actions['ladder'], 'label' => __('Ladder')];
+        } elseif (isset($actions['leaderboard'])) {
+            $tabs[] = [...$actions['leaderboard'], 'label' => __('Leaderboard')];
+        }
+        if (isset($actions['replays'])) {
+            $tabs[] = $actions['replays'];
+        }
+        // Every game's tournaments are the list filtered to it (Rocket League's "Tournaments & prizes" is this tab).
+        if ($game->kind() !== GameKind::Score || $slug === Blockfill::SLUG) {
+            $tabs[] = self::link('tournaments', route('tournaments.index', ['game' => $slug]), __('Tournaments'), 'trophy');
+        }
+        $tabs[] = self::link('rules', route('rules').'#'.$slug, __('Rules'), 'shield-check');
+
+        return $tabs;
+    }
+
+    /**
+     * The switch between the games of this game's group (Go's sizes), for its game pages (x-game.group-switch): one
+     * chip per member switched on, named as the group names it ("13×13"), leading to the same tab of that game where
+     * it has one (`$active`: play, ladder, …) and to its page otherwise; the ladder keeps its mode where the other
+     * game plays it. Empty for a game on its own and for a group with one member on.
+     *
+     * @return list<array{key: string, label: string, href: string, active: bool}>
+     */
+    public function groupSwitch(string $slug, string $active = 'play', ?string $mode = null): array
+    {
+        $group = $this->registry->groupOf($slug);
+        $members = $group === null ? [] : $this->registry->members($group->slug);
+
+        if (count($members) < 2) {
+            return [];
+        }
+
+        $chips = [];
+
+        foreach ($members as $member) {
+            $tabs = array_column($this->gameTabs($member->slug()), 'href', 'key');
+            $href = $tabs[$active] ?? GameNames::page($member->slug());
+
+            if ($active === 'ladder' && $mode !== null && $member->mode($mode) !== null) {
+                $href = route('ladder.show', [$member->slug(), $mode]);
+            }
+
+            $chips[] = ['key' => $member->slug(), 'label' => $member->groupLabel(), 'href' => $href, 'active' => $member->slug() === $slug];
+        }
+
+        return $chips;
+    }
+
+    /**
+     * The order /play, home and the header list the games in: games(), the registry's display order.
      *
      * @return list<NavGame>
      */
@@ -150,7 +236,7 @@ final class ShellNavigation
     public function tabs(): array
     {
         $active = $this->activeGame();
-        $others = array_values(array_filter($this->games(), fn (array $game): bool => $game['slug'] !== $active['slug']));
+        $others = array_values(array_filter($this->games(), fn (array $game): bool => $game['slug'] !== $this->registry->entry($active['slug'])));
 
         return [$active, ...array_slice($others, 0, self::TABS - 1)];
     }
@@ -165,6 +251,11 @@ final class ShellNavigation
         foreach ([$this->pageGame(), $remembered] as $slug) {
             if (is_string($slug) && isset($bySlug[$slug])) {
                 return $bySlug[$slug];
+            }
+
+            // A member of a group that is not the group's entry (Go 13×13): the bar is this game's own, by its own name.
+            if (is_string($slug) && ($game = $this->registry->find($slug)) !== null) {
+                return $this->describe($game, null);
             }
         }
 
@@ -210,7 +301,10 @@ final class ShellNavigation
             $name === 'games.series' => $known($route->parameter('slug')),
             $name === 'ladder.show' => $known($route->parameter('game')),
             // A board game's lobby and its games (plan "Mühle und Dame", P5): their own context bar, never chess's.
-            $name === 'board.lobby', $name === 'board.correspondence' => $known($route->parameter('board')),
+            $name === 'board.lobby', $name === 'board.correspondence', $name === 'board.practice' => $known($route->parameter('board')),
+            $name === 'board.blockspace-practice' => $known(Blockspace::SLUG),
+            // Go's practice (DerCaddy, 2026-10-27): one page for all sizes, with the context bar of the smallest one on.
+            $name === 'board.go-practice' => $known(Go::home()),
             $name === 'board.show' => $known($this->gameOfBoardGame($route->parameter('boardGame'))),
             $name === 'scores.show' => $known($route->parameter('game')),
             // Blockfill's game page (plan "Blockfill", P6): its own context bar, never the one of the game opened last.
@@ -225,6 +319,29 @@ final class ShellNavigation
             $name === 'challenges.create' => $known($request->query('game')) ?? array_key_first($this->registry->series()),
             in_array($name, ['matches.show', 'matches.room'], true) => $this->gameOfMatch($route->parameter('match')),
             str_starts_with($name, 'tournaments.') && $route->parameter('tournament') !== null => $this->gameOfTournament($route->parameter('tournament')),
+            default => null,
+        };
+    }
+
+    /**
+     * The main-navigation item the page on screen belongs to (Header.dc.html and the page boards, plan "Canvas and
+     * live alignment", P1, G4): `games` (the Spiele menu) for a game's own pages, `mempool` for the match pages and
+     * the list of running games, `season` for the season, its ladders and the strongest players, `tournaments` for the
+     * tournament pages, null elsewhere. The boards: GameScore, BlockfillReplays, LadderHyper and LadderPong mark
+     * Spiele, and so does ChallengeCreate (P4); GamesIndex and MatchShow mark Mempool; LadderPage and LadderStrongest mark Season.
+     *
+     * @return 'games'|'mempool'|'season'|'tournaments'|null
+     */
+    public function group(?string $section): ?string
+    {
+        $request = $this->request;
+
+        return match (true) {
+            $request->routeIs('scores.show', 'challenges.create') => 'games',
+            $request->routeIs('games.index', 'matches.show', 'matches.index') => 'mempool',
+            $request->routeIs('ladder.show', 'ladder.strongest') || $section === 'mining' => 'season',
+            $section === 'tournaments' => 'tournaments',
+            $this->onGamePage() && ! $request->routeIs('matches.room', 'tournaments.*', 'challenges.*') => 'games',
             default => null,
         };
     }
@@ -388,6 +505,8 @@ final class ShellNavigation
             // The own hub (P30); the public player page is one click from there.
             self::link('page', route('dashboard'), __('Your page'), 'user', 'account-page', 'mobile-page'),
             $this->upcoming($user),
+            // The player's desks, game chats and match rooms in one list (DerCaddy, 2026-10-18), right below their matches.
+            filled($user->pubkey) ? self::link('chats', route('me.chats'), __('Your chats'), 'chat-sheet', 'account-chats', 'mobile-chats') : null,
             match (true) {
                 $clan !== null => self::link('clan', route('clans.show', $clan), __('Your clan'), 'clans', 'account-clan', 'mobile-clan'),
                 $invite !== null => self::link('invite', route('invites.show', $invite), __('Clan invite from :clan', ['clan' => $invite->clan->name]), 'clans', 'account-clan-invite', 'mobile-clan-invite'),
@@ -395,10 +514,15 @@ final class ShellNavigation
             },
             // "Invite a friend": the picker, with the game of the context bar picked (InviteGames::contextGame()).
             self::link('invite-friend', route('invites.create'), __('Invite a friend'), 'link', 'account-invite', 'mobile-invite'),
-            self::link('daily', route('me.correspondence'), __('Your daily games'), 'calendar'),
+            // Every correspondence game of the player, chess and board games alike (DerCaddy, 2026-11-12: "Deine Fernschachpartien" said chess alone).
+            self::link('daily', route('me.correspondence'), __('Your correspondence games'), 'calendar'),
             self::link('settings', route('gaming.edit'), __('Settings'), 'settings', null, 'mobile-settings'),
+            // Name, picture and Lightning address: the way in for players without a Nostr app (user 2026-10-25).
+            self::link('profile', route('settings.profile'), $user->profile_event_at === null || $user->lud16 === null ? __('Set up name and Lightning') : __('Name and Lightning'), 'bolt', 'account-profile', 'mobile-profile'),
             self::link('notifications', route('settings.notifications'), __('Notifications'), 'bell', 'account-menu-notifications', 'mobile-notifications'),
-            self::link('chess-settings', route('settings.chess'), __('Chess settings'), 'settings', null, 'mobile-chess-settings'),
+            // Not "Chess settings": the account menu is the same for every game (DerCaddy, 2026-11-12). The page also holds the
+            // sounds and the volume of every game, so it stays one click away under a name that fits them all.
+            self::link('board-sounds', route('settings.chess'), __('Board and sounds'), 'settings', null, 'mobile-board-sounds'),
             self::link('badges', route('settings.badges'), __('Badges and sharing'), 'award', 'account-badges', 'mobile-badges'),
             $this->isAdmin || $this->isOrganizer ? self::link('tournaments', route('admin.tournaments'), __('Your tournaments'), 'trophy', 'account-tournaments', 'mobile-tournaments') : null,
         ]));
@@ -457,8 +581,11 @@ final class ShellNavigation
         return ['key' => $key, 'href' => $href, 'label' => $label, 'short' => $short ?? $label, 'icon' => $icon, 'test' => $test, 'mobileTest' => $mobileTest, 'tab' => $tab];
     }
 
-    /** @return NavGame */
-    private function describe(Game $game, bool $played): array
+    /**
+     * @param  bool  $listed  the entry of a list of games: a group's home goes by the group's name and names its members
+     * @return NavGame
+     */
+    private function describe(Game $game, ?string $lastAt, bool $listed = false): array
     {
         $slug = $game->slug();
         $modes = $game->modes();
@@ -475,13 +602,18 @@ final class ShellNavigation
 
         return [
             'slug' => $slug,
-            'name' => GameNames::game($slug),
+            'name' => $listed ? GameNames::listed($slug) : GameNames::game($slug),
             'short' => __($game->assets()->shortLabel),
             'colour' => $game->assets()->colour,
             'formats' => implode(', ', array_map(fn ($mode): string => __($mode->name), array_values($modes))),
             'kinds' => $kinds,
             'page' => GameNames::page($slug),
-            'played' => $played,
+            'played' => $lastAt !== null,
+            'lastAt' => $lastAt,
+            // Played right here in the browser, or with the player's own copy of the game (PlayedOnOwnCopy).
+            'browser' => ! $game instanceof PlayedOnOwnCopy,
+            'kind' => $game->kind()->value,
+            'meta' => ($listed ? HomeBoard::groupLine($slug) : null) ?? HomeBoard::menuLine($slug, $game->kind()),
             'actions' => $this->actions($game),
         ];
     }
@@ -518,14 +650,14 @@ final class ShellNavigation
 
         if ($game->kind() === GameKind::Board) {
             return array_values(array_filter([
-                // Without blitz (user, 2026-10-07: the board games are correspondence only) the game page is where
-                // correspondence is played, and no second link leads there.
-                $game->mode('blitz') !== null
-                    ? self::link('play', GameNames::page($slug), __('Play blitz'), 'bolt', null, null, __('Play'), 'play')
+                // A board game with live modes (Blockli: blitz and rapid, user 2026-10-11) plays them live on its page, as chess;
+                // without them (nine men's morris, checkers: correspondence only) the page is where correspondence is played.
+                $game instanceof \App\Games\BoardGame && $game->liveModes() !== []
+                    ? self::link('play', GameNames::page($slug), __('Play live'), 'bolt', null, null, __('Play'), 'play')
                     : self::link('play', GameNames::page($slug), __('Play correspondence'), 'calendar', null, null, __('Play'), 'play'),
-                // Correspondence (P8): one move a day, on its own page, for a board game that has the mode next to blitz.
+                // Correspondence (P8): one move a day, on its own page, for a board game that has the mode next to live ones.
                 // Only while the page is routed: a route table cached with the switch off has none, and every page would answer 500.
-                $game->mode('blitz') !== null && $game->mode('correspondence') !== null && Route::has('board.correspondence') ? self::link('daily', route('board.correspondence', $slug), __('Correspondence'), 'calendar') : null,
+                $game instanceof \App\Games\BoardGame && $game->liveModes() !== [] && $game->mode('correspondence') !== null && Route::has('board.correspondence') ? self::link('daily', route('board.correspondence', $slug), __('Correspondence'), 'calendar') : null,
                 self::link('ladder', route('ladder.show', [$slug, array_key_first($game->modes())]), __('Ladder'), 'ladder', null, null, null, 'ladder'),
                 self::link('rules', route('rules').'#'.$slug, __('Rules'), 'shield-check'),
                 self::strongest(),

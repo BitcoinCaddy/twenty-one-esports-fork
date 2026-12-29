@@ -82,6 +82,7 @@ function cardPages(): array
         'running chess game' => fn () => route('games.show', ChessGame::factory()->create(['number' => 25])),
         'live stream' => fn () => route('live'),
         'season' => fn () => route('mining'),
+        'season chain' => fn () => route('mining.chain'),
         'chess ladder' => fn () => route('ladder.show', ['chess', 'blitz']),
         'rocket league ladder' => fn () => route('ladder.show', ['rocket-league', '2v2']),
         'strongest' => fn () => route('ladder.strongest'),
@@ -493,5 +494,5 @@ test('every TMNF link preview shows the official cover art, in English and Germa
     $facts = PageCard::page('scores.tmnf')->facts;
     expect($cover)->toBe(hash_file('xxh3', public_path('images/games/tmnf-1280.jpg')))
         ->and(app(GameRegistry::class)->coverVersion('no-such-game'))->toBeNull()
-        ->and(PageCard::page('scores.tmnf')->fingerprint())->toBe(substr(hash('sha256', (string) json_encode([1, 'page', 'scores.tmnf', 'de', $facts, config('app.url'), $cover])), 0, 16));
+        ->and(PageCard::page('scores.tmnf')->fingerprint())->toBe(substr(hash('sha256', (string) json_encode([3, 'page', 'scores.tmnf', 'de', $facts, config('app.url'), $cover])), 0, 16));
 });

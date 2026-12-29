@@ -33,7 +33,7 @@ test('unknown pages answer 404 in the visitor locale', function () {
     $this->withSession(['locale' => 'de'])
         ->get('/this-page-does-not-exist')
         ->assertNotFound()
-        ->assertSee('Seite nicht gefunden');
+        ->assertSee('Diese Seite gibt es nicht');
 });
 
 test('the labelled Admin item is hidden for guests', function () {
@@ -65,7 +65,7 @@ test('the login page offers only Google and Nostr, without linking a membership'
         ->assertOk()
         ->assertDontSee('Lightning')
         ->assertDontSee('Link my membership')
-        ->assertSee('Your badge shows up by itself once you log in.');
+        ->assertSee(__('Your badge comes by itself'));
 });
 
 test('the login page wires both buttons to the Nostr login', function () {
@@ -127,9 +127,20 @@ test('the games menu and the account menus link every chess page, so none is fou
 
     expect($html)->toContain('data-test="games-menu"')
         ->toContain('href="'.route('me.correspondence').'"')
-        ->toContain('href="'.route('settings.chess').'"')
-        ->toContain('href="'.route('chess.challenge').'"')
-        // The rapid ladder first (plan "Schach Rapid und Clan", P3); blitz and daily by the ladder page's switch.
-        ->toContain('href="'.route('ladder.show', ['chess', 'rapid']).'"')
-        ->toContain('data-test="mobile-chess-settings"');
+        ->toContain('href="'.route('gaming.edit').'"')
+        ->toContain('data-test="games-menu-chess"')
+        // The account menu is the same for every game (DerCaddy, 2026-11-12): the page with the board and the sounds of
+        // every game is "Board and sounds" there, no longer "Chess settings".
+        ->not->toContain('data-test="mobile-chess-settings"')
+        ->toContain('data-test="mobile-board-sounds"')
+        ->toContain('Board and sounds')
+        ->toContain('Your correspondence games')
+        ->not->toContain('Your daily games');
+    expect($this->get(route('gaming.edit'))->assertOk()->getContent())->toContain('href="'.route('settings.chess').'"');
+
+    // The games menu leads to the chess lobby (GamesMenu.dc.html); its game bar and ways to play link the rest (template T1):
+    // daily challenges, and the rapid ladder first (plan "Schach Rapid und Clan", P3).
+    $lobby = $this->get(route('chess.lobby'))->assertOk()->getContent();
+    expect($lobby)->toContain('href="'.route('chess.challenge').'"')
+        ->toContain('href="'.route('ladder.show', ['chess', 'rapid']).'"');
 });

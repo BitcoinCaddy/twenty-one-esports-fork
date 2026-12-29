@@ -31,6 +31,9 @@ use App\Models\Tournament;
 use App\Models\TournamentParticipant;
 use App\Models\TournamentPayout;
 use App\Models\User;
+use App\Support\Board\BoardGameService;
+use App\Support\Board\BoardRules;
+use App\Support\Board\StoneBoard;
 use App\Support\Chess\ChessTeamMatches;
 use App\Support\Clans\ClanLogos;
 use App\Support\GameNames;
@@ -156,14 +159,18 @@ final class PageCardFacts
             'status' => $tournament->isSignupOpen() ? 'open' : $tournament->status->value,
             'cup' => $cup,
             'region' => $cup ? CasualCups::regionLabel($tournament) : null,
-            'starts_utc' => $starts->copy()->utc()->format('Y-m-d H:i'),
-            'starts_local' => $starts->copy()->timezone($zone)->format('H:i T'),
+            // A start put to a vote (TournamentStartVote) has no time yet: the card says "Start by vote" instead.
+            'starts_utc' => $tournament->hasOpenStartVote() ? null : $starts->copy()->utc()->format('Y-m-d H:i'),
+            'starts_local' => $tournament->hasOpenStartVote() ? null : $starts->copy()->timezone($zone)->format('H:i T'),
+            'vote' => $tournament->hasOpenStartVote(),
             'taken' => $places['taken'],
             'places' => $places['places'],
             'teams' => $tournament->profile()->entersTeams(),
             'cover' => ($cover = app(GameRegistry::class)->coverPath($tournament->game)) === null ? null : basename($cover),
+            // A combined tournament: every game of its sequence, its picture combines their covers (CoverStack).
+            'games' => count($games = $tournament->coverGames()) >= 2 ? $games : [],
             'pot' => $pot,
-            'left' => $pot === null ? null : max(0, $pot - PrizePool::paidSats($tournament)),
+            'left' => $pot === null ? null : max(0, $pot - PrizePool::settledSats($tournament)),
             'podium' => $tournament->status === TournamentStatus::Finished ? self::podium($tournament) : [],
             // `ms` or `points` on a score leaderboard, else null.
             'score_unit' => $unit,
@@ -511,6 +518,7 @@ final class PageCardFacts
     {
         $game->loadMissing(['white', 'black', 'tournamentMatch.tournament']);
         $tournament = $game->tournamentMatch?->tournament;
+        $rules = app(BoardGameService::class)->rulesOf($game);
         // A deleted account has no face and no name of its own: the card draws "Deleted player".
         $side = fn (?User $user): array => $user === null ? ['name' => null, 'pubkey' => str_repeat('0', 64), 'avatar_path' => null] : self::person($user);
 
@@ -522,13 +530,28 @@ final class PageCardFacts
             'status' => $game->status->value,
             'result' => $game->status === BoardGameStatus::Finished ? $game->result : null,
             'reason' => $game->status === BoardGameStatus::Active ? null : $game->end_reason,
-            'position' => $game->position,
+            // The card's fingerprint is public: what a dealt game hides may not feed it.
+            'position' => $rules === null ? '' : app(BoardGameService::class)->publicPosition($game, $rules),
             'turn' => $game->turn,
             'ply' => (int) $game->ply,
+            // A board of stones rings the stone set last (a pass sets none): the point of the newest move.
+            'last' => $rules instanceof StoneBoard && $game->ply > 0 ? self::lastStone($game, $rules) : null,
             'white' => $side($game->white),
             'black' => $side($game->black),
             'tournament' => $tournament !== null && $tournament->isVisibleTo(null) ? $tournament->name : null,
         ];
+    }
+
+    /**
+     * The point of the newest move of a game of stones, or null when it was a pass.
+     *
+     * @param  BoardRules<mixed>  $rules
+     */
+    private static function lastStone(BoardGame $game, BoardRules $rules): ?string
+    {
+        $move = $game->relationLoaded('moves') ? $game->moves->sortBy('ply')->last()?->move : $game->moves()->reorder()->orderByDesc('ply')->value('move');
+
+        return is_string($move) && in_array($move, array_column($rules->view($rules->deserialize($game->position))['points'], 'id'), true) ? $move : null;
     }
 
     /**
@@ -540,15 +563,17 @@ final class PageCardFacts
     public static function boardLobby(string $game, bool $daily): array
     {
         return Cache::remember('page-card:board:'.$game.':'.($daily ? 'daily' : 'live'), now()->addSeconds(self::COUNTS_TTL), function () use ($game, $daily): array {
-            // The lobby of a board game without blitz (all three since 2026-10-07) counts its correspondence games.
-            $live = ! $daily && app(GameRegistry::class)->mode($game, 'blitz') !== null;
-            $mode = $live ? 'blitz' : BoardGame::CORRESPONDENCE;
-            $games = fn () => BoardGame::query()->where(['game' => $game, 'mode' => $mode]);
+            // The lobby of a board game with live modes (Blockli: blitz and rapid) counts its live games; without them its correspondence games.
+            $definition = app(GameRegistry::class)->find($game);
+            $liveModes = $definition instanceof \App\Games\BoardGame ? $definition->liveModes() : [];
+            $live = ! $daily && $liveModes !== [];
+            $games = fn () => BoardGame::query()->where('game', $game)->whereIn('mode', $live ? $liveModes : [BoardGame::CORRESPONDENCE]);
 
             return [
                 'game' => $game,
                 'daily' => $daily,
                 'live' => $live,
+                'clocks' => $live ? implode(', ', array_map(fn (string $mode): string => (string) app(GameRegistry::class)->mode($game, $mode)?->name, $liveModes)) : null,
                 'cover' => ($cover = app(GameRegistry::class)->coverPath($game)) === null ? null : basename($cover),
                 'running' => $games()->where('status', BoardGameStatus::Active)->count(),
                 'played' => $games()->where('status', BoardGameStatus::Finished)->count(),
@@ -832,7 +857,9 @@ final class PageCardFacts
         return [
             'page' => $page,
             'figures' => $figures,
-            'next' => $upcoming === null ? null : ['name' => $upcoming->name, 'game' => $upcoming->game, 'starts_utc' => $upcoming->starts_at->copy()->utc()->format('Y-m-d H:i')],
+            // While its start is put to a vote the next tournament has no start yet: the card says "start by vote" (PageCard::drawPage()).
+            'next' => $upcoming === null ? null : ['name' => $upcoming->name, 'game' => $upcoming->game,
+                'starts_utc' => $upcoming->hasOpenStartVote() ? null : $upcoming->starts_at->copy()->utc()->format('Y-m-d H:i')],
             'games' => $page === 'play' ? array_keys($offered) : [],
             // The page's own picture: the newest live board (chess pages), the biggest clans (clan list).
             'board' => $board === null ? null : [

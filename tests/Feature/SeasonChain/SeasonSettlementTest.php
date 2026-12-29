@@ -31,6 +31,42 @@ use Illuminate\Support\Facades\File;
 use Livewire\Livewire;
 use Tests\Support\TestSigner;
 
+/** Three Rocket League blocks over a pot of 3 600: eras 1, 2 and 4 at 2 100, 1 050 and 262 sats. */
+function seasonAcrossEras(): Season
+{
+    return settledSeason([[settlementPlayer('Alice'), 1], [settlementPlayer('Bob'), 2], [settlementPlayer('Carol'), 3]], ['supply' => 10_000]);
+}
+
+test('the replay reproduces the era and the rewards of every stored block', function () {
+    $season = seasonAcrossEras();
+    $stored = $season->attestations()->orderBy('height')->get()->map->only(['height', 'era', 'reward_per_player', 'reward'])->all();
+
+    expect($stored)->toBe([
+        ['height' => 1, 'era' => 1, 'reward_per_player' => 2100, 'reward' => 2100],
+        ['height' => 2, 'era' => 2, 'reward_per_player' => 1050, 'reward' => 1050],
+        ['height' => 3, 'era' => 4, 'reward_per_player' => 262, 'reward' => 262],
+    ])
+        ->and(array_map(fn ($block): array => ['height' => $block->height, 'era' => $block->era, 'reward_per_player' => $block->rewardPerPlayer, 'reward' => $block->reward], app(SeasonChains::class)->chain($season)->blocks()))->toBe($stored)
+        ->and(app(SeasonSettlement::class)->review($season)['mismatch'])->toBeNull();
+});
+
+test('a stored chain the replay does not reproduce is named with its block and cannot be settled', function (Closure $tamper, int $height) {
+    $season = seasonAcrossEras();
+    $tamper($season);
+
+    expect(app(SeasonSettlement::class)->review($season->refresh())['mismatch'])->toBe("The replay of the chain differs from the stored blocks at block {$height}. Nothing can be settled until that is checked.")
+        ->and(fn () => app(SeasonSettlement::class)->approve($season, aBoardMember()))->toThrow(SeasonSettlementRefused::class);
+})->with([
+    'a reward per player raised' => [fn (Season $season) => $season->attestations()->where('height', 2)->update(['reward_per_player' => 2100]), 2],
+    'a block reward raised' => [fn (Season $season) => $season->attestations()->where('height', 2)->update(['reward' => 2100]), 2],
+    'an era set back' => [fn (Season $season) => $season->attestations()->where('height', 3)->update(['era' => 3]), 3],
+    'two heights swapped' => [function (Season $season) {
+        $season->attestations()->where('height', 1)->update(['height' => 99]);
+        $season->attestations()->where('height', 2)->update(['height' => 1]);
+        $season->attestations()->where('height', 99)->update(['height' => 2]);
+    }, 1],
+]);
+
 test('the review replays the chain: per player the mined sats of their blocks, and never the address itself', function () {
     $alice = settlementPlayer('Alice');
     $bob = settlementPlayer('Bob', null);
@@ -435,7 +471,7 @@ test('the Payouts card on /mining follows the state: mined so far, waiting for t
     $season = settledSeason([[$alice, 1], [$alice, 2], [$bob, 3]]);
     $reward = app(SeasonChains::class)->chain($season)->blocks()[0]->rewardPerPlayer;
     $sats = fn (int $value): string => PreSeason::formatSats($value);
-    $card = fn () => $this->get(route('mining'))->assertOk();
+    $card = fn () => $this->get(route('mining.chain'))->assertOk();
 
     // Live: what is mined so far.
     $season->forceFill(['ends_at' => now()->addDay()])->save();
@@ -492,7 +528,7 @@ test('/mining lists the paid season payouts only, with their Payout event, never
     $paid = payoutOf($season, $alice);
     $unpaid = payoutOf($season, $bob);
 
-    $this->get(route('mining'))->assertOk()
+    $this->get(route('mining.chain'))->assertOk()
         ->assertSeeHtml('data-test="mining-season-payouts"')
         ->assertSeeHtml('data-test="mining-season-payout-proof"')
         ->assertSee('Reciprocal results within a pairing.')
@@ -503,7 +539,7 @@ test('/mining lists the paid season payouts only, with their Payout event, never
     expect(SeasonSettlement::paid($season)->pluck('id')->all())->toBe([$paid->id])
         ->and($unpaid->status)->toBe(PayoutStatus::Pending);
 
-    Livewire::test('pages::mining')->call('$refresh')->assertOk();
+    Livewire::test('pages::mining.chain')->call('$refresh')->assertOk();
     Livewire::actingAs($admin)->test('pages::admin.season')->call('$refresh')->assertOk()->assertSeeHtml('wire:name="season-settlement"');
     Livewire::actingAs($admin)->test('season-settlement', ['season' => $season])->call('$refresh')->assertOk();
     $this->actingAs($admin)->get(route('admin.season'))->assertOk()->assertSeeHtml('data-test="season-settlement"')->assertDontSee('bob@wallet.example');

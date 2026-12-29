@@ -56,7 +56,10 @@ const P6_COLLECTOR = <<<'JS'
     window.addEventListener('error', (e) => push('error: ' + e.message));
     window.addEventListener('unhandledrejection', (e) => push('unhandledrejection: ' + String(e.reason)));
     const originalFetch = window.fetch;
-    window.fetch = (...args) => originalFetch(...args).then((r) => { if (r.status >= 400) push(r.status + ' ' + r.url); return r; });
+    // What Livewire asked and has the answer to by now: each updated property and each called method, in order.
+    window.__answered = [];
+    const answered = (body) => { try { for (const c of JSON.parse(body ?? 'null')?.components ?? []) window.__answered.push(...Object.keys(c.updates ?? {}), ...(c.calls ?? []).map((call) => call.method)); } catch (e) {} };
+    window.fetch = (...args) => originalFetch(...args).then((r) => { if (r.status >= 400) push(r.status + ' ' + r.url); answered(args[1]?.body); return r; });
     JS;
 
 function captainPage(User $user, string $to, int $width): Page
@@ -98,12 +101,23 @@ test('one captain challenges, the other accepts, then submits and accepts the fi
     $b = $challenged->clan->owner;
 
     $pageA = captainPage($a, route('challenges.create', [], false), 1440);
-    BrowserWait::until($pageA, '() => document.querySelector("[data-test=pick-opponent]") !== null', 10_000);
+    // The wizard (plan "Canvas and live alignment", P4): lineup, opponent, format, times, send.
+    $step = fn (int $to) => BrowserWait::until($pageA, '() => document.querySelector("[data-test=challenge-create]")?.dataset.step === "'.$to.'"', 10_000);
+    $pageA->locator('[data-test=next-step]')->click();
+    $step(2);
     $pageA->locator('[data-test=pick-opponent]')->click();
+    BrowserWait::until($pageA, '() => document.querySelector("[data-test=pick-opponent][aria-checked=true]") !== null', 5_000);
+    $pageA->locator('[data-test=next-step]')->click();
+    $step(3);
+    $pageA->locator('[data-test=next-step]')->click();
+    $step(4);
     // "Challenge now" (start in esports.series.now_minutes) keeps the reply
     // deadline a few minutes out instead of tomorrow: enough real time for
     // the round trip below, short enough to travel() past below.
     $pageA->locator('[data-test=challenge-now]')->click();
+    BrowserWait::until($pageA, '() => document.querySelector("[data-test=challenge-now]")?.getAttribute("aria-checked") === "true"', 5_000);
+    $pageA->locator('[data-test=next-step]')->click();
+    $step(5);
     BrowserWait::until($pageA, '() => document.querySelector("[data-test=send-challenge]") && ! document.querySelector("[data-test=send-challenge]").disabled', 5_000);
     $pageA->locator('[data-test=send-challenge]')->click();
     BrowserWait::until($pageA, '() => document.querySelector("[data-test=withdraw-challenge]") !== null', 10_000);
@@ -135,8 +149,24 @@ test('one captain challenges, the other accepts, then submits and accepts the fi
 
     enterGoals($pageA, 0, 3, 1);
     BrowserWait::until($pageA, '() => document.querySelector("[data-test=series-score]")?.innerText.trim() === "1 : 0"', 10_000);
-    enterGoals($pageA, 1, 2, 0);
+    // Game 2 box by box, with the room's own sync between the boxes. The page asks for it 250 ms after the push of
+    // the save of game 1 above (resources/js/matchRoom.js roomSync), so where it lands is the machine's choice: on a
+    // busy one between the boxes, where it emptied the first box and the game was never saved (2026-11-14: "2 : 0"
+    // did not come within 10 s in the full run). Asked for here, it always lands there. The waits count Livewire's
+    // answers, in order: the first box is stored in the component, then the sync is answered, then the second box.
+    $pageA->locator('[data-test=goals-1-c]')->fill('2');
+    $pageA->locator('[data-test=goals-1-c]')->press('Tab');
+    BrowserWait::until($pageA, '() => window.__answered.includes("sheet.1.c")', 10_000);
+    $pageA->evaluate('() => window.Alpine.$data(document.querySelector("[x-data^=roomSync]")).requestSync(0)');
+    BrowserWait::until($pageA, '() => window.__answered.lastIndexOf("sync") > window.__answered.indexOf("sheet.1.c")', 10_000);
+    $pageA->locator('[data-test=goals-1-d]')->fill('0');
+    $pageA->locator('[data-test=goals-1-d]')->press('Tab');
     BrowserWait::until($pageA, '() => document.querySelector("[data-test=series-score]")?.innerText.trim() === "2 : 0"', 10_000);
+    // The boxes still hold what the captain entered, and a sync was answered between the two of them.
+    $answered = $pageA->evaluate('() => window.__answered');
+    $first = array_search('sheet.1.c', $answered, true);
+    expect($pageA->evaluate('() => [document.querySelector("[data-test=goals-1-c]").value, document.querySelector("[data-test=goals-1-d]").value]'))->toBe(['2', '0'])
+        ->and(array_slice($answered, $first, array_search('sheet.1.d', $answered, true) - $first))->toContain('sync');
 
     $pageA->locator('[data-test=open-submit]')->click();
     BrowserWait::until($pageA, '() => document.querySelector("[data-test=submit-dialog]")?.offsetParent !== null', 5_000);
@@ -147,7 +177,9 @@ test('one captain challenges, the other accepts, then submits and accepts the fi
 
     $pageB->reload();
     BrowserWait::until($pageB, '() => document.querySelector("[data-test=reported-score]")?.innerText.includes("3 : 1, 2 : 0")', 10_000);
-    $pageB->locator('[data-test=accept-result]')->click();
+    // At 375 "Accept result" stands in the room's action bar (P3, MatchRoom-4a-Pruefen-Phone); the step's own hides.
+    expect($pageB->evaluate('() => document.querySelector("[data-test=room-bar-primary]").innerText.trim()'))->toBe($pageB->evaluate('() => document.querySelector("[data-test=accept-result]").textContent.trim()'));
+    $pageB->locator('[data-test=room-bar-primary]')->click();
     BrowserWait::until($pageB, '() => document.querySelector("[data-test=win-moment]") !== null', 10_000);
 
     $pageA->reload();

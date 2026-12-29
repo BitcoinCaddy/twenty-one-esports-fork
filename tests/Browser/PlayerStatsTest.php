@@ -210,7 +210,7 @@ test('a player with games shows ladders, results, the won cup, seasons and clans
     // The won cup moved the chess rating too, so the chess value is read back.
     $chess = Rating::query()->where(['subject' => 'user:'.$player->id, 'game' => 'chess', 'pool' => Rating::CASUAL])->value('rating');
 
-    expect($state['ladders'])->toBe(['chess/blitz '.$chess, 'rocket-league/1v1 1000', 'rocket-league/2v2 1020'])
+    expect($state['ladders'])->toBe(['chess/blitz '.number_format($chess), 'rocket-league/1v1 1,000', 'rocket-league/2v2 1,020'])
         // The exact order of the form is tests/Feature/PlayerStatsTest.php's; here five played blocks.
         ->and($state['form'])->toHaveCount(5)->not->toContain('none')
         ->and($state['results'])->toHaveCount(10)
@@ -219,7 +219,7 @@ test('a player with games shows ladders, results, the won cup, seasons and clans
         // Every player row has the opponent's picture; the lineup series has the clan's mark.
         ->and($state['faces'])->toBe(9)
         ->and($state['place'])->toBe('1.')
-        ->and($state['prize'])->toBe("21\u{00A0}000 sats")
+        ->and($state['prize'])->toBe('21,000 sats')
         ->and($state['clans'])->toBe(['true', 'false'])
         ->and($desk)->toMatchArray(['overflow' => 0, 'inside' => true, 'small' => [], 'clipped' => [], 'hiddenWhen' => 0])
         // The side column starts level with the first ladder card.
@@ -301,7 +301,8 @@ test('a Blockfill player gets a score card next to the ladders, measured at 1440
     expect($card['best'])->toBe(ScoreMetric::time()->format(Blockfill::milliseconds(1200)))
         ->and($card['board'])->toBe(ScoreMetric::time()->format(Blockfill::milliseconds(1200)).' · #2 of 2')
         ->and($card['attempts'])->toBe(2)
-        ->and($card['order'])->toBe(['chess', 'rocket-league', 'rocket-league', 'blockfill'])
+        // The registry's order (rule R19): the browser games (chess, Blockfill) before the own-copy games.
+        ->and($card['order'])->toBe(['chess', 'blockfill', 'rocket-league', 'rocket-league'])
         ->and($desk)->toMatchArray(['overflow' => 0, 'inside' => true, 'small' => [], 'clipped' => [], 'hiddenWhen' => 0])
         ->and(abs($desk['sideOffset']))->toBeLessThanOrEqual(1)
         ->and($phone)->toMatchArray(['overflow' => 0, 'inside' => true, 'small' => [], 'clipped' => [], 'hiddenWhen' => 0])

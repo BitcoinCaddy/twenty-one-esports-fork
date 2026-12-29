@@ -28,7 +28,6 @@ use App\Support\GameNames;
 use App\Support\Rating\Ratings;
 use App\Support\Series\CasualLobby;
 use App\Support\Series\CasualMatches;
-use App\Support\Series\Ladders;
 use App\Support\Series\SeriesPresenter;
 use App\Support\Tournaments\MatchWait;
 use App\Support\Tournaments\TournamentLanding;
@@ -183,8 +182,10 @@ final class PlayerHub
             return [];
         }
 
-        return array_values(Tournament::query()->whereIn('id', $ids)->orderBy('starts_at')->get()
-            ->map(fn (Tournament $tournament): array => [
+        $entries = [];
+
+        foreach (Tournament::query()->whereIn('id', $ids)->orderBy('starts_at')->get() as $tournament) {
+            $entries[] = [
                 'tournament' => $tournament,
                 'state' => match ($tournament->status) {
                     TournamentStatus::Running => 'running',
@@ -192,15 +193,21 @@ final class PlayerHub
                     default => 'signup',
                 },
                 'startsIn' => (new TournamentLanding($tournament, $this->user))->startsIn(),
-            ])
-            ->sortBy(fn (array $entry): array => [$entry['state'] === 'running' ? 0 : 1, $entry['tournament']->starts_at->getTimestamp()])
-            ->values()->all());
+            ];
+        }
+
+        // Running first, then by start; usort is stable, as sortBy was.
+        $order = fn (array $entry): array => [$entry['state'] === 'running' ? 0 : 1, $entry['tournament']->starts_at->getTimestamp()];
+        usort($entries, fn (array $a, array $b): int => $order($a) <=> $order($b));
+
+        return $entries;
     }
 
     /**
-     * Where this player stands in every game and mode they have results in:
-     * the season ladder once it is open, the casual one before Block 0
-     * (Ratings::headline()); a lineup ladder for each lineup they sit in.
+     * Where this player stands in every game and mode they have results in,
+     * in both pools (plan "Season vs. Casual", P1): the Season ladder with a
+     * result first, then the casual one (Ratings::pair()); a lineup ladder
+     * for each lineup they sit in.
      *
      * @return list<Standing>
      */
@@ -216,10 +223,12 @@ final class PlayerHub
                     continue;
                 }
 
-                $rating = Ratings::headline($this->user->id, $game->slug(), $mode->slug);
+                $pair = Ratings::pair($this->user->id, $game->slug(), $mode->slug);
 
-                if ($rating['results'] > 0) {
-                    $standings[] = $this->standing($game->slug(), $mode->slug, null, $rating);
+                foreach ([$pair['season'], $pair['casual']] as $rating) {
+                    if ($rating !== null && $rating['results'] > 0) {
+                        $standings[] = $this->standing($game->slug(), $mode->slug, null, $rating);
+                    }
                 }
             }
         }
@@ -229,11 +238,12 @@ final class PlayerHub
             ->filter(fn (Lineup $lineup): bool => $registry->mode($lineup->game, $lineup->mode)?->rates === 'lineup');
 
         foreach ($lineups as $lineup) {
-            $pool = Ratings::pool(Ladders::isOpen($lineup->game, $lineup->mode));
-            $rating = Ratings::forLineups([$lineup->id], $lineup->game, $lineup->mode, $pool)[$lineup->id] ?? Ratings::summary(null, $pool);
+            $pair = Ratings::pairForLineup($lineup->id, $lineup->game, $lineup->mode);
 
-            if ($rating['results'] > 0) {
-                $standings[] = $this->standing($lineup->game, $lineup->mode, $lineup, $rating);
+            foreach ([$pair['season'], $pair['casual']] as $rating) {
+                if ($rating !== null && $rating['results'] > 0) {
+                    $standings[] = $this->standing($lineup->game, $lineup->mode, $lineup, $rating);
+                }
             }
         }
 
@@ -388,6 +398,9 @@ final class PlayerHub
             ->where('signup_closes_at', '>', now())->orderBy('starts_at')->first();
 
         return [
+            // A name and a Lightning address first: Google sign-ins start with neither (user 2026-10-25).
+            ['key' => 'profile', 'label' => __('Set up name and Lightning address'), 'href' => route('settings.profile'),
+                'done' => $this->user->profile_event_at !== null && $this->user->lud16 !== null],
             ['key' => 'blitz', 'label' => __('Play a chess game'), 'href' => route('chess.lobby'),
                 'done' => ChessGame::query()->where('status', ChessGameStatus::Finished)->where(fn ($query) => $query->where('white_id', $me)->orWhere('black_id', $me))->exists()],
             ['key' => 'clan', 'label' => __('Join a clan'), 'href' => route('clans.index'),

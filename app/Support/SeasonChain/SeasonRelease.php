@@ -5,10 +5,13 @@ namespace App\Support\SeasonChain;
 use App\Games\GameRegistry;
 use App\Jobs\NotifyBlockZero;
 use App\Jobs\PublishNostrEvent;
+use App\Jobs\RunTrustJob;
 use App\Models\NostrEvent;
 use App\Models\Season;
 use App\Models\User;
 use App\Support\Board;
+use App\Support\Engagement\HomeBoard;
+use App\Support\Formats;
 use App\Support\Nostr\RejectedEvent;
 use App\Support\Nostr\SignedEventGate;
 use App\Support\Rating\RatingSettings;
@@ -27,6 +30,8 @@ use Illuminate\Support\Facades\DB;
  * `p` with role `release`, writes the season row and opens the ladders
  * (`32152`, LadderEvents). Everything goes to the league relays after the
  * commit, and every player who asked to be told hears it (NotifyBlockZero).
+ * One trust run starts after the commit too (RunTrustJob), so rated play does
+ * not wait for the schedule.
  *
  * The draft is the chain draft of the board (ChainDraft, P43: supply,
  * subsidy, weights, share groups, shares, daily limits, eras, claim window,
@@ -66,10 +71,10 @@ final class SeasonRelease
 
     public const SLUG = 'pre-season';
 
-    public const CONSENSUS = 'season-chain-v1';
+    public const CONSENSUS = 'season-chain-v2';
 
     /** Genesis tags that the parameter digest covers (`group` from NIP rev. 9.5 on, `solo` from rev. 9.18 on). */
-    private const DIGEST_TAGS = ['season', 'supply', 'subsidy', 'weight', 'group', 'share', 'daily', 'pairlimit', 'subtree', 'moves', 'solo', 'halving', 'ends', 'claim', 'consensus'];
+    private const DIGEST_TAGS = ['season', 'supply', 'subsidy', 'weight', 'group', 'share', 'daily', 'pairlimit', 'subtree', 'moves', 'solo', 'eras', 'ends', 'claim', 'consensus'];
 
     public const MESSAGE_MAX = 280;
 
@@ -80,7 +85,7 @@ final class SeasonRelease
      * Pre-Season or, once a season exists, for the planned next season (its
      * slug).
      *
-     * @return array{slug: string, supply: int, subsidy: int, halving_seconds: int, weeks: int, claim_seconds: int, minimum_trust: int, message: string|null, parameters: array{weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, solo?: array{0: int, 1: int, 2: int}}}
+     * @return array{slug: string, supply: int, subsidy: int, eras: int, weeks: int, claim_seconds: int, minimum_trust: int, message: string|null, parameters: array{weights: array<string, int>, groups: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, game_moves: array<string, int>, subtree_pairlimit: int, solo?: array{0: int, 1: int, 2: int}}}
      */
     public static function draft(): array
     {
@@ -90,7 +95,7 @@ final class SeasonRelease
             'slug' => SeasonPlans::current()->slug ?? self::SLUG,
             'supply' => $chain['supply'],
             'subsidy' => $chain['subsidy'],
-            'halving_seconds' => $chain['halving_days'] * 86400,
+            'eras' => $chain['eras'],
             'weeks' => ChainDraft::weeks($chain),
             'claim_seconds' => $chain['claim_days'] * 86400,
             'minimum_trust' => $chain['trust_minimum'],
@@ -103,6 +108,8 @@ final class SeasonRelease
                 'pairlimit' => $chain['pairlimit'],
                 'subtree' => $chain['subtree'],
                 'moves' => $chain['moves'],
+                'game_moves' => $chain['game_moves'],
+                'subtree_pairlimit' => $chain['subtree_pairlimit'],
                 // NIP rev. 9.18: the solo rules are signed only when a score game mines in this season (a weight).
                 ...(array_any(array_keys($chain['weights']), fn (string $key): bool => app(GameRegistry::class)->isScore(explode('/', $key, 2)[0]))
                     ? ['solo' => [ConsensusParameters::SOLO_ENTRANTS, ConsensusParameters::SOLO_WINS, ConsensusParameters::SOLO_REVIEW]] : []),
@@ -154,7 +161,7 @@ final class SeasonRelease
             }
 
             if ($plan->starts_at->isFuture()) {
-                return __(':season is planned for Block 0 on :when (UTC). It can be released from then on.', ['season' => $plan->name, 'when' => $plan->starts_at->utc()->format('Y-m-d H:i')]);
+                return __(':season is planned for Block 0 on :when (UTC). It can be released from then on.', ['season' => $plan->name, 'when' => Formats::date($plan->starts_at, true, 'UTC')]);
             }
         }
 
@@ -207,7 +214,7 @@ final class SeasonRelease
         $name = self::seasonName();
 
         try {
-            return DB::transaction(function () use ($league, $admin, $message, $endsAt, $draftHash, $label, $draft, $rating, $plan, $name): Season {
+            $season = DB::transaction(function () use ($league, $admin, $message, $endsAt, $draftHash, $label, $draft, $rating, $plan, $name): Season {
                 // The draft may not change between the admin's check and the genesis: read it again, not from the request memo.
                 RatingSettings::forget();
 
@@ -259,7 +266,7 @@ final class SeasonRelease
                     'league_pubkey' => $league->pubkey(),
                     'supply' => $draft['supply'],
                     'subsidy' => $draft['subsidy'],
-                    'halving_seconds' => $draft['halving_seconds'],
+                    'eras' => $draft['eras'],
                     'claim_seconds' => $draft['claim_seconds'],
                     'minimum_trust' => $draft['minimum_trust'],
                     'parameters' => $draft['parameters'],
@@ -291,11 +298,20 @@ final class SeasonRelease
                     NotifyBlockZero::dispatch(NotifyBlockZero::RELEASED);
                 }
 
+                // Rated play opens with the first trust run inside the new season: start it after the commit
+                // instead of waiting for the schedule. It never fails the release (RunTrustJob).
+                RunTrustJob::dispatch();
+
                 return $season;
             });
         } catch (UniqueConstraintViolationException) {
             throw new SeasonReleaseRefused(__('This season has been released already. Only one chain runs at a time.'));
         }
+
+        // Committed: the start page caches its season card per locale for a minute and would still say Pre-Season.
+        HomeBoard::forgetSeasonCard();
+
+        return $season;
     }
 
     /**
@@ -398,9 +414,11 @@ final class SeasonRelease
             throw new SeasonReleaseRefused(__('This release has expired. Please start again.'));
         }
 
-        // A plan can shorten the season after the draft was saved.
-        if ($draft['halving_seconds'] > $draft['weeks'] * 604800) {
-            throw new SeasonReleaseRefused(__('An era of :days days is longer than the season of :weeks weeks.', ['days' => intdiv($draft['halving_seconds'], 86400), 'weeks' => $draft['weeks']]));
+        // The defaults were never through the form, and a draft can be older than this rule: Block 0 signs only what halves.
+        $refusal = ChainDraft::eraRefusal($supply, $draft['subsidy'], $draft['eras'], $draft['parameters']['weights'], $draft['parameters']['shares'], $draft['parameters']['groups']);
+
+        if ($refusal !== null) {
+            throw new SeasonReleaseRefused($refusal);
         }
 
         return LeagueKey::required();
@@ -438,10 +456,14 @@ final class SeasonRelease
      * (self::draft()): what Block 0 signs, and what the admin page shows
      * before the release ("What Block 0 signs"). A share group is a `group`
      * row before the shares; a draft without one signs exactly the tags of
-     * NIP rev. 5. `solo` (NIP rev. 9.18) follows `moves` only when a score
-     * game mines.
+     * NIP rev. 5 but for `eras`, which took the place of `halving`
+     * (`season-chain-v2`). `solo` (NIP rev. 9.18) follows `moves` only when
+     * a score game mines. NIP rev. 9.30: `subtree` carries the blocks a
+     * same-subtree pairing mines per season as its third value, and a
+     * `moves` row per game follows the default `moves`; a draft without
+     * them signs the tags as before.
      *
-     * @param  array{slug: string, supply: int, subsidy: int, halving_seconds: int, claim_seconds: int, parameters: array{weights: array<string, int>, groups?: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, solo?: array{0: int, 1: int, 2: int}}}  $draft
+     * @param  array{slug: string, supply: int, subsidy: int, eras: int, claim_seconds: int, parameters: array{weights: array<string, int>, groups?: array<string, list<string>>, shares: array<string, int>, daily: array<string, int>, pairlimit: array{0: int, 1: int}, subtree: int, moves: int, game_moves?: array<string, int>, subtree_pairlimit?: int, solo?: array{0: int, 1: int, 2: int}}}  $draft
      * @return list<list<string>>
      */
     public static function parameterTags(array $draft, int $endsAt): array
@@ -468,10 +490,11 @@ final class SeasonRelease
         return [
             ...$tags,
             ['pairlimit', (string) $p['pairlimit'][0], (string) $p['pairlimit'][1]],
-            ['subtree', (string) $p['subtree']],
+            ['subtree', (string) $p['subtree'], ...(empty($p['subtree_pairlimit']) ? [] : [(string) $p['subtree_pairlimit']])],
             ['moves', (string) $p['moves']],
+            ...array_map(fn (string $game, int $moves): array => ['moves', $game, (string) $moves], array_keys($p['game_moves'] ?? []), array_values($p['game_moves'] ?? [])),
             ...(isset($p['solo']) ? [['solo', ...array_map(strval(...), $p['solo'])]] : []),
-            ['halving', (string) $draft['halving_seconds']],
+            ['eras', (string) $draft['eras']],
             ['ends', (string) $endsAt],
             ['claim', (string) $draft['claim_seconds']],
             ['consensus', self::CONSENSUS],

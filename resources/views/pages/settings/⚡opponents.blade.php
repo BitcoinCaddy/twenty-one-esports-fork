@@ -1,11 +1,16 @@
 <?php
 
 use App\Models\User;
+use App\Support\FairPlay\AcceptWarnings;
+use App\Support\FairPlay\Impersonation;
+use App\Support\FairPlay\ProfileStandard;
 use App\Support\Nostr\RejectedEvent;
 use App\Support\SeasonChain\OpponentListRefused;
 use App\Support\SeasonChain\OpponentLists;
 use App\Support\SeasonChain\OpponentRequests;
 use App\Support\SeasonChain\Opponents;
+use App\Support\SeasonChain\RatedTrustGate;
+use App\Support\SeasonChain\SeasonPath;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Title;
@@ -19,9 +24,11 @@ use Livewire\Component;
  * games here, trust, clan, who of your opponents lists them) so a fake or a
  * bot can be told apart. Accept is the signed add of the player page
  * ({@see Opponents}); decline hides the request and stops notifications,
- * and "Declined" undoes it. A short explanation leads the page. No artboard
- * draws this tab; it uses the settings cards and the key/value rows of the
- * player page.
+ * and "Declined" undoes it. A requester below the profile standard or under
+ * an impersonation hold carries a warning, and accepting them then takes an
+ * explicit confirm step (P4, {@see AcceptWarnings}). A short explanation
+ * leads the page. No artboard draws this tab; it uses the settings cards and
+ * the key/value rows of the player page.
  */
 new #[Title('Opponents')] class extends Component {
     /**
@@ -41,6 +48,26 @@ new #[Title('Opponents')] class extends Component {
      * @return list<array<string, mixed>>|null
      */
     public function prepareAdd(string $pubkey, Opponents $opponents): ?array
+    {
+        $player = $this->player($pubkey);
+
+        // P4: a requester with a warning is accepted only through the confirm step, never in one click.
+        if (AcceptWarnings::for([$player]) !== []) {
+            $this->addError('opponents', __('Read the note on this request first, then confirm the accept.'));
+
+            return null;
+        }
+
+        return $this->refusable(fn () => $opponents->prepareAdd($this->user(), $player));
+    }
+
+    /**
+     * The accept after the member confirmed the warning on the request card
+     * ({@see AcceptWarnings}); signed and submitted like any other accept.
+     *
+     * @return list<array<string, mixed>>|null
+     */
+    public function prepareConfirmedAdd(string $pubkey, Opponents $opponents): ?array
     {
         return $this->refusable(fn () => $opponents->prepareAdd($this->user(), $this->player($pubkey)));
     }
@@ -106,13 +133,38 @@ new #[Title('Opponents')] class extends Component {
     $asking = array_values(array_filter($asking, fn (string $pubkey): bool => $players->has($pubkey)));
     $declined = array_values(array_filter($declined, fn (string $pubkey): bool => $players->has($pubkey)));
     // One batch for every card (P57 review: no queries per request).
-    $signals = $requests->signals($user, $players->filter(fn (User $player): bool => in_array($player->pubkey, $asking, true))->values());
+    $requesters = $players->filter(fn (User $player): bool => in_array($player->pubkey, $asking, true))->values();
+    $signals = $requests->signals($user, $requesters);
+    // P4: why rated play with a requester stays closed for now (missing hard marks, an open hold), batched like the facts.
+    $warnings = AcceptWarnings::for($requesters);
     $row = 'grid min-h-7 grid-cols-[112px_minmax(0,1fr)] items-baseline gap-x-2 py-0.5';
+    // The profile standard of rated play: only the steps still missing, empty while it is off, met or the player exempt.
+    $standardSteps = ProfileStandard::stepsFor($user);
+    // An impersonation hold (P2): the player reads only that the account is being checked, never why; it outranks the steps.
+    $held = Impersonation::held([$user->pubkey]) !== [];
+    // How the trust rank rises (design-lead review, finding 1): the rank against the minimum, and the members this player
+    // has played, each with the add button: a member who lists them is what raises it (TrustJob reads no games).
+    $trustComputed = $open && app(RatedTrustGate::class)->isAvailable();
+    $seasonPath = app(SeasonPath::class);
+    $trustRank = $trustComputed ? $seasonPath->trustRank($user) : 0;
+    $trustMinimum = RatedTrustGate::minimum();
+    $playedMembers = $open ? $seasonPath->playedMembers($user) : collect();
 @endphp
 
 <div class="flex grow flex-col gap-5 px-4 pb-8 lg:px-12 lg:pb-10" data-test="opponent-settings"
      x-data="nostrAction({ pubkey: @js($user->pubkey), messages: @js(\App\Support\Nostr\SignerMessages::labels()) })">
     <x-settings.header current="opponents" />
+
+    {{-- Plan "Season vs. Casual", P5: the rule in one line, and how far the player's own list carries it. --}}
+    @if ($open)
+        <p class="m-0 flex max-w-[68ch] flex-wrap items-baseline gap-x-2 gap-y-1 text-[13px] leading-normal" data-test="opponent-season-line">
+            <b>{{ __('For :season, you list each other as opponents.', ['season' => \App\Support\Badges\BadgeCopy::season(\App\Support\Series\Ladders::season() ?? 'pre-season')]) }}</b>
+            @if ($entries !== [])<span class="text-ink-2" data-test="opponent-season-count">{{ trans_choice(':mutual of your :count opponent lists you back.|:mutual of your :count opponents list you back.', count($entries), ['mutual' => count($mutual), 'count' => count($entries)]) }}</span>@endif
+        </p>
+    @endif
+
+    {{-- Plan "Season 1 matchmaking wizard", P5: what the list is for, one click away: the wizard checks every opponent. --}}
+    <x-season.mine-cta variant="strip" />
 
     @error('opponents')<p class="m-0 rounded-lg bg-loss-tint px-4 py-3 text-[13px] text-loss" role="alert">{{ $message }}</p>@enderror
     <p x-show="error" x-text="error" x-cloak class="m-0 rounded-lg bg-loss-tint px-4 py-3 text-[13px] text-loss" role="alert"></p>
@@ -128,7 +180,60 @@ new #[Title('Opponents')] class extends Component {
         <p class="m-0 max-w-[68ch] text-ink-3">{{ __('Your list is public on Nostr: anyone can see whom you listed. Every change is signed by you and published through the league.') }}</p>
     </section>
 
-    <div class="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
+    @if ($held || $standardSteps !== [])
+        <section id="rated-standard" aria-labelledby="rs-h" class="flex scroll-mt-20 flex-col gap-3 rounded-lg bg-card px-4 py-5 text-[13px] leading-normal lg:px-6" data-test="rated-standard">
+            <h2 id="rs-h" class="m-0 text-[15px] font-bold">{{ __('Your profile for rated play') }}</h2>
+            @if ($held)
+                <p class="m-0 max-w-[68ch] text-ink" data-test="rated-held">{{ __('Your account is being checked. Rated play opens again once the check is done.') }}</p>
+            @endif
+            @if ($standardSteps !== [])
+                <p class="m-0 max-w-[68ch] text-ink-2">{{ __('Before you can play rated:') }}</p>
+                <ol class="m-0 flex max-w-[68ch] list-decimal flex-col gap-2 pl-5">
+                    @foreach ($standardSteps as $step)
+                        <li data-test="rated-standard-{{ $step['key'] }}">
+                            <span>{{ $step['text'] }}</span>
+                            @if ($step['url'] !== null)
+                                <a href="{{ $step['url'] }}" @navigate($step['url']) class="flex min-h-11 w-fit items-center font-bold text-ink underline decoration-edge underline-offset-4 hover:decoration-ink" data-test="rated-standard-link-{{ $step['key'] }}">{{ __('Set up your Nostr address') }}</a>
+                            @endif
+                        </li>
+                    @endforeach
+                </ol>
+            @endif
+            <p class="m-0 max-w-[68ch] text-ink-3">{{ __('Casual play stays open.') }}</p>
+        </section>
+    @endif
+
+    @if ($open)
+        <section id="trust" aria-labelledby="ot-h" class="flex scroll-mt-20 flex-col gap-3 rounded-lg bg-card px-4 py-5 text-[13px] leading-normal lg:px-6" data-test="trust-section">
+            <span class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <h2 id="ot-h" class="m-0 text-[15px] font-bold">{{ __('Your trust rank') }}</h2>
+                @if ($trustComputed)
+                    <b @class(['tabular-nums', 'text-win' => $trustRank >= $trustMinimum]) data-test="trust-rank">{{ __('Trust rank :rank of :minimum', ['rank' => $trustRank, 'minimum' => $trustMinimum]) }}</b>
+                @endif
+            </span>
+            @unless ($trustComputed)
+                <p class="m-0 max-w-[68ch] text-ink-2" data-test="trust-not-computed">{{ RatedTrustGate::message(RatedTrustGate::NOT_COMPUTED) }}</p>
+            @endunless
+            <p class="m-0 max-w-[68ch] text-ink-2">{{ __('A member who knows you adds you as an opponent.') }}</p>
+            @if ($playedMembers->isEmpty())
+                <p class="m-0 max-w-[68ch] text-ink-3" data-test="trust-members-empty">{{ __('No member among the players you have played yet.') }}</p>
+            @else
+                <h3 class="m-0 text-[13px] font-bold">{{ __('Members you have played') }}</h3>
+                <ul class="m-0 grid list-none grid-cols-1 gap-x-6 p-0 lg:grid-cols-2" data-test="trust-members">
+                    @foreach ($playedMembers as $member)
+                        <li wire:key="trust-{{ $member->id }}" class="flex min-w-0 flex-col gap-1 border-t border-hairline py-2" data-test="trust-member" data-id="{{ $member->id }}">
+                            <x-player-link :user="$member" class="flex min-h-11 min-w-0 items-center gap-3 self-start text-ink hover:text-ink">
+                                <x-avatar :user="$member" :size="24" class="shrink-0 rounded-sm" /><b class="min-w-0 truncate">{{ $member->displayName() }}</b><x-member-badge />
+                            </x-player-link>
+                            <livewire:opponent-button :player="$member" :inline="true" :note="false" :key="'trust-'.$member->id" />
+                        </li>
+                    @endforeach
+                </ul>
+            @endif
+        </section>
+    @endif
+
+    <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section id="requests" aria-labelledby="or-h" class="flex scroll-mt-20 flex-col gap-3 self-start rounded-lg bg-card px-4 py-5 lg:px-6" data-test="opponent-requests">
             <span class="flex flex-wrap items-baseline justify-between gap-3">
                 <h2 id="or-h" class="m-0 text-[15px] font-bold">{{ __('Opponent requests') }}</h2>
@@ -143,8 +248,10 @@ new #[Title('Opponents')] class extends Component {
                             $player = $players->get($pubkey);
                             $name = $player->displayName();
                             $facts = $signals[$pubkey];
+                            $warning = $warnings[$pubkey] ?? null;
                         @endphp
-                        <li wire:key="request-{{ $pubkey }}" class="flex flex-col gap-3 rounded-md bg-well p-4 shadow-ring-hairline" data-test="opponent-request" data-pubkey="{{ $pubkey }}">
+                        <li wire:key="request-{{ $pubkey }}" class="flex flex-col gap-3 rounded-md bg-well p-4 shadow-ring-hairline" data-test="opponent-request" data-pubkey="{{ $pubkey }}"
+                            x-data="{ confirming: false }">
                             <x-player-link :user="$player" class="flex min-h-11 min-w-0 items-center gap-3 self-start text-ink hover:text-ink">
                                 <x-avatar :user="$player" :size="40" class="shrink-0 rounded-md" /><b class="min-w-0 text-[15px] [overflow-wrap:anywhere]">{{ $name }}</b>
                             </x-player-link>
@@ -152,7 +259,7 @@ new #[Title('Opponents')] class extends Component {
                             <dl class="m-0 flex flex-col text-[13px]" aria-label="{{ __('What the league knows about :name', ['name' => $name]) }}" data-test="opponent-request-facts">
                                 @if ($facts['joined'])
                                     <div class="{{ $row }}" data-test="fact-joined"><dt class="text-ink-3">{{ __('Joined') }}</dt>
-                                        <dd class="m-0">{{ $facts['joined']->locale(app()->getLocale())->translatedFormat('M j, Y') }} <span class="text-ink-3">({{ $facts['joined']->locale(app()->getLocale())->diffForHumans() }})</span></dd></div>
+                                        <dd class="m-0">{{ \App\Support\Formats::day($facts['joined']) }} <span class="text-ink-3">({{ $facts['joined']->locale(app()->getLocale())->diffForHumans() }})</span></dd></div>
                                 @endif
                                 <div class="{{ $row }}" data-test="fact-games"><dt class="text-ink-3">{{ __('Games here') }}</dt>
                                     <dd @class(['m-0', 'text-ink-3' => $facts['games'] === 0])>{{ $facts['games'] === 0 ? __('none finished yet') : trans_choice(':count finished|:count finished', $facts['games']) }}</dd></div>
@@ -180,11 +287,35 @@ new #[Title('Opponents')] class extends Component {
                                 </p>
                             @endif
 
-                            <div class="flex flex-wrap items-center gap-2">
-                                <button type="button" x-on:click="run('prepareAdd', 'add', @js($pubkey))" x-bind:disabled="busy" data-test="opponent-request-accept" aria-label="{{ __('Accept :name as opponent', ['name' => $name]) }}"
-                                        class="btn-w inline-flex h-11 cursor-pointer items-center gap-2 rounded-md border border-line bg-card px-4 text-[13px] font-bold text-ink disabled:cursor-wait disabled:opacity-70">
-                                    <x-icon name="shield-check" :size="16" class="shrink-0 text-proof" />{{ __('Accept') }}
-                                </button>
+                            @if ($warning)
+                                <x-opponents.accept-warning :warning="$warning" :name="$name" />
+
+                                {{-- Deferred: Accept only opens the confirm; nothing is signed before "Accept anyway" (R18, focus on the safe choice). --}}
+                                <div x-show="confirming" x-cloak class="flex flex-col gap-2 rounded-md border border-line p-3" role="group" aria-label="{{ __('Accept :name as opponent', ['name' => $name]) }}" data-test="opponent-request-confirm">
+                                    <p class="m-0 text-[13px] leading-normal text-ink">{{ __('Accept :name anyway?', ['name' => $name]) }}</p>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <button type="button" x-on:click="run('prepareConfirmedAdd', 'add', @js($pubkey))" x-bind:disabled="busy" data-test="opponent-request-confirm-accept"
+                                                class="btn-w inline-flex h-11 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md border border-line bg-card px-4 text-[13px] font-bold text-ink disabled:cursor-wait disabled:opacity-70">
+                                            <x-icon name="shield-check" :size="16" class="shrink-0 text-proof" />{{ __('Accept anyway') }}
+                                        </button>
+                                        <button type="button" x-ref="cancelAccept" x-on:click="confirming = false; $nextTick(() => $refs.acceptButton.focus())" x-bind:disabled="busy" data-test="opponent-request-confirm-cancel"
+                                                class="inline-flex h-11 cursor-pointer items-center whitespace-nowrap rounded-md px-3 text-[13px] text-ink-2 hover:text-ink disabled:cursor-wait disabled:opacity-70">{{ __('Cancel') }}</button>
+                                    </div>
+                                </div>
+                            @endif
+
+                            <div class="flex flex-wrap items-center gap-2" @if ($warning) x-show="! confirming" @endif>
+                                @if ($warning)
+                                    <button type="button" x-ref="acceptButton" x-on:click="confirming = true; $nextTick(() => $refs.cancelAccept.focus())" x-bind:disabled="busy" x-bind:aria-expanded="confirming" data-test="opponent-request-accept" aria-label="{{ __('Accept :name as opponent', ['name' => $name]) }}"
+                                            class="btn-w inline-flex h-11 cursor-pointer items-center gap-2 rounded-md border border-line bg-card px-4 text-[13px] font-bold text-ink disabled:cursor-wait disabled:opacity-70">
+                                        <x-icon name="shield-check" :size="16" class="shrink-0 text-proof" />{{ __('Accept') }}
+                                    </button>
+                                @else
+                                    <button type="button" x-on:click="run('prepareAdd', 'add', @js($pubkey))" x-bind:disabled="busy" data-test="opponent-request-accept" aria-label="{{ __('Accept :name as opponent', ['name' => $name]) }}"
+                                            class="btn-w inline-flex h-11 cursor-pointer items-center gap-2 rounded-md border border-line bg-card px-4 text-[13px] font-bold text-ink disabled:cursor-wait disabled:opacity-70">
+                                        <x-icon name="shield-check" :size="16" class="shrink-0 text-proof" />{{ __('Accept') }}
+                                    </button>
+                                @endif
                                 <button type="button" wire:click="decline(@js($pubkey))" x-bind:disabled="busy" data-test="opponent-request-decline" aria-label="{{ __('Decline :name', ['name' => $name]) }}"
                                         class="inline-flex h-11 cursor-pointer items-center rounded-md px-3 text-[13px] text-ink-2 hover:text-ink disabled:cursor-wait disabled:opacity-70">{{ __('Decline') }}</button>
                                 <a href="{{ route('players.show', $player->npub) }}" class="ml-auto inline-flex h-11 items-center px-1 text-[13px] text-ink-2 hover:text-ink" data-test="opponent-request-profile">{{ __('Profile') }}</a>

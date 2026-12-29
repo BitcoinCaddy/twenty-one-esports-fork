@@ -506,7 +506,7 @@ test('the replays page reads the same number of queries for 2 and 8 own replays 
         ->and($count())->toBe($two);
 });
 
-test('the replay viewer and the replays page mark Replays in the context bar and the tab bar', function () {
+test('the replay viewer and the replays page mark Replays in the context bar and the phone\'s More sheet', function () {
     ['ada' => $ada, 'adaNow' => $adaNow] = replayShelves();
 
     foreach ([route('stacker.replays'), route('stacker.replays', ['week' => 'blockfill-2026-09-28']), route('stacker.replay', $adaNow)] as $url) {
@@ -514,7 +514,7 @@ test('the replay viewer and the replays page mark Replays in the context bar and
 
         expect($html)->toContain('data-test="context-bar" data-game="blockfill"')
             ->and($html)->toMatch('#href="'.preg_quote(route('stacker.replays'), '#').'"\s+aria-current="page"\s+class="ctx-link"\s+data-test="ctx-replays"#')
-            ->and($html)->toMatch('#href="'.preg_quote(route('stacker.replays'), '#').'"\s+class="tab"\s+aria-current="page"\s+data-test="tab-replays"#')
+            ->and($html)->toMatch('#href="'.preg_quote(route('stacker.replays'), '#').'"(?:\s+wire:navigate)?\s+class="[^"]*"\s+aria-current="page"\s+data-test="more-replays"#')
             ->and(preg_match_all('#aria-current="page"\s+class="ctx-link"#', $html))->toBe(1);
     }
 });
@@ -523,9 +523,9 @@ test('the board hero, every row the viewer may watch and the player page lead to
     ['lastWeek' => $lastWeek, 'ada' => $ada] = replayShelves();
     $week40 = Tournament::query()->where('slug', 'blockfill-2026-09-28')->sole();
 
-    // the hero of scores/blockfill and of an ended week's board
+    // the game bar's Replays tab on scores/blockfill (template T1) and the hero of an ended week's board
     $this->get(route('scores.show', 'blockfill'))->assertOk()
-        ->assertSee('data-test="hero-replays"', false)
+        ->assertSee('data-test="ctx-replays"', false)
         ->assertSee('href="'.route('stacker.replays').'"', false);
     $board = $this->get(route('tournaments.scores', $week40))->assertOk()
         ->assertSee('href="'.e(route('stacker.replays', ['week' => $week40->slug])).'"', false)

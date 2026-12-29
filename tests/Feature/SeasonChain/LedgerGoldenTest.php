@@ -8,6 +8,11 @@
  * inputs of all 336 block candidates in attestation order (listed results and
  * the unlisted blitz games that shape the counters) and the oracle's
  * verdicts, heights, eras, rewards, per-player sums, settlement and estimator.
+ *
+ * Since 2026-11-18 the oracle implements the amount rule of `season-chain-v2`
+ * (written from the rule's ten points, not from this engine): a game halves
+ * by what it mined. The figures below are the oracle's: 125 blocks and
+ * 1 976 875 sats, chess in its era 4 and Rocket League in its era 6.
  */
 
 use App\Support\Rating\ClanRating;
@@ -25,6 +30,9 @@ use App\Support\SeasonChain\Resolution;
 use App\Support\SeasonChain\SeasonParameters;
 use App\Support\SeasonChain\Settlement;
 use Carbon\CarbonImmutable;
+use Tests\Support\BlockliOn;
+use Tests\Support\CheckersGame;
+use Tests\Support\NineMensMorrisOn;
 
 /** @return array<string, mixed> */
 function seasonLedger(): array
@@ -45,7 +53,7 @@ function seasonLedgerParameters(array $genesis, ?CarbonImmutable $genesisAt = nu
         isset($genesis['ends_at']) ? CarbonImmutable::parse($genesis['ends_at']) : $genesisAt->addSeconds($genesis['eras'] * 28 * 86400),
         $genesis['supply'],
         $genesis['subsidy'],
-        $genesis['halving_seconds'] ?? 28 * 86400,
+        $genesis['eras'],
         new ConsensusParameters(
             $genesis['weights'],
             $genesis['shares'],
@@ -98,13 +106,13 @@ function seasonLedgerChain(): BlockChain
     return $chain;
 }
 
-test('config/season.php carries the Pre-Season defaults of the ledger, but the chain values the board decided on 2026-09-28', function () {
+test('config/season.php carries the Pre-Season defaults of the ledger, but the chain values the board decided on 2026-09-28 and the user on 2026-10-11', function () {
     $genesis = seasonLedger()['genesis'];
     $season = SeasonParameters::fromDraft(ChainDraft::defaults(), 'pre-season', CarbonImmutable::parse($genesis['genesis_at']));
     $rating = seasonLedger()['rating'];
 
-    expect([$season->supply, $season->halvingSeconds, $season->claimSeconds, $season->endsAt->toIso8601ZuluString(), $season->eras()])
-        ->toBe([$genesis['supply'], $genesis['halving_seconds'], $genesis['claim_seconds'], $genesis['ends_at'], $genesis['eras']])
+    expect([$season->supply, $season->claimSeconds, $season->endsAt->toIso8601ZuluString(), $season->eras()])
+        ->toBe([$genesis['supply'], $genesis['claim_seconds'], $genesis['ends_at'], $genesis['eras']])
         ->and([$season->genesis->pairLimitPerDay, $season->genesis->pairLimitPerSeason, $season->genesis->subtree, $season->genesis->moves])
         ->toBe([...$genesis['pairlimit'], $genesis['subtree'], $genesis['moves']])
         ->and(ChainDraft::defaults()['trust_minimum'])->toBe($genesis['minimum_trust'])
@@ -117,15 +125,33 @@ test('config/season.php carries the Pre-Season defaults of the ledger, but the c
         ->and(Estimator::fromConfig()->windowDays)->toBe(seasonLedger()['estimator']['window_days']);
 
     // User decision 2026-09-28 (P43): subsidy 2 100 (about 500 rewarded wins in era 1), both EA Sports FC
-    // editions mine and share one share and one daily limit; chess 35 / Rocket League 40 / FC 25. The
-    // engine test below keeps the ledger's own genesis.
+    // editions share one share group. User decision 2026-10-11: chess rapid mines from Block 0, and so do
+    // the board games while they are switched on (off here, so none of theirs is signed). User decision
+    // 2026-11-18: Rocket League and EA Sports FC do not mine at Block 0 (their old values are proposals),
+    // chess has 50 %, the board games 30 % and Hyperbitcoinization 20 %, each while it is switched on (only
+    // chess here). The ledger fixture is the oracle's frozen genesis and stays as it is: the engine tests
+    // below replay its own parameters.
     expect($season->subsidy)->toBe(2_100)
-        ->and(intdiv($season->eraBudget(1), $season->rewardPerPlayer(1000, 1)))->toBe(500)
-        ->and($season->genesis->shares)->toBe(['chess' => 35, 'rocket-league' => 40, 'ea-sports-fc' => 25])
-        ->and($season->genesis->daily)->toBe(['chess' => 5, 'rocket-league' => 5, 'ea-sports-fc' => 5])
+        // `season-chain-v2`: the first era of the chess pot holds 525 000 sats, 250 blitz wins.
+        ->and(intdiv($season->eraSize('chess', 1), $season->rewardPerPlayer(1000, 1)))->toBe(250)
+        ->and($season->genesis->shares)->toBe(['chess' => 50])
+        ->and($season->genesis->daily)->toBe(['chess' => 5])
         ->and($season->genesis->groups)->toBe(['ea-sports-fc' => ['ea-sports-fc-26', 'ea-sports-fc-27']])
-        ->and(array_intersect_key($season->genesis->weights, $genesis['weights']))->toEqual($genesis['weights'])
-        ->and(array_keys(array_diff_key($season->genesis->weights, $genesis['weights'])))->toBe(['ea-sports-fc-26/1v1', 'ea-sports-fc-26/2v2', 'ea-sports-fc-27/1v1', 'ea-sports-fc-27/2v2']);
+        ->and($season->genesis->weights)->toBe(['chess/blitz' => 1000, 'chess/correspondence' => 2000, 'chess/rapid' => 1500])
+        // The ledger's chess weights are the defaults'; its Rocket League weights are the proposal's.
+        ->and(array_diff_key($genesis['weights'], $season->genesis->weights))->toEqual(config('season.chain.rocket_league_proposal.weights'));
+
+    // With the board games switched on, their group, share, daily limit and every weight are signed too.
+    BlockliOn::play();
+    NineMensMorrisOn::play();
+    CheckersGame::play();
+    $withBoardGames = SeasonParameters::fromDraft(ChainDraft::defaults(), 'pre-season', CarbonImmutable::parse($genesis['genesis_at']))->genesis;
+
+    expect($withBoardGames->shares)->toBe(['chess' => 50, 'board-games' => 30])
+        ->and(array_sum($withBoardGames->shares))->toBe(80)
+        ->and($withBoardGames->daily)->toBe(['chess' => 5, 'board-games' => 5])
+        ->and($withBoardGames->groups['board-games'])->toBe(['blockli', 'nine-mens-morris', 'checkers', 'blockspace', 'go-9', 'go-13', 'go-19'])
+        ->and(array_diff_key($withBoardGames->weights, $season->genesis->weights))->toBe(['blockli/blitz' => 1000, 'blockli/rapid' => 1500, 'blockli/correspondence' => 2000, 'nine-mens-morris/correspondence' => 2000, 'checkers/correspondence' => 2000]);
 });
 
 test('the engine reproduces every verdict, block, era and reward of the ledger', function () {
@@ -146,12 +172,21 @@ test('the engine reproduces every verdict, block, era and reward of the ledger',
             $want['reward_per_player'], $want['reward'], $want['daily_limit_in_force']];
     }
 
+    $minedByGame = array_map(fn (array $eras): int => array_sum($eras), $chain->minedByGameAndEra());
+    ksort($minedByGame);
+
     expect($actual)->toHaveCount(336)
         ->and($actual)->toBe($expected)
-        ->and($chain->mined())->toBe(1_767_500)
+        ->and($chain->mined())->toBe(1_976_875)
         ->and($chain->mined())->toBe($ledger['totals']['mined'])
-        ->and($chain->blocks())->toHaveCount(85)
-        ->and($chain->remaining())->toBe($ledger['totals']['remaining']);
+        ->and($chain->blocks())->toHaveCount(125)
+        ->and($chain->remaining())->toBe($ledger['totals']['remaining'])
+        // Each game by itself: what it mined and the era that puts it in.
+        ->and($minedByGame)->toBe(['chess' => 737_500, 'rocket-league' => 1_239_375])
+        ->and($minedByGame)->toBe($ledger['totals']['mined_by_game'])
+        ->and(['chess' => $chain->season->eraOf('chess', $minedByGame['chess']), 'rocket-league' => $chain->season->eraOf('rocket-league', $minedByGame['rocket-league'])])
+        ->toBe(['chess' => 4, 'rocket-league' => 6])
+        ->toBe($ledger['totals']['era_by_game']);
 
     $verdicts = array_count_values(array_map(fn (array $a): string => (string) ($a['verdict']->rule->value ?? 'valid'), $chain->attestations()));
     ksort($verdicts);
@@ -172,7 +207,7 @@ test('per-player sums, fees and the season settlement match the ledger', functio
 
     expect($miners)->toEqual($ledger['miners'])
         ->and($payouts)->toEqual($ledger['settlement']['per_player'])
-        ->and(array_sum($payouts))->toBe(1_728_920)
+        ->and(array_sum($payouts))->toBe(1_938_085)
         ->and($settlement['reserve']['voided'])->toBe($ledger['settlement']['voided'])
         ->and($settlement['reserve']['fees_without_block'] + $settlement['reserve']['fee_remainders'])->toBe($ledger['fees_to_reserve']);
 
@@ -185,14 +220,15 @@ test('per-player sums, fees and the season settlement match the ledger', functio
     expect(array_filter($feesPerBlock))->toEqual($settlement['fees_per_block']);
 });
 
-test('the estimator reproduces the ledger forecast: 1 965 937 sats, 93.6 % at the season end', function () {
+test('the estimator reproduces the ledger forecast: 2 054 688 sats, 97.8 % at the season end', function () {
     $ledger = seasonLedger();
     $want = $ledger['estimator']['pre_season'];
 
     $forecast = (new Estimator($ledger['estimator']['window_days']))->fromChain(seasonLedgerChain(), CarbonImmutable::parse($ledger['estimator']['now']));
 
-    expect($forecast['end_mined'])->toBe(1_965_937)
-        ->and($forecast['end_mined_percent'])->toBe(93.6)
+    expect($forecast['end_mined'])->toBe(2_054_688)
+        ->and($forecast['end_mined'])->toBe($want['end_mined'])
+        ->and($forecast['end_mined_percent'])->toBe(97.8)
         ->and($forecast['forecast_per_week'])->toEqual($ledger['estimator']['forecast_per_week'])
         ->and(array_filter($forecast['milestone_weeks'], fn ($week): bool => $week !== null))->toBe($want['milestone_weeks'])
         ->and($forecast['per_era'])->toBe(array_map(fn (array $era): array => ['era' => $era['era'], 'budget' => $era['budget'],

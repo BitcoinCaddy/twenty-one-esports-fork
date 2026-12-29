@@ -25,7 +25,9 @@ use Illuminate\Database\Eloquent\Builder;
  *   (a correspondence game is not: it has its own dock tab and days to move);
  * - `lobby`: their tournament series is on (check-in, lobby, play, report);
  * - `waiting`: the match is ready and nothing is on yet (no game, a series
- *   later, a replay to come); it leads to the tournament page.
+ *   later, a replay to come); it leads to the tournament page. Not before
+ *   the tournament's start: until then the dock shows the tournament under
+ *   "Upcoming" with its countdown (user, 2026-11-30).
  *
  * {@see lockOf()} — the casual lock: an open match (ready, undecided, not
  * held) in a running round (its window set, `window_ends_at`) of a running
@@ -197,13 +199,14 @@ final class CupMatchNow
 
         [$state, $href] = match (true) {
             $chess !== null && ! $match->isReplaced($chess->id) && $chess->isActive() => $chess->isCorrespondence() ? [null, null] : ['live', route('games.show', $chess)],
-            $board !== null && ! $match->isReplaced($board->id) && $board->isActive() => $board->isCorrespondence() ? [null, null] : ['live', route('board.show', $board)],
+            $board !== null && ! $match->isBoardReplaced($board->id) && $board->isActive() => $board->isCorrespondence() ? [null, null] : ['live', route('board.show', $board)],
             $series !== null && ! $match->isReplaced($series->id) && $series->status === SeriesStatus::Accepted => [self::seriesState($series), route('matches.room', $series)],
             $series !== null && ! $match->isReplaced($series->id) && $series->status->isRunning() => [null, null],
             default => ['waiting', route('tournaments.show', $match->tournament)],
         };
 
-        if ($state === null || $href === null) {
+        // Before the tournament starts its drawn matches wait in "Upcoming" with their countdown, not as "Your match" now.
+        if ($state === null || $href === null || ($state === 'waiting' && $match->tournament->starts_at->isFuture())) {
             return null;
         }
 

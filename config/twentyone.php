@@ -103,7 +103,7 @@ return [
             'wss://relay.snort.social',
             'wss://offchain.pub',
             'wss://nostr.bitcoiner.social',
-            'wss://nostr.oxtr.dev',
+            'wss://relay.ditto.pub',
         ],
 
         'event' => [
@@ -155,18 +155,130 @@ return [
         ],
 
         /*
+        | The programme pushed to YouTube as well (YouTubeRelay): a separate ffmpeg reads the active encoder's own
+        | playlist and copies it to `url`/`key` over RTMP, so a failing ingest never touches the encoder. Only while
+        | `key` is set; then the scene and the prepared loop get a keyframe every 2 s (YouTube wants at most 4 s).
+        | The video is copied as it is encoded: 1 fps in the scene, 30 fps in the loop.
+        */
+        'youtube' => [
+            'key' => (string) env('TWENTYONE_STREAM_YOUTUBE_KEY', ''),
+            'url' => env('TWENTYONE_STREAM_YOUTUBE_URL') ?: 'rtmp://a.rtmp.youtube.com/live2',
+            // Re-encoded video for YouTube (0 = copy the HLS video as it is); YouTube asks 1.5 to 4 Mbit/s for 720p.
+            'video_kbps' => (int) env('TWENTYONE_STREAM_YOUTUBE_VIDEO_KBPS', 0),
+            'fps' => (int) env('TWENTYONE_STREAM_YOUTUBE_FPS', 30),
+            'backoff' => [
+                'initial_seconds' => 5,
+                'max_seconds' => 120,
+            ],
+
+            /*
+            | The live chat of that YouTube restream, summarised by the caster (YouTubeChat, YouTubeChatSummary; user
+            | 2026-10-12: "Kannst du den Chat auch aus https://www.youtube.com/live/TPNa5BhYfnE lesen und kommentieren
+            | lassen? Aber nur zusammengefasst."). Official Data API v3 with an API key (public data): videos.list
+            | (1 unit) finds the active live chat of `video_id`, or search.list (live broadcasts of `channel_id`, its own
+            | bucket of 100 calls a day) at most every `channel_lookup_minutes`; liveChat/messages (5 units) is read
+            | at most every `poll_seconds` or the response's pollingIntervalMillis, whichever is longer. 90 s are
+            | 960 reads, 4,800 of the daily 10,000 units. No live chat: no read, a new look after `idle_minutes`.
+            | Messages are kept `retention_hours`, at most `max_rows`; every `every_minutes` with at least
+            | `min_messages` new ones the caster reacts live to the newest (a chat item). Off until a key exists.
+            | User 2026-10-13: "auch aus YT wieder mehr lesen und reagieren": at most every two minutes (the
+            | stream puts a music track between two), from one new message on, the newest few only.
+            */
+            'chat' => [
+                'enabled' => (bool) env('YOUTUBE_CHAT_ENABLED', false),
+                'api_key' => (string) env('YOUTUBE_API_KEY', ''),
+                'video_id' => (string) env('YOUTUBE_CHAT_VIDEO_ID', ''),
+                'channel_id' => (string) env('YOUTUBE_CHAT_CHANNEL_ID', ''),
+                'poll_seconds' => (int) env('YOUTUBE_CHAT_POLL_SECONDS', 90),
+                'idle_minutes' => 10,
+                'channel_lookup_minutes' => 30,
+                'timeout_seconds' => 8,
+                'retention_hours' => 24,
+                'max_rows' => 500,
+                'every_minutes' => (int) env('YOUTUBE_CHAT_SUMMARY_MINUTES', 2),
+                'min_messages' => (int) env('YOUTUBE_CHAT_SUMMARY_MIN_MESSAGES', 1),
+                // Messages one reaction sees at most (the newest), and the share of reactions Sirius joins as a duet.
+                'max_messages' => (int) env('YOUTUBE_CHAT_MAX_MESSAGES', 6),
+                'duet_share' => (float) env('YOUTUBE_CHAT_DUET_SHARE', 0.3),
+            ],
+        ],
+
+        /*
         | Music under the picture in both modes: `<title>__v<n>.m4a` files
-        | (AAC-LC 44.1 kHz stereo). The supervisor writes a shuffled ffconcat
-        | list of about `list_hours`; ffmpeg loops it. Instrumentals, named the
-        | same way in `instrumental_dir`, play `instrumentals_per_vocal` at a time
-        | between two vocal tracks.
+        | (AAC-LC 44.1 kHz stereo). The supervisor writes an ffconcat list of
+        | about `list_hours`, `list_passes` times over: ffmpeg's -stream_loop
+        | cannot loop a list with in/outpoints (MusicPlaylist::ffconcat()), and
+        | an encoder whose segments lose the audio track is restarted
+        | (TwentyOneStreamCommand, AUDIO_LOSS_SEGMENTS). The order is the artist
+        | cycle (ArtistCycle): one track of every artist per round, over the
+        | files of all four folders; the folders only hold the files.
         */
         'music' => [
             'dir' => env('TWENTYONE_STREAM_MUSIC_DIR') ?: storage_path('app/stream/music'),
+            // The folders below `dir` the stream reads files from as well (TwentyOneStreamCommand::musicSources(),
+            // SceneDirector::musicTracksFromConfig() for the music breaks).
             'instrumental_dir' => env('TWENTYONE_STREAM_INSTRUMENTAL_DIR') ?: storage_path('app/stream/music/instrumental'),
-            // How many instrumentals play between two vocal tracks.
-            'instrumentals_per_vocal' => (int) env('TWENTYONE_STREAM_INSTRUMENTALS_PER_VOCAL', 6),
-            'list_hours' => 12,
+            'plebrap_dir' => env('TWENTYONE_STREAM_PLEBRAP_DIR') ?: storage_path('app/stream/music/plebrap'),
+            'wavlake_dir' => env('TWENTYONE_STREAM_WAVLAKE_DIR') ?: storage_path('app/stream/music/wavlake'),
+            // Artists banned for good, whatever a future import brings back (user 2026-10-15: ICT - DJ Lexo):
+            // comma-separated names, matched against the file name.
+            'banned_artists' => env('TWENTYONE_STREAM_MUSIC_BANNED_ARTISTS', 'ICT - DJ Lexo'),
+            // The music catalog (MusicCatalog): tracks, artists, credits; fingerprints.json sits next to it.
+            'catalog' => env('TWENTYONE_STREAM_MUSIC_CATALOG') ?: resource_path('data/music/catalog.json'),
+            // The night's additions (plan "Wavlake-Sync"): a catalog of the same shape under storage that only
+            // twentyone:music-wavlake-sync writes; read together with the repo catalog. Empty = none.
+            'overlay' => env('TWENTYONE_STREAM_MUSIC_OVERLAY', storage_path('app/stream/music-sync/catalog.json')),
+            // Tracks at least between two of the same artist in the artist cycle, at least 1 (never twice in a row).
+            'artist_gap' => (int) env('TWENTYONE_STREAM_MUSIC_ARTIST_GAP', 1),
+            // An artist takes its own turn only with at least this many songs (user 2026-10-16: a single song would
+            // play every round); below it, its songs join `various_artists`, one shared turn (user 2026-10-17).
+            'min_artist_tracks' => (int) env('TWENTYONE_STREAM_MUSIC_MIN_ARTIST_TRACKS', 6),
+            'various_artists' => 'Various Artists',
+            // Playlists: artists merged into one artist of the cycle, so artists with few songs still play (user
+            // 2026-10-17: "PlebRap als einen Künstler ansehen" and keep that for others "die nicht so viele Tracks
+            // haben"). Name => the tracks it takes: by `credit_source` (a whole index) and/or by `artists` (names as the
+            // catalog credits them, any credited artist of a track). The card still names the track's own artist.
+            'playlists' => [
+                'PlebRap' => ['credit_source' => 'plebrap-index', 'artists' => ['PlebRap']],
+            ],
+            // The nightly Wavlake sync (plan "Wavlake-Sync", user 2026-10-17: "Automatisches Abholen von neuen Tracks
+            // von Wavlake von unseren Artists ... jede Nacht"): new tracks of exactly these artists (Wavlake slug =>
+            // the name the catalog credits) go into the overlay catalog, newest first, at most `per_run` downloads a
+            // night. A new artist joins only when the user names it (user 2026-10-17: "neue Artists über dich").
+            'wavlake_sync' => [
+                'enabled' => (bool) env('TWENTYONE_STREAM_MUSIC_WAVLAKE_SYNC', true),
+                'artists' => [
+                    'ainsley-costello' => 'Ainsley Costello',
+                    'arthur-yoria' => 'Arthur Yoria',
+                    'black-vulcanite' => 'Black Vulcanite',
+                    'contra' => 'Contra',
+                    'cristo-currensi' => 'Cristo Currensi',
+                    'dj-bitcoin' => 'DJ Bitcoin',
+                    'greensands' => 'Greensands',
+                    'joe-martin' => 'Joe Martin',
+                    'numbergoexp' => 'NumberGoExp',
+                    'plebrap' => 'PlebRap',
+                    'richard-greaser' => 'Richard Greaser',
+                    'sabu' => 'sabu',
+                    'under-the-mulga-groove' => 'Under The Mulga Groove',
+                    'zazawowow' => 'Zazawowow',
+                ],
+                'per_run' => (int) env('TWENTYONE_STREAM_MUSIC_WAVLAKE_PER_RUN', 25),
+                // Downloads come only over https from these hosts (Wavlake's media URLs go through op3.dev to CloudFront).
+                'hosts' => ['op3.dev', 'd12wklypp119aj.cloudfront.net'],
+                'max_bytes' => 80 * 1024 * 1024,
+                // Between Wavlake API requests (a quick series is answered with 429).
+                'pause_ms' => 400,
+                // A track that fails this many nights in a row is given up (the state keeps why).
+                'max_tries' => 3,
+                'state' => storage_path('app/stream/music-sync/state.json'),
+                // After a night with new tracks the stream daemon restarts to play them (it reads the folders at start).
+                'restart_stream' => true,
+            ],
+            // Fresh rounds for three days: an encoder that runs that long without a restart still hears no repeat.
+            'list_hours' => 72,
+            // How many times over the list is written (72 h x 2 = 6 days before an encoder would run out of music).
+            'list_passes' => 2,
             // Where the music is on the wall clock (MusicTimeline): a new encoder goes on from there.
             'timeline_file' => env('TWENTYONE_STREAM_MUSIC_TIMELINE_FILE') ?: storage_path('app/stream/music-timeline.json'),
         ],
@@ -211,11 +323,14 @@ return [
             'gallery_seconds' => 20,
             'teaser_seconds' => 12,
             'teasers_per_round' => 3,
-            'loop_every_rounds' => 3,
+            // 6 since 2026-11-13 (user: the stream seemed to loop the video only): at 3 the promo video held about a third of the air time.
+            'loop_every_rounds' => 6,
             'loop_fallback_seconds' => 60,
             'tournament_seconds' => 15,
             // While a tournament runs it takes the stream (RotationPlanner): this long per running tournament, then the next one.
             'running_tournament_seconds' => (int) env('TWENTYONE_STREAM_RUNNING_TOURNAMENT_SECONDS', 90),
+            // true: a running tournament holds the stream alone until it ends (2026-10-03); false: its rounds and the normal rotation take turns (2026-10-15).
+            'running_tournament_exclusive' => (bool) env('TWENTYONE_STREAM_RUNNING_TOURNAMENT_EXCLUSIVE', false),
             // A tournament just decided: its champion slide (tx6) holds the stream alone this long, once (RotationPlanner, 2026-10-03).
             'champion_moment_seconds' => (int) env('TWENTYONE_STREAM_CHAMPION_MOMENT_SECONDS', 120),
             // A running Hyperbitcoinization match (h1, HyperScene): its slide stands this long, and while the match is tense
@@ -226,10 +341,28 @@ return [
             // result a round (RotationPlanner, plan "Proof of Pong", P4). No live gameplay: the encoder takes no live frame rate.
             'pong_seconds' => 20,
             'pong_recent_hours' => 24,
+            // The radio programme slides (r1..r3, ProgrammeSlides, plan "TWENTY ONE Radio", P19): only while the commentary runs; one
+            // slide every `programme_every_rounds`-th round, the programme of the next `programme_hours` this long, the
+            // spotlight and the duel card this long; a show starting within two minutes gets its spotlight next, once.
+            'programme_slides' => (bool) env('TWENTYONE_STREAM_PROGRAMME_SLIDES', true),
+            'programme_every_rounds' => 1,
+            // One programme slide after every this many slides of a round (user 2026-10-13: "viel viel öfter"); 0 = one per round.
+            'programme_every_slots' => (int) env('TWENTYONE_STREAM_PROGRAMME_EVERY_SLOTS', 2),
+            'programme_seconds' => 20,
+            'programme_spotlight_seconds' => 15,
+            'programme_hours' => 12,
             // A Blockfill run that took first place this many minutes ago still gets its moment slide (f4, BlockfillSlides).
             'blockfill_moment_minutes' => 10,
             // A finished tournament keeps its champion, podium and final bracket on the stream this long after its last result (TournamentLiveSlides): five days (2026-10-03).
             'finished_tournament_hours' => (int) env('TWENTYONE_STREAM_FINISHED_TOURNAMENT_HOURS', 120),
+            // The season scenes (SeasonSlides: s1 countdown, s2 launch, s3 one game that mines). While a season is live, Block 0
+            // is overdue or due within `season_lead_days`, every round carries the lead scene (s1/s2) and up to
+            // `season_games_per_round` game scenes in turn, in place of the closing teasers; before a far or undated Block 0
+            // the countdown slide only takes one teaser's place. The launch scene runs `season_launch_hours` after Block 0.
+            'season_seconds' => 15,
+            'season_games_per_round' => 3,
+            'season_lead_days' => 7,
+            'season_launch_hours' => 12,
             // The series game on the spotlight teaser (d6, GameSpotlight); unknown or empty: the newest series game.
             'spotlight' => env('TWENTYONE_STREAM_SPOTLIGHT', 'age-of-empires-2'),
         ],
@@ -288,6 +421,9 @@ return [
             'fetch_seconds' => 5,
             'max_bytes' => 8 * 1024 * 1024,
             'max_side' => 4096,
+            // The music artists' pictures (StreamImageBuilder::refreshMusicAvatars()): full-size photos are common there.
+            'music_max_bytes' => 16 * 1024 * 1024,
+            'music_max_side' => 6000,
             'memory_entries' => 500,
             'memory_seconds' => 600,
         ],

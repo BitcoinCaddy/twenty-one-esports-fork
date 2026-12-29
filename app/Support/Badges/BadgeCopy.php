@@ -2,6 +2,7 @@
 
 namespace App\Support\Badges;
 
+use App\Games\BoardGame;
 use App\Games\GameRegistry;
 use App\Support\Rating\RankTiers;
 
@@ -15,12 +16,12 @@ final class BadgeCopy
 {
     public static function ladder(string $game, string $mode): string
     {
-        return match ($game.'/'.$mode) {
-            'chess/blitz' => __('Chess blitz'),
-            'chess/rapid' => __('Chess rapid'),
-            'chess/correspondence' => __('Chess daily'),
-            // A board game's correspondence mode (plan "Mühle und Dame", P8).
-            'nine-mens-morris/correspondence', 'checkers/correspondence', 'blockli/correspondence' => __(':game correspondence', ['game' => __(app(GameRegistry::class)->name($game))]),
+        return match (true) {
+            $game === 'chess' && $mode === 'blitz' => __('Chess blitz'),
+            $game === 'chess' && $mode === 'rapid' => __('Chess rapid'),
+            $game === 'chess' && $mode === 'correspondence' => __('Chess daily'),
+            // A board game's correspondence mode (plan "Mühle und Dame", P8): every board game, switched on or kept for later.
+            $mode === 'correspondence' && (app(GameRegistry::class)->isBoard($game) || in_array($game, BoardGame::RESERVED_SLUGS, true)) => __(':game correspondence', ['game' => __(app(GameRegistry::class)->name($game))]),
             default => app(GameRegistry::class)->name($game).' '.$mode,
         };
     }
@@ -39,9 +40,21 @@ final class BadgeCopy
         ]);
     }
 
-    /** `pre-season` → "Pre-Season", `season-2` → "Season 2". */
+    /**
+     * A season's name on screen, the one source for it (plan "Season vs.
+     * Casual", P2, user decision 2026-11-24): the seasons are numbered in
+     * their order, so the first one, signed as `pre-season`, is "Season 1",
+     * `season-1` after it is "Season 2". The slug stays in data, events and
+     * URLs. Before Block 0 there is no season and nothing calls this.
+     */
     public static function season(string $slug): string
     {
-        return $slug === 'pre-season' ? __('Pre-Season') : ucwords(str_replace('-', ' ', $slug));
+        if ($slug === 'pre-season') {
+            return __('Season :number', ['number' => 1]);
+        }
+
+        return preg_match('/^season-(\d+)$/', $slug, $match) === 1
+            ? __('Season :number', ['number' => (int) $match[1] + 1])
+            : ucwords(str_replace('-', ' ', $slug));
     }
 }

@@ -3,6 +3,7 @@
 use App\Games\GameRegistry;
 use App\Http\Controllers\BadgeImageController;
 use App\Http\Controllers\BroadcastOverlayController;
+use App\Http\Controllers\CasterFetchController;
 use App\Http\Controllers\GeneratedAvatarController;
 use App\Http\Controllers\InviteCardController;
 use App\Http\Controllers\LiveStatusController;
@@ -15,6 +16,7 @@ use App\Http\Controllers\OnSitePingController;
 use App\Http\Controllers\PageCardController;
 use App\Http\Controllers\PlayerController;
 use App\Http\Controllers\PlayerSearchController;
+use App\Http\Controllers\PrideController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RobotsController;
 use App\Http\Controllers\SearchController;
@@ -145,6 +147,38 @@ Route::get('stream/cover.png', StreamCoverController::class)->withoutMiddleware(
 // The slides the stream bot's pride notes carry (PrideNotes), by their content hash; public, no session.
 Route::get('stream/pride/{hash}.png', StreamPrideImageController::class)->where('hash', '[0-9a-f]{64}')->withoutMiddleware('web')->name('stream.pride-image');
 
+// TWENTY ONE TV commentary (plan "KI-Stimme der Liga", P6): the workstation fetcher claims scripts and uploads their
+// clips with its bearer token (CasterFetchController, fail closed without a token). No session, no cookie, no CSRF.
+Route::post('api/caster/claim', [CasterFetchController::class, 'claim'])->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.claim');
+Route::post('api/caster/scripts/{id}/clip', [CasterFetchController::class, 'clip'])->whereNumber('id')
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.clip');
+Route::post('api/caster/blocks', [CasterFetchController::class, 'block'])
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.block');
+Route::post('api/caster/imaging', [CasterFetchController::class, 'imagingManifest'])
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.imaging');
+Route::post('api/caster/imaging/files/{hash}', [CasterFetchController::class, 'imagingFile'])->where('hash', '[0-9a-f]{40}')
+    ->withoutMiddleware('web')->middleware('throttle:caster-imaging')->name('caster.imaging-file');
+Route::post('api/caster/replays', [CasterFetchController::class, 'replay'])
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.replay');
+Route::post('api/caster/stock/stored', [CasterFetchController::class, 'stockStored'])
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.stock-stored');
+Route::post('api/caster/stock/blocks', [CasterFetchController::class, 'stockBlock'])
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.stock-block');
+Route::post('api/caster/stock/library', [CasterFetchController::class, 'stockLibrary'])
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.stock-library');
+Route::post('api/caster/stock/library/{hash}', [CasterFetchController::class, 'stockLibraryBlock'])->where('hash', '[0-9a-f]{40}')
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.stock-library-block');
+Route::post('api/caster/heartbeat', [CasterFetchController::class, 'heartbeat'])
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.heartbeat');
+Route::post('api/caster/claims/renew', [CasterFetchController::class, 'renew'])
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.renew');
+Route::post('api/caster/scripts/{id}/release', [CasterFetchController::class, 'release'])->whereNumber('id')
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.release');
+Route::post('api/caster/podcast-transcript/status', [CasterFetchController::class, 'podcastStatus'])
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.podcast-status');
+Route::post('api/caster/podcast-transcript', [CasterFetchController::class, 'podcastTranscript'])
+    ->withoutMiddleware('web')->middleware('throttle:caster-fetch')->name('caster.podcast-transcript');
+
 // OBS overlays (plan "OBS-Broadcast-Overlays", P2): an admin's preset by its secret token, and its data. No session,
 // no cookie, no CSRF: OBS keeps no login; a wrong or rotated token is 404 (BroadcastOverlayController).
 Route::get('broadcast/{token}', [BroadcastOverlayController::class, 'show'])->where('token', OverlayPreset::TOKEN_PATTERN)
@@ -155,7 +189,11 @@ Route::get('broadcast/{token}/snapshot.json', [BroadcastOverlayController::class
 // Daily chess (P5b): challenge a player, your daily games.
 Route::middleware('auth')->group(function () {
     Route::livewire('chess/challenge', 'pages::chess.challenge')->name('chess.challenge');
+    // "Challenge a player" for every game (DerCaddy, 2026-11-13): pick the game, then that game's challenge page.
+    Route::livewire('challenge', 'pages::challenges.player')->name('challenge');
     Route::livewire('me/correspondence', 'pages::me.correspondence')->name('me.correspondence');
+    // "Your chats" (DerCaddy, 2026-10-18): the player's desks, game chats and match rooms in one list (App\Support\Chat\ChatInbox).
+    Route::livewire('me/chats', 'pages::me.chats')->name('me.chats');
 });
 
 /*
@@ -176,8 +214,12 @@ Route::middleware('auth')->group(function () {
 Route::view('ladder/strongest', 'pages.ladder.strongest')->name('ladder.strongest');
 Route::livewire('ladder/{game}/{mode}', 'pages::ladder.show')->name('ladder.show');
 
-// The season chain (P7c): tip, supply, eras, blocks and rules; the rest state before Block 0.
+// The Season 1 wizard (plan "Season 1 matchmaking wizard", P4): game, mode, opponent with a verdict per rule, start.
 Route::livewire('mining', 'pages::mining')->name('mining');
+// The season chain (P7c, at /mining until P4 of the wizard plan): tip, supply, eras, blocks and rules; the rest state before Block 0.
+Route::livewire('mining/chain', 'pages::mining.chain')->name('mining.chain');
+// The landing of a Nostr opponent invite (P5 of the wizard plan): add the inviter as an opponent, then on into the wizard.
+Route::livewire('mining/invite/{npub}', 'pages::mining.invite')->where('npub', 'npub1[02-9ac-hj-np-z]{58}')->name('mining.invite');
 
 Route::livewire('matches', 'pages::matches.index')->name('matches.index');
 Route::livewire('matches/{match}', 'pages::matches.show')->whereNumber('match')->name('matches.show');
@@ -189,6 +231,7 @@ Route::livewire('matches/{match}', 'pages::matches.show')->whereNumber('match')-
  * pool settings (P9: its organizer and admins, gate `manage-tournament`).
  */
 Route::livewire('tournaments', 'pages::tournaments.index')->name('tournaments.index');
+Route::livewire('tournaments/archive', 'pages::tournaments.archive')->name('tournaments.archive');
 Route::livewire('tournaments/{tournament}', 'pages::tournaments.show')->whereNumber('tournament')->name('tournaments.show');
 Route::livewire('tournaments/{tournament}/draw', 'pages::tournaments.draw')->whereNumber('tournament')->name('tournaments.draw');
 Route::get('tournaments/{tournament}/calendar.ics', TournamentCalendarController::class)->whereNumber('tournament')->name('tournaments.calendar');
@@ -226,6 +269,8 @@ Route::get('search', SearchController::class)->middleware('throttle:search')->na
 Route::get('search/players', PlayerSearchController::class)->middleware(['auth', 'throttle:player-search'])->name('players.search');
 Route::get('players/{npub}', [PlayerController::class, 'show'])->name('players.show');
 Route::get('players/{npub}/card', [PlayerController::class, 'card'])->name('players.card');
+// A player's Season Wrapped as a story to click through (plan "KI-Stimme der Liga", P4); public like its card.
+Route::get('season/{season}/wrapped/{npub}', [PrideController::class, 'wrapped'])->where(['season' => '[a-z0-9-]{1,64}', 'npub' => 'npub1[0-9a-z]{58}'])->name('season.wrapped');
 Route::get('avatars/{pubkey}.svg', GeneratedAvatarController::class)
     ->where('pubkey', '[0-9a-f]{64}')
     ->withoutMiddleware('web')
@@ -265,8 +310,12 @@ Route::prefix('cards/{locale}')
         Route::get('tournament/{finished}-{format}.png', [ShareCardController::class, 'tournament'])->where('finished', '[0-9]{1,18}')->name('cards.tournament');
         Route::get('tournament-invite/{tournament}-{format}.png', [ShareCardController::class, 'tournamentInvite'])->where('tournament', '[0-9]{1,18}')->name('cards.tournament-invite');
         Route::get('wrapped/{season}/{npub}-{format}.png', [ShareCardController::class, 'wrapped'])->where(['season' => '[a-z0-9-]{1,64}', 'npub' => 'npub1[0-9a-z]{58}'])->name('cards.wrapped');
+        // The pride pictures of plan "KI-Stimme der Liga", P4 (PrideCard): the player card and the tale of the tape before a final.
+        Route::get('player/{npub}-{format}.png', [PrideController::class, 'playerCard'])->where('npub', 'npub1[0-9a-z]{58}')->name('cards.player');
+        Route::get('tape/{tournament}-{format}.png', [PrideController::class, 'tapeCard'])->where('tournament', '[0-9]{1,18}')->name('cards.tape');
         // A Blockfill moment (BlockfillMoments::card()), also while Blockfill is off: a posted note keeps its picture.
         Route::get('blockfill/{run}-{format}.png', [ShareCardController::class, 'blockfill'])->where('run', '[0-9]{1,18}')->name('cards.blockfill');
+        Route::get('meme/pong/{meme}-{format}.png', [ShareCardController::class, 'meme'])->where('meme', '[0-9a-z]{26}')->name('cards.meme');
         // A TMNF moment (TmnfMoments::card()), only while TMNF is on: its place is read from the running game.
         if (config('esports.tmnf.enabled')) {
             Route::get('tmnf/{run}-{format}.png', [ShareCardController::class, 'tmnf'])->where('run', '[0-9]{1,18}')->name('cards.tmnf');

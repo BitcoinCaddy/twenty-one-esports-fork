@@ -17,6 +17,10 @@
         'admin' => '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"></path><circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle>',
         'search' => '<circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path>',
         'menu' => '<path d="M4 7h16M4 12h16M4 17h16"></path>',
+        // The logo strip of the clan form (ClanCreate.dc.html, P7).
+        'upload' => '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"></path>',
+        // The language switch of the account menu (Profile.dc.html, P7).
+        'globe' => '<circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"></path>',
         // Shell navigation (header concept B): the game hub, daily games, settings, rules.
         'grid' => '<rect x="3" y="3" width="8" height="8" rx="1"></rect><rect x="13" y="3" width="8" height="8" rx="1"></rect><rect x="3" y="13" width="8" height="8" rx="1"></rect><rect x="13" y="13" width="8" height="8" rx="1"></rect>',
         'calendar' => '<rect x="3" y="4" width="18" height="17" rx="2"></rect><path d="M3 9h18M8 2v4M16 2v4"></path>',
@@ -87,6 +91,10 @@
         'store-epic' => '<path d="M5 3h14v14l-7 4-7-4z"></path><path d="M14.5 7.5h-5v7h5M9.5 11h4"></path>',
         // Blockli: four squares and a block in the groove between them.
         'blockli' => '<rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="16" width="7" height="5" rx="1.5"></rect><rect x="14" y="16" width="7" height="5" rx="1.5"></rect><path d="M3 13h18" stroke-width="2.5"></path>',
+        // Blockspace: stones that touch only at their corners.
+        'blockspace' => '<rect x="3" y="13" width="8" height="8" rx="1.5"></rect><rect x="11" y="3" width="5" height="10" rx="1.5"></rect><rect x="16" y="13" width="5" height="5" rx="1.5"></rect>',
+        // Go (DerCaddy, 2026-10-27): the grid with a black stone and a white one (an outline the lines stop at).
+        'go' => '<path d="M3 8h18M8 3v18M3 16h9.8M19.2 16H21M16 3v9.8M16 19.2V21"></path><circle cx="8" cy="8" r="3.2" fill="currentColor"></circle><circle cx="16" cy="16" r="3.2"></circle>',
         // A like on Nostr (P48, NIP-25).
         'heart' => '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21.2l8.8-8.8a5.5 5.5 0 0 0 0-7.8z"></path>',
         default => throw new InvalidArgumentException("Unknown icon [{$name}]."),

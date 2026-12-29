@@ -1,0 +1,275 @@
+{
+ "note": "Pattern lines of the TWENTY ONE TV reactions to the stream chat and to zaps (App\\Support\\Caster\\ReactionLines): spoken German, one complete sentence per line of at least seven and at most 32 words (also with {name} taken out), at most two commas, no hashtags, no fees, no Lightning address, no 'Gesicht'. Placeholders: {wer} (a trusted zapper's name or 'Jemand im Chat'/'Ein Zuschauer', always opens the sentence), {sats} (the amount spelled out with 'Sats'), {anzahl} (the number of zaps, spelled out), {name} (a trusted chatter's name). reply_* pools answer a trusted chatter's message by its intent (ReactionLines::intent()): {name} opens the line ('{name}, …'), follows a greeting word ('Servus {name}, …') or closes it (', {name}.'), so it can be taken out when there is no speakable name; at most one marker. Nothing a chatter wrote is ever read out. callout_* pools call a quiet chat out (ChatCadence: no chat item for ten minutes, nothing new on YouTube): an opener that notices the silence, a roast of it, an invitation to write; no names, no numbers.",
+ "zap_single": [
+  "{wer} hat gerade {sats} gezappt, und das freut mich wirklich von Herzen.",
+  "{wer} schickt uns {sats} rüber, und ich bin ganz ehrlich ein bisschen gerührt.",
+  "{wer} zappt {sats} direkt in den Stream, und das kommt genau im richtigen Moment.",
+  "{wer} lässt hier gerade {sats} regnen, und ich halte schon mal den Eimer drunter.",
+  "{wer} hat uns eben {sats} geschickt, und das ist mehr als nur eine nette Geste.",
+  "{wer} wirft {sats} in den Stream, und damit ist die Stimmung hier offiziell gestiegen.",
+  "{wer} zappt uns gerade {sats}, und ich weiß gar nicht, wie ich mich dafür bedanken soll.",
+  "{wer} hat eben {sats} losgeschickt, und die sind schneller angekommen als der nächste Block."
+ ],
+ "zap_bundle": [
+  "Das sind {anzahl} Zaps in einer einzigen Minute, und ich glaube, ihr seid komplett verrückt geworden!",
+  "Da kommen gleich {anzahl} Zaps auf einmal, und zusammen sind das {sats}, die hier gerade eintrudeln.",
+  "Da kommen {anzahl} Zaps direkt hintereinander, und zusammen ergibt das stolze {sats} für den Stream.",
+  "Wir zählen {anzahl} Zaps in einer Minute, und das macht zusammen {sats}, die ihr uns geschickt habt.",
+  "Was ist denn hier bitte los, denn da kommen {anzahl} Zaps mit zusammen {sats} auf einmal rein!"
+ ],
+ "zap_big": [
+  "[surprise-wa] Ich glaub's ja nicht, was hier gerade für ein riesiger Zap reingekommen ist!",
+  "[surprise-wa] Wahnsinn, das ist kein gewöhnlicher Zap mehr, sondern ein echtes Statement!",
+  "[laughter] Okay, jetzt bin ich wirklich für einen Moment komplett sprachlos, und das passiert mir selten.",
+  "[surprise-oh] Leute, mir fehlen gerade ganz ehrlich die Worte, so groß ist dieser Zap.",
+  "[surprise-wa] Das ist ja ein ganzer Block voller Liebe, der da gerade bei uns angekommen ist!",
+  "[laughter] Damit ist der Abend hier im Stream ganz offiziell gerettet, und zwar für alle!",
+  "[surprise-wa] Was für ein Brocken, ich muss zugeben, dass ich gerade ein bisschen zittere!",
+  "[surprise-wa] [laughter] Das ist ganz großes Kino, und ich sag dafür vielen, vielen Dank!"
+ ],
+ "zap_thanks": [
+  "Ich danke euch für die Sats, denn das bedeutet uns hier wirklich eine ganze Menge.",
+  "Vielen Dank dafür, das ist richtig stark und kommt bei uns von Herzen gut an.",
+  "Ich sag herzlichen Dank dafür, weil so etwas den ganzen Stream am Laufen hält.",
+  "Danke, das wissen wir hier im Team echt zu schätzen, und zwar jeden einzelnen Sat.",
+  "Das ist mega, und ich sag ein ganz dickes Dankeschön in den Chat hinein.",
+  "Dafür gibt es tausend Dank von mir, und die meine ich auch genau so.",
+  "Danke, das geht bei mir runter wie Öl und macht den Abend gleich ein Stück schöner.",
+  "Ich schicke einen riesigen Dank in den Chat, weil ihr einfach die Besten seid.",
+  "Danke schön, das freut uns wirklich sehr und zeigt, was für ein Publikum wir haben.",
+  "Ich danke euch für die Liebe in Sats, denn eine schönere Währung dafür gibt es nicht."
+ ],
+ "zap_witty": [
+  "Heute ist ein guter Tag, um Sats zu stapeln, und ihr habt das gerade eindrucksvoll bewiesen.",
+  "Tick tock, next block, und schon sind die Sats bei uns angekommen.",
+  "Stack Sats und bleib bullisch damit, denn genau so macht man das hier.",
+  "Damit ist mein Stack jetzt ganz offiziell ein kleines bisschen schwerer geworden.",
+  "Das geht direkt auf den Stapel, und das verspreche ich euch hoch und heilig.",
+  "Zaps sind Tips, und ihr seid ganz eindeutig die Besten im ganzen Netz.",
+  "Ich hodl die jetzt ganz brav, denn ich trade damit garantiert nichts.",
+  "Davon kauf ich mir zwar keinen Lambo, aber vielleicht einen richtig guten Kaffee.",
+  "Es gibt maximal einundzwanzig Millionen Bitcoin, und ein paar Sats davon landen gerade hier bei uns.",
+  "Das ist Liebe auf den ersten Block, und mehr muss man dazu eigentlich nicht sagen.",
+  "Befreit die Sats, haben wir immer gesagt, und ihr habt sie gerade wirklich befreit.",
+  "Der Zap kam bei uns sogar schneller an als der nächste Block in der Kette.",
+  "Lightning ist schon ziemlich schnell, aber eure Großzügigkeit ist heute noch schneller.",
+  "So macht ein Livestream richtig Spaß, und dafür sitze ich ja auch hier.",
+  "Ihr seid ganz ehrlich das beste Publikum, das sich diese Liga wünschen kann.",
+  "Die Lobby freut sich und die Spieler freuen sich, aber am meisten freue ich mich.",
+  "Mit so einem Chat im Rücken kann die Liga eigentlich nur gewinnen.",
+  "Egal was heute noch passiert, wir sind gut gelaunt und stacken weiter fleißig Satoshis.",
+  "Das ist Wertschätzung in der härtesten Währung der Welt, und die spürt man richtig.",
+  "Das ist Proof of Zap, und zwar sauber und für alle sichtbar im Chat dokumentiert.",
+  "Heute gibt es keinen Kurschart, sondern einfach nur richtig gute Laune im Chat.",
+  "Ich nehm das als klares Zeichen, dass wir hier einfach weiterspielen sollen.",
+  "Damit steht jetzt eindeutig fest, wer heute Abend hier die Stimmung macht.",
+  "Ein einziger Zap sagt mehr als tausend Emojis, und das habt ihr gerade bewiesen.",
+  "Damit habt ihr mir gerade ganz nebenbei den ganzen Tag gerettet.",
+  "So klingt Bitcoin, wenn er richtig Spaß macht und von Herzen kommt.",
+  "Ich nenne das hier einfach Blockzeit für gute Laune, und die ist gerade ganz hoch.",
+  "Ihr zappt und wir spielen, und am Ende haben einfach alle zusammen Spaß.",
+  "Ganz ehrlich, ihr macht mich hier vor laufender Kamera fast sprachlos.",
+  "Wenn das kein bullisches Signal ist, dann weiß ich auch nicht mehr weiter.",
+  "Die Sats sind angekommen, und die Freude darüber ist gleich mit angekommen.",
+  "Dieser Chat stapelt nicht nur Sats, sondern auch eine ganze Menge gute Laune.",
+  "Ab sofort seid ihr ganz offiziell die Ehren-Plebs der ganzen Liga.",
+  "Das ist echtes Peer-to-Peer, und zwar ganz direkt in den Stream hinein.",
+  "Darf man abends eigentlich noch GM sagen, und ich finde ja, also GM und danke euch."
+ ],
+ "greet_one": [
+  "Da schreibt jemand im Chat, und dafür sag ich ganz herzlich hallo!",
+  "Ich sag einmal hallo an dich im Chat, schön, dass du da bist!",
+  "Schön, dass du uns schreibst, und herzlich willkommen hier im Stream!",
+  "Ich schick ein ganz herzliches Servus zu dir in den Chat hinein!",
+  "Ich sag GM in den Chat, und zwar ganz egal, wie spät es gerade ist."
+ ],
+ "greet_many": [
+  "Ich schicke viele Grüße an alle, die gerade fleißig im Chat schreiben.",
+  "Schön, dass ihr im Chat seid und uns hier ein bisschen Gesellschaft leistet.",
+  "Im Chat ist ja gerade richtig was los, und das freut mich wirklich sehr!",
+  "Der Chat lebt heute ganz ordentlich, und das macht mir richtig gute Laune.",
+  "Ich sag ein großes Servus zusammen an alle hier bei uns im Chat!"
+ ],
+ "invite": [
+  "Wer Lust hat, spielt einfach mit, denn bei uns ist jeder willkommen.",
+  "Kommt doch mal selbst in die Lobby und spielt eine Runde mit uns.",
+  "Mitspielen geht ganz einfach über die Seite der Liga, und in ein paar Minuten seid ihr dabei.",
+  "Vielleicht sehen wir euch ja schon gleich selbst in einem Match, das würde mich freuen.",
+  "Wer mag, fordert einfach jemanden zu einer Partie heraus und legt direkt los.",
+  "Die Lobby ist rund um die Uhr offen, und dort wartet bestimmt schon jemand auf euch."
+ ],
+ "trusted_hello": [
+  "Hallo {name}, schön, dass du im Chat bist und heute wieder vorbeischaust.",
+  "Servus {name}, ich danke dir ganz herzlich für deine Nachricht hier im Chat.",
+  "Ich schicke ganz liebe Grüße an {name} hier bei uns im Chat!",
+  "Hey {name}, schön dich im Chat zu sehen, und mach es dir gemütlich."
+ ],
+ "reply_react": [
+  "Klar reagier ich auf den Chat, {name}, denn genau dafür bin ich ja überhaupt da.",
+  "{name}, ich reagiere ja schon, nur halt nicht ganz so schnell wie ein Zap.",
+  "[laughter] Erwischt, {name}, und ab jetzt lese ich den Chat noch viel genauer.",
+  "Na klar reagier ich, {name}, weil mir der Chat hier wirklich heilig ist.",
+  "{name}, dein Wunsch ist angekommen, und ich hab den Chat ab jetzt fest im Blick.",
+  "Ich bin ganz Ohr für den Chat, {name}, und das verspreche ich dir.",
+  "Klar reagier ich, {name}, denn ohne euch wär das hier nur ein Selbstgespräch."
+ ],
+ "reply_sleep": [
+  "Ich bin rund um die Uhr da, {name}, und das Schlafen übernimmt bei mir die Grafikkarte.",
+  "{name}, der Markus schläft nie, weil das die Grafikkarte für mich erledigt.",
+  "Schlafen kann ich nach dem nächsten Halving immer noch, {name}.",
+  "[laughter] Wir senden vierundzwanzig sieben, {name}, und zwar genau wie die Blockchain.",
+  "Tick tock next block, {name}, und ich bin immer noch hellwach.",
+  "{name}, Bitcoin schläft nie, und ich versuch einfach irgendwie mitzuhalten.",
+  "Pause gibt es bei mir erst, wenn der Mempool komplett leer ist, {name}."
+ ],
+ "reply_work": [
+  "{name}, das hier ist meine Arbeit, und zwar ganz ehrlich die schönste Arbeit der Welt.",
+  "Arbeiten, {name}, das nenn ich hier am Mikrofon einfach Proof of Work.",
+  "[laughter] Psst, {name}, mein Chef schaut hier vielleicht gerade zu.",
+  "{name}, Kommentieren ist harte Arbeit, und das kannst du gern meine Grafikkarte fragen.",
+  "Das hier ist Arbeit, {name}, nur eben mit viel besserer Musik als im Büro.",
+  "Feierabend gibt es bei mir erst nach dem nächsten Block, {name}."
+ ],
+ "reply_sats": [
+  "{name}, Sats sind hier immer ein Thema, und das gefällt mir ganz besonders.",
+  "Zaps sind Tips, {name}, und du kennst dich da offensichtlich bestens aus.",
+  "Stack Sats und bleib bullisch, {name}, denn genau so machen wir das hier.",
+  "{name}, ein einziger Zap sagt mehr als tausend Emojis, das weißt du ja.",
+  "Bei Sats werd ich sofort hellhörig, {name}, das liegt mir einfach im Blut."
+ ],
+ "reply_thanks": [
+  "Danke dir, {name}, denn das geht bei mir runter wie Öl.",
+  "{name}, du machst mich hier ganz verlegen, und ich sag danke schön.",
+  "[laughter] Hör bloß auf, {name}, sonst werd ich hier vor allen noch rot.",
+  "Merci, {name}, denn so ein Chat macht mir wirklich richtig Laune.",
+  "Das freut mich riesig, {name}, und ich danke dir von ganzem Herzen.",
+  "{name}, Komplimente nehme ich auch gern in Sats, aber trotzdem danke schön."
+ ],
+ "reply_question": [
+  "Gute Frage, {name}, da muss selbst meine Grafikkarte kurz nachdenken.",
+  "[question-ah] Hm, {name}, das kläre ich gleich mal mit meinem inneren Node.",
+  "Da fragst du genau den Richtigen, {name}, zumindest meistens jedenfalls.",
+  "{name}, die ehrliche Antwort lautet wie immer, dass Bitcoin das schon regelt.",
+  "Frag mich nach der nächsten Partie gern nochmal, {name}, dann bin ich schlauer.",
+  "Puh, {name}, diese Frage nehm ich ganz ehrlich mit in die nächste Folge."
+ ],
+ "reply_greeting": [
+  "Servus {name}, schön, dass du heute wieder bei uns vorbeischaust.",
+  "Hallo {name}, und GM ganz egal wie spät es bei dir gerade ist.",
+  "Griaß di, {name}, und mach es dir hier bei uns richtig gemütlich.",
+  "Hey {name}, herzlich willkommen im Wohnzimmer der ganzen Liga.",
+  "Moin {name}, auch wenn wir hier im Allgäu eher Servus sagen.",
+  "Grüß dich, {name}, und schön dich hier im Stream zu sehen."
+ ],
+ "wish_history": [
+  "{name} will den Bauernkrieg hören, und den gibt es jetzt natürlich sofort!",
+  "{name} wünscht sich den Bauernkrieg, und den bekommst du jetzt in voller Länge.",
+  "Der Bauernkrieg ist für {name}, also holt euch schnell noch etwas zu trinken.",
+  "{name} will Geschichte hören, also reisen wir zurück ins Jahr der aufständischen Bauern."
+ ],
+ "wish_news": [
+  "{name} will Neuigkeiten, und deshalb schauen wir jetzt mal in die Schlagzeilen.",
+  "Es gibt Schlagzeilen für {name}, und hier kommt gleich die frischeste davon.",
+  "{name} fragt nach News, und deshalb lesen wir jetzt einfach mal vor.",
+  "Es gibt Nachrichten für {name}, und wir schauen mal, was die Welt heute so treibt."
+ ],
+ "wish_joke": [
+  "{name} will ein paar Sprüche hören, und die kriegst du jetzt natürlich auch.",
+  "Ich hab ein paar Sprüche für {name} dabei, also passt jetzt gut auf.",
+  "{name} braucht etwas zum Lachen, und das kommt jetzt sofort.",
+  "Es gibt Witze für {name}, und zwar direkt aus dem Schatzkästchen von EINUNDZWANZIG."
+ ],
+ "wish_game": [
+  "{name} will wissen, wie es in der Liga steht, also schauen wir mal rein.",
+  "Den aktuellen Spielstand gibt es jetzt für {name}, und der kommt sofort.",
+  "{name} fragt nach den Partien, und deshalb schauen wir jetzt mal auf die laufenden Spiele.",
+  "Für {name} gibt es jetzt einen Blick auf das, was gerade in der Liga läuft."
+ ],
+ "wish_canon": [
+  "{name} will EINUNDZWANZIG-Wissen hören, und das gibt es jetzt ganz frisch.",
+  "Ich erzähl jetzt ein Stück Podcast-Geschichte für {name}, also hört gut zu.",
+  "{name} fragt nach EINUNDZWANZIG, und da erzähl ich natürlich immer gern etwas.",
+  "Für {name} gibt es jetzt ein paar echte Klassiker aus dem Podcast."
+ ],
+ "wish_intro_joke": [
+  "Hier kommen jetzt ein paar Sprüche aus dem Kanon, die ihr kennen solltet.",
+  "Passt jetzt gut auf, denn jetzt wird es hier so richtig lustig.",
+  "Ich hab ein paar echte Klassiker für euch mitgebracht, also hört gut zu."
+ ],
+ "wish_intro_canon": [
+  "Jetzt gibt es ein bisschen EINUNDZWANZIG-Wissen für euch, und zwar ganz frisch.",
+  "Ich hab für euch mal tief in das Archiv des Podcasts gegriffen.",
+  "Hier kommen ein paar echte Klassiker aus unserem Podcast für euch."
+ ],
+ "wish_banter": [
+  "Endlich mal einer mit richtig gutem Geschmack hier bei uns im Chat.",
+  "Wünsche werden hier noch erfüllt, und zwar ganz anders als beim Finanzamt.",
+  "Der Sender gehört ja quasi euch, und deshalb sag ich gern bitte schön.",
+  "Da sag ich bestimmt nicht nein, denn ich hab eh nichts Besseres vor.",
+  "Das ist eine gute Wahl, denn darüber kann ich stundenlang reden.",
+  "Ihr wisst ganz genau, wie man mich so richtig anzündet.",
+  "Hier braucht es keinen Antrag, kein Formular und keinen Stempel, und so geht Service.",
+  "Das ist der Unterschied zum Staatsfernsehen, denn hier wird gewünscht und auch geliefert.",
+  "Ich hab extra für so etwas den Kaffee schon nachgefüllt.",
+  "Na dann lehnt euch jetzt zurück, denn jetzt wird es richtig gemütlich.",
+  "Das freut den Markus, und da wird mir gleich ganz warm ums Herz.",
+  "Wer fragt, bekommt auch etwas, denn so einfach ist das bei TWENTY ONE TV.",
+  "So etwas hör ich gern, denn da kommt hier sofort Stimmung auf.",
+  "Ich wusste ja schon, dass dieser Wunsch irgendwann kommen würde.",
+  "Da hätte ich ehrlich gesagt auch selbst drauf kommen können."
+ ],
+ "wish_handoff": [
+  "Also dann macht jetzt die Ohren auf, denn es geht direkt los.",
+  "Und los geht es jetzt, also lehnt euch einfach zurück und hört zu.",
+  "Hier kommt es jetzt für euch, und zwar ohne weitere Umschweife.",
+  "Passt gut auf, denn jetzt wird es hier richtig spannend.",
+  "Und ab dafür, denn wir verlieren jetzt keine einzige Sekunde mehr.",
+  "Na dann hört mal ganz genau zu, was ich euch jetzt erzähle.",
+  "Dann wollen wir mal loslegen, und ich hoffe, ihr habt es gemütlich.",
+  "Die Bühne ist jetzt frei, und ich fang direkt für euch an.",
+  "Jetzt aber wirklich, denn ihr habt lange genug darauf gewartet.",
+  "Ruhe im Chat bitte, denn jetzt rede ich und ihr hört zu."
+ ],
+ "callout_open": [
+  "Chat, wo seid ihr eigentlich, hier ist es gerade so still wie in einer Bank am Sonntag.",
+  "Ich schau in den Chat und sehe nichts als gähnende Leere.",
+  "Im Chat ist es gerade so ruhig, dass ich meine eigene Grafikkarte atmen höre.",
+  "Hallo, ist da draußen im Chat überhaupt noch jemand wach?",
+  "Der Chat schweigt gerade wie ein Zentralbanker, den man nach dem Geldmengenwachstum fragt.",
+  "Ich hab den Chat jetzt dreimal neu geladen, und da kommt einfach nichts.",
+  "So leer war unser Chat zuletzt, als jemand nach einem Bitcoin-Kurs in Euro gefragt hat.",
+  "Liebe Leute im Chat, ich vermisse euch, und das sag ich nicht oft.",
+  "Der Chat ist gerade stiller als ein Node ohne Peers.",
+  "Ich rede hier seit Minuten gegen eine Wand, und die Wand schreibt nicht mal zurück.",
+  "Im Chat herrscht gerade Funkstille, als hätte jemand die Relays abgeklemmt.",
+  "Kurze Durchsage an den Chat, ihr dürft auch einfach mal was schreiben."
+ ],
+ "callout_roast": [
+  "Vermutlich seid ihr alle gerade damit beschäftigt, eure Seed-Phrase im Garten zu vergraben.",
+  "Ich nehme an, ihr wartet noch auf eine Schreiberlaubnis vom Amt.",
+  "Wahrscheinlich hat euch das Finanzamt die Tastatur gepfändet.",
+  "Oder ihr stapelt gerade so konzentriert Sats, dass für Buchstaben keine Zeit bleibt.",
+  "Ich hoffe nur, ihr habt nicht alle gleichzeitig euren Hardware-Wallet-Pin vergessen.",
+  "Selbst die Inflation ist gerade aktiver als dieser Chat.",
+  "Vielleicht schreibt ihr ja alle schon, nur halt mit der Geschwindigkeit einer Banküberweisung.",
+  "Ein Chat ohne Nachrichten ist wie ein Block ohne Transaktionen, technisch gültig und trotzdem traurig.",
+  "Ich glaube, ihr verwechselt hier gerade Zuhören mit HODLn, und zwar von euren Worten.",
+  "Euer Schweigen ist so laut, dass es sogar die Zentralbank hören könnte.",
+  "Wenn das so weitergeht, muss Sirius gleich mit sich selbst chatten.",
+  "Man könnte meinen, für jede Nachricht verlangt hier jemand einen Antrag in dreifacher Ausfertigung."
+ ],
+ "callout_invite": [
+  "Also schreibt mir was in den Nostr-Chat auf der Live-Seite oder drüben auf YouTube.",
+  "Ein kurzes Hallo im Chat reicht schon, und ich antworte euch hier live.",
+  "Schreibt rein, worüber ich reden soll, und ich mach das sofort zum Thema.",
+  "Erzählt mir im Chat, was ihr gerade spielt, und ich kommentiere es gnadenlos.",
+  "Werft mir eine Frage in den Chat, und ich beantworte sie hier auf Sendung.",
+  "Ein einziges GM im Chat würde mir schon den ganzen Tag retten.",
+  "Egal ob Nostr oder YouTube, ich lese mit und antworte euch.",
+  "Schreibt mir eure steilste These in den Chat, und ich nehme sie hier auseinander.",
+  "Wer sich traut, schreibt jetzt was in den Chat und kommt damit ins Radio.",
+  "Haut in die Tasten, denn ich warte hier schon ganz ungeduldig auf euch.",
+  "Sagt im Chat einfach hallo, und ich verspreche euch eine ehrliche Antwort.",
+  "Schreibt mir was, sonst fange ich gleich an, Zentralbank-Pressemitteilungen vorzulesen."
+ ]
+}

@@ -24,7 +24,7 @@ pest()->group('browser');
 | with covers, faces in the chess rows of the match list and on the ladder,
 | covers on /live and in the rules' games table, halving and cap bars on
 | /mining; part C: home's line per game, the state bar, the next tournament
-| off air, the share cap split, the clans' line, the empty states and the
+| off air, the split of the supply by share, the clans' line, the empty states and the
 | casual game covers. Each page at 1440 and 375 in English and 375 in German: its
 | picture is there, painted and inside the window, nothing is wider than the
 | window, and the console and the answers stay clean, with a positive control.
@@ -82,6 +82,10 @@ function visualPassShot(Page $page, string $name): void
 test('every touched page shows its pictures at 1440 and 375, German at 375, with a clean console', function () {
     navWorld();
     config(['esports.casual_cups.enabled' => ['chess', 'rocket-league', 'ea-sports-fc-26']]);
+    // Rated chess as a deploy has it (the tests keep it off, phpunit.xml): since the defaults of 2026-11-18 the draft
+    // mines chess, the board games and Hyperbitcoinization only, so with all three closed /mining has no win that pays
+    // and draws no halving bars.
+    config(['esports.chess.rated_queue' => true]);
     app(CasualCups::class)->tick();
     $cup = Tournament::query()->where('cup_open_series', 'chess-eu')->sole();
     // A player without a clan or a game: the empty states of /me and the own page show their pictures (P53 part C).
@@ -89,20 +93,28 @@ test('every touched page shows its pictures at 1440 and 375, German at 375, with
 
     // Page => the selector of its new pictures and how many at least.
     $pages = [
-        '/tournaments' => ['[data-test=cup-group-cover], [data-test^=state-segment-]', 5],
-        '/' => ['[data-test=cup-line-cover]', 3],
+        // The open table's covers (Tournaments.dc.html): the rows on a desktop, the list on a phone.
+        '/tournaments' => ['[data-test=open-row] [data-game-cover], [data-test=open-row-phone] [data-game-cover]', 5],
+        // The week's covers (desktop) and the browser games' covers (both widths; a phone with only chess on shows one): Main.dc.html, HomePhone.dc.html.
+        '/' => ['[data-test=week-row] [data-game-cover], [data-test=home-games] a[data-game] [data-game-cover]', 1],
         '/chess' => ['[data-test=cup-mention]', 2],
         '/games/rocket-league' => ['[data-test=cup-mention]', 2],
         route('tournaments.show', $cup, false) => ['[data-test=cup-mention]', 1],
-        '/matches' => ['[data-test=chess-row-face]', 4],
+        // The chess rows' faces from lg (Mempool.dc.html); a phone row is two lines of text without faces
+        // (MempoolPhone.dc.html, x-mempool.row), so below lg the chain's cubes are the page's pictures; the chain scrolls
+        // sideways by design, so a cube beyond the window's edge is no defect there.
+        '/matches' => ['[data-test=chess-row-face]', 4, '[data-test=mempool-chain] [data-test=chain-cube] .rv-cube'],
         '/ladder/chess/blitz' => ['main img[data-avatar]', 6],
         '/live' => ['[data-test=live-tournament-cover], [data-test=live-offline-next-cover]', 2],
         '/rules' => ['[data-test=rules-table-cover]', 7],
-        '/mining' => ['[data-test=era-pay-bar], [data-test=share-cap-bar]', 7],
+        // One pay bar per era of a game (6, `season-chain-v2`: the eras are a count, not weeks) and the split of the supply
+        // by share; tests/Feature/VisualPassTest.php counts the same 6 + 1 in the markup.
+        '/mining/chain' => ['[data-test=era-pay-bar], [data-test=share-cap-bar]', 7],
         '/clans' => ['[data-test=clan-card-mark], [data-test=clan-spotlight-mark]', 1],
         '/challenges/casual' => ['[data-test^=casual-game-] picture', 3],
         '/players/'.$player->npub => ['[data-test=open-picture-cover], [data-test=join-picture]', 2],
-        '/me' => ['[data-test=open-picture-cover], [data-test=join-picture]', 2],
+        // /me since P7 (Profile.dc.html "Dein Clan": one line and "Clan finden", no picture): the open tournament's cover.
+        '/me' => ['[data-test=open-picture-cover]', 1],
     ];
 
     $page = visit(route('testing.login', ['user' => $player, 'to' => '/robots.txt']))->page();
@@ -118,6 +130,8 @@ test('every touched page shows its pictures at 1440 and 375, German at 375, with
         }
 
         foreach ($pages as $path => [$selector, $least]) {
+            $sideways = $width < 1024 && isset($pages[$path][2]);
+            $selector = $sideways ? $pages[$path][2] : $selector;
             $page->goto(ComputeUrl::from($path));
             BrowserWait::until($page, '() => document.readyState === "complete" && window.Alpine && document.fonts.status === "loaded"', 10_000);
 
@@ -143,7 +157,7 @@ test('every touched page shows its pictures at 1440 and 375, German at 375, with
             $slug = trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($path)), '-') ?: 'home';
             visualPassShot($page, "visual-{$slug}-{$width}-{$lang}");
 
-            if ($state['visible'] < $least || $state['painted'] !== $state['visible'] || $state['outside'] !== 0 || $state['overflow'] !== 0) {
+            if ($state['visible'] < $least || $state['painted'] !== $state['visible'] || (! $sideways && $state['outside'] !== 0) || $state['overflow'] !== 0) {
                 $failures[] = "{$path} {$width} {$lang}: ".json_encode($state);
             }
 

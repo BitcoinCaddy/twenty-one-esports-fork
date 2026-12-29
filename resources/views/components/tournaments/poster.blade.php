@@ -39,7 +39,7 @@
 <section aria-labelledby="{{ $headingId }}" {{ $attributes->class('grid gap-4 rounded-card bg-card p-4 shadow-ring lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-center lg:gap-8 lg:p-6') }} data-test="next-tournament" data-tournament="{{ $tournament->id }}">
     <div class="flex min-w-0 flex-col gap-2">
         <a href="{{ $show }}" class="hh-cover block" tabindex="-1" aria-hidden="true">
-            <x-game-cover :game="$tournament->game" size="card" class="w-full rounded-md" data-test="next-tournament-cover" />
+            <x-game-cover :game="$tournament->game" :games="$tournament->coverGames()" size="card" class="w-full rounded-md" data-test="next-tournament-cover" />
         </a>
         <p class="m-0 flex flex-wrap gap-1.5 text-xs font-bold">
             <span class="inline-flex h-7 items-center gap-1.5 rounded-tag bg-btc-chip px-2.5 text-btc-hi"><x-icon name="trophy" :size="14" />{{ __('Next tournament') }}</span>
@@ -57,11 +57,19 @@
 
         {{-- Two numbers: when it starts, and what there is to win --}}
         <div class="grid grid-cols-2 gap-3">
-            <div class="flex min-w-0 flex-col gap-1">
-                <span class="text-xs text-ink-2">{{ __('Starts in') }}</span>
-                <span class="font-display text-xl leading-none font-bold tabular-nums sm:text-2xl" role="timer" x-data="countdown({ at: {{ (int) $tournament->starts_at->getTimestampMs() }}, days: @js(__(':count day|:count days')) })" x-text="text" data-test="next-tournament-countdown">{{ $clock }}</span>
-                <x-league-time :at="$tournament->starts_at" class="text-xs text-ink-2" data-test="next-tournament-start" />
-            </div>
+            @if ($tournament->hasOpenStartVote())
+                {{-- The start is put to a vote: no countdown to the earliest offered start (TournamentStartVote::cardStart()). --}}
+                <div class="flex min-w-0 flex-col gap-1">
+                    <span class="text-xs text-ink-2">{{ __('Starts') }}</span>
+                    <span class="text-[15px] leading-tight font-bold text-ink sm:text-xl" data-test="next-tournament-start" data-start-vote>{{ __('by vote') }}</span>
+                </div>
+            @else
+                <div class="flex min-w-0 flex-col gap-1">
+                    <span class="text-xs text-ink-2">{{ __('Starts in') }}</span>
+                    <span class="font-display text-xl leading-none font-bold tabular-nums sm:text-2xl" role="timer" x-data="countdown({ at: {{ (int) $tournament->starts_at->getTimestampMs() }}, days: @js(__(':count day|:count days')) })" x-text="text" data-test="next-tournament-countdown">{{ $clock }}</span>
+                    <x-league-time :at="$tournament->starts_at" class="text-xs text-ink-2" data-test="next-tournament-start" />
+                </div>
+            @endif
             @if ($pot !== null)
                 <div class="flex min-w-0 flex-col gap-1" data-test="next-tournament-pot">
                     <span class="text-xs text-ink-2">{{ __('Prize pool') }}</span>

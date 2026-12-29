@@ -55,6 +55,12 @@ use Illuminate\Support\Facades\Gate;
  * exactly what the commitment rules out (NIP "Tournament Draw"). A finished
  * or called-off tournament does not change.
  *
+ * The start vote (TournamentStartVote: two to four offered starts and the
+ * close of the vote) changes before the draw until the league settles it.
+ * While it is open `starts_at` is the earliest offered start; the published
+ * tournament names the offered starts and the vote's close in its content, so
+ * a change of them publishes a new version. The ticks are league data.
+ *
  * Every change to a published tournament republishes its `31923` and the
  * league calendar (TournamentPublisher::republish); the address never
  * changes. Every change is logged in the moderation log. No change asks
@@ -74,8 +80,11 @@ final class TournamentEditor
      */
     public const CUP_EDITABLE = ['description', 'director_ids', ...self::DEADLINES];
 
-    /** The tournament's own deadlines (P18); null = the league default. */
-    public const DEADLINES = ['checkin_minutes', 'noshow_minutes', 'report_hours', 'response_minutes'];
+    /** The tournament's own deadlines (P18) and its night pause (NightPause); null = the league default. */
+    public const DEADLINES = ['checkin_minutes', 'noshow_minutes', 'report_hours', 'response_minutes', 'night_pause', 'night_pause_until', 'night_pause_resume'];
+
+    /** The start vote's fields (TournamentStartVote): before the draw, until it is settled. */
+    public const START_VOTE = ['start_options', 'start_vote_until'];
 
     /** The moderation log's note on a deadline edit while the tournament runs. */
     public const DEADLINES_AHEAD = 'Deadline changes apply to matches paired from now on; running matches keep theirs.';
@@ -86,7 +95,7 @@ final class TournamentEditor
     public function __construct(private TournamentPublisher $publisher, private TournamentModeration $moderation) {}
 
     /**
-     * @param  array{name?: string, description?: string|null, checkin_minutes?: int|null, noshow_minutes?: int|null, report_hours?: int|null, response_minutes?: int|null, starts_at?: CarbonImmutable, signup_closes_at?: CarbonImmutable, capacity?: int, results_mode?: TournamentResultsMode, director_ids?: list<int>, game?: string, mode?: string, format?: TournamentFormat, options?: array<string, mixed>, time_window?: int, on_site?: bool, stations?: int|null, times?: array<string, float>|null}  $changes
+     * @param  array{name?: string, description?: string|null, draw_decider?: string|null, checkin_minutes?: int|null, noshow_minutes?: int|null, report_hours?: int|null, response_minutes?: int|null, night_pause?: bool|null, night_pause_until?: string|null, night_pause_resume?: string|null, starts_at?: CarbonImmutable, signup_closes_at?: CarbonImmutable, capacity?: int, results_mode?: TournamentResultsMode, director_ids?: list<int>, game?: string, mode?: string, format?: TournamentFormat, options?: array<string, mixed>, time_window?: int, on_site?: bool, stations?: int|null, times?: array<string, float>|null, start_options?: list<string>|null, start_vote_until?: CarbonImmutable|null}  $changes
      * @return list<string> the fields that changed
      *
      * @throws TournamentRuleViolation
@@ -142,6 +151,8 @@ final class TournamentEditor
                 $locked->ladder_address = Ladders::address($game, $mode, $locked->published_at?->toImmutable());
             }
 
+            $this->assertStartVote($locked, $diff);
+
             $locked->save();
 
             $details = [];
@@ -162,7 +173,8 @@ final class TournamentEditor
             $this->moderation->log($locked, $actor, 'edited', reason: $deadlinesAhead ? self::DEADLINES_AHEAD : null, details: $details);
             $removed = $this->moderation->removeLocked($locked, $actor, $incompatible, self::GAME_CORRECTED);
 
-            // The deadlines are not part of the published tournament: a change of only them publishes nothing.
+            // The deadlines are not part of the published tournament: a change of only them publishes nothing. The open
+            // start vote is: its content names the offered starts and the vote's close (TournamentPublisher::content()).
             if ($locked->status !== TournamentStatus::Draft && array_diff(array_keys($details), self::DEADLINES) !== []) {
                 $this->publisher->republish($locked);
             }
@@ -238,9 +250,52 @@ final class TournamentEditor
             throw new TournamentRuleViolation('casual_cup', __('This is one of the league\'s casual cups: its game, format, places, name and schedule are set by the league and stay casual. Only the description, the directors and the deadlines can change.'));
         }
 
-        if (! $tournament->isBeforeDraw() && array_diff(array_keys($diff), self::AFTER_DRAW) !== []) {
+        // A board game's time control (Blockli: blitz, rapid, correspondence; user 2026-10-11) switches after the draw too:
+        // it reaches the games not started yet (TournamentModeSwitch). Only the mode: the game stays.
+        $after = self::AFTER_DRAW;
+
+        if (isset($diff['mode']) && ! isset($diff['game']) && app(TournamentModeSwitch::class)->canSwitch($tournament)) {
+            $after[] = 'mode';
+        }
+
+        if (! $tournament->isBeforeDraw() && array_diff(array_keys($diff), $after) !== []) {
             throw new TournamentRuleViolation('locked', __('The draw has run: format, game, capacity and sign-up are locked. Only the name, the description and the start time can change.'));
         }
+
+        if ($tournament->start_decided_at !== null && array_intersect(array_keys($diff), self::START_VOTE) !== []) {
+            throw new TournamentRuleViolation('start_vote_decided', __('The vote has decided the start already. Change it under Starts if you have to.'));
+        }
+    }
+
+    /**
+     * The start vote as it will be saved (TournamentStartVote): checked when
+     * it or what it depends on changes (the start, the sign-up close, the
+     * game, the place), and `starts_at` held on the earliest offered start.
+     *
+     * @param  array<string, true>  $diff
+     *
+     * @throws TournamentRuleViolation
+     */
+    private function assertStartVote(Tournament $tournament, array $diff): void
+    {
+        if (! $tournament->hasOpenStartVote()) {
+            return;
+        }
+
+        $touched = array_intersect(array_keys($diff), [...self::START_VOTE, 'starts_at', 'signup_closes_at', 'game', 'mode', 'on_site']) !== [];
+
+        if (! $touched) {
+            return;
+        }
+
+        $options = TournamentStartVote::normalize(TournamentStartVote::options($tournament));
+        $tournament->start_options = $options;
+
+        if ($options !== [] && TournamentStartVote::key($tournament->starts_at) !== $options[0]) {
+            throw new TournamentRuleViolation('start_vote_start', __('While the start is put to a vote, the start is the earliest start you offer.'));
+        }
+
+        TournamentStartVote::assertValid($tournament, $options, $tournament->start_vote_until, $tournament->signup_closes_at);
     }
 
     /**
@@ -280,6 +335,38 @@ final class TournamentEditor
             if (isset($diff[$field]) && $value !== null && ($value < $min || $value > $max)) {
                 throw new TournamentRuleViolation('deadline_bounds', __('Keep each deadline within its range, or leave it empty for the league default.'));
             }
+        }
+
+        // The draw-decider rule is part of the rules players sign up under: like the prizes it changes only in a draft or
+        // while sign-up is open (PrizePool::canChangeSplit), and only for a game that can use it.
+        if (isset($diff['draw_decider'])) {
+            if ($tournament->status !== TournamentStatus::Draft && ! $tournament->isSignupOpen()) {
+                throw new TournamentRuleViolation('draw_decider_frozen', __('How a drawn decider is settled is part of the rules players signed up under; it cannot change after sign-up closed.'));
+            }
+
+            $value = $changes['draw_decider'];
+            $game = $changes['game'] ?? $tournament->game;
+
+            if ($value !== null && ! in_array($value, [Tournament::DRAW_DECIDER_STANDING, Tournament::DRAW_DECIDER_REPLAY], true)
+                || $value === Tournament::DRAW_DECIDER_STANDING && ! TournamentRunner::canDecideByStanding($game)) {
+                throw new TournamentRuleViolation('draw_decider', __('Only a Blockli tournament can settle a drawn decider by the race standing.'));
+            }
+        }
+
+        foreach (['night_pause_until', 'night_pause_resume'] as $field) {
+            $value = $changes[$field] ?? null;
+
+            if (isset($diff[$field]) && $value !== null && preg_match(NightPause::TIME_PATTERN, (string) $value) !== 1) {
+                throw new TournamentRuleViolation('night_pause', __('Give the night pause times as HH:MM, or leave them empty for the league default.'));
+            }
+        }
+
+        $defaults = NightPause::defaults();
+        $until = (array_key_exists('night_pause_until', $changes) ? $changes['night_pause_until'] : $tournament->night_pause_until) ?? $defaults['until'];
+        $resume = (array_key_exists('night_pause_resume', $changes) ? $changes['night_pause_resume'] : $tournament->night_pause_resume) ?? $defaults['resume'];
+
+        if ((isset($diff['night_pause_until']) || isset($diff['night_pause_resume'])) && $until === $resume) {
+            throw new TournamentRuleViolation('night_pause', __('The night pause needs different start and end times.'));
         }
 
         if (isset($diff['capacity']) && ((int) $changes['capacity'] < 2 || (int) $changes['capacity'] > 64)) {

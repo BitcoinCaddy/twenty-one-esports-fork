@@ -15,10 +15,14 @@ use App\Support\StreamBot\StreamBotCopy;
 use App\Support\StreamBot\StreamBotPublisher;
 use App\Support\StreamBot\StreamCoordinates;
 use App\Support\TwentyOne\PublishResult;
+use App\Support\Voice\VoiceAgent;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\URL;
+use Laravel\Ai\Prompts\AgentPrompt;
 use swentel\nostr\Key\Key;
 use Tests\Support\TestSigner;
 
@@ -127,7 +131,7 @@ test('a post is a kind-1311 live chat message under the stream, signed by the bo
         ->and($post->event_id)->toBe($event->id)
         ->and($post->content)->toBe($event->content)
         ->and($post->relays_accepted)->toBe(2)
-        ->and($post->next_due_at->getTimestamp())->toBe(now()->addMinutes(20)->getTimestamp());
+        ->and($post->next_due_at->getTimestamp())->toBe(now()->addMinutes((int) config('esports.stream_bot.interval_minutes'))->getTimestamp());
 });
 
 test('a message that names a player for an achievement goes out with their p tag after the stream\'s a tag', function () {
@@ -190,17 +194,20 @@ test('the interval: nothing before the next post is due, even with a busy chat',
     botTick();
     $this->humans = [(new TestSigner)->pubkey];
 
-    botLater(19);
-    expect(botTick())->toBe('no post: the next post is due at 14:20');
+    $interval = (int) config('esports.stream_bot.interval_minutes');
+    botLater($interval - 1);
+    expect(botTick())->toBe('no post: the next post is due at '.now()->addMinute()->timezone(config('esports.stream_bot.timezone'))->format('H:i'));
 
     botLater(1);
     expect(botTick())->toStartWith('posted ')
         ->and($this->published)->toHaveCount(2);
 });
 
-test('the jitter keeps every interval within 20 ± 5 minutes', function () {
-    config(['esports.stream_bot.jitter_minutes' => 5, 'esports.stream_bot.daily_cap' => 100, 'esports.stream_bot.repeat_hours' => 0]);
+test('the jitter keeps every interval within the configured window', function () {
+    // Twelve posts from the few feature tips there are: the spam gate would rightly hold the repeats back.
+    config(['esports.stream_bot.jitter_minutes' => 5, 'esports.stream_bot.daily_cap' => 100, 'esports.stream_bot.repeat_hours' => 0, 'esports.voice.spam.enabled' => false]);
     streamIsLive();
+    $interval = (int) config('esports.stream_bot.interval_minutes');
 
     for ($i = 0; $i < 12; $i++) {
         botTick();
@@ -210,8 +217,8 @@ test('the jitter keeps every interval within 20 ± 5 minutes', function () {
     $gaps = StreamBotPost::query()->get()->map(fn (StreamBotPost $post): int => $post->next_due_at->getTimestamp() - $post->posted_at->getTimestamp());
 
     expect($gaps)->toHaveCount(12)
-        ->and($gaps->min())->toBeGreaterThanOrEqual(15 * 60)
-        ->and($gaps->max())->toBeLessThanOrEqual(25 * 60)
+        ->and($gaps->min())->toBeGreaterThanOrEqual(($interval - 5) * 60)
+        ->and($gaps->max())->toBeLessThanOrEqual(($interval + 5) * 60)
         ->and($gaps->unique()->count())->toBeGreaterThan(1);
 });
 
@@ -220,7 +227,7 @@ test('never two bot posts in a row: a human in the chat, or 45 minutes', functio
     botTick();
     $readsAfterFirst = $this->chatReads;
 
-    botLater(20);
+    botLater((int) config('esports.stream_bot.interval_minutes'));
     expect(botTick())->toBe('no post: no human wrote since the last post, and 45 min have not passed')
         ->and($this->chatReads)->toBe($readsAfterFirst + 1);
 
@@ -305,9 +312,11 @@ test('a post no relay accepted is logged, counts for nothing and is retried afte
     expect(botTick())->toStartWith('posted ');
 });
 
-test('rotation: no builder within the last 4 posts, no fact twice within 12 hours', function () {
+test('rotation: no builder inside the gap, no fact twice inside the repeat window', function () {
     config(['esports.stream_bot.daily_cap' => 100]);
     streamIsLive();
+    $gap = (int) config('esports.stream_bot.builder_gap');
+    $window = (int) config('esports.stream_bot.repeat_hours') * 3600;
 
     for ($i = 0; $i < 20; $i++) {
         botTick();
@@ -319,13 +328,40 @@ test('rotation: no builder within the last 4 posts, no fact twice within 12 hour
     expect($posts->count())->toBeGreaterThan(8);
 
     foreach ($posts as $index => $post) {
-        $earlier = $posts->slice(max(0, $index - 4), min(4, $index))->pluck('builder')->all();
+        $earlier = $posts->slice(max(0, $index - $gap), min($gap, $index))->pluck('builder')->all();
         expect($earlier)->not->toContain($post->builder);
 
         $sameFact = $posts->slice(0, $index)->where('fact_key', $post->fact_key)
-            ->filter(fn (StreamBotPost $other): bool => $post->posted_at->getTimestamp() - $other->posted_at->getTimestamp() < 12 * 3600);
+            ->filter(fn (StreamBotPost $other): bool => $post->posted_at->getTimestamp() - $other->posted_at->getTimestamp() < $window);
         expect($sameFact)->toBeEmpty();
     }
+});
+
+test('a delivered line never goes out again, even when the fact window is open', function () {
+    // Pin the variant and leave only this builder in the draw, so a removed
+    // dedup returns this exact line instead of some other tip by chance.
+    $builders = app(StreamBotBuilders::class);
+    $builders->pickVariantsWith(fn (int $variants): int => 0);
+    app()->instance(StreamBotBuilders::class, $builders);
+    $login = $builders->build('login', CarbonImmutable::now())[0];
+
+    StreamBotPost::query()->create([
+        'builder' => 'login',
+        'fact_key' => 'feature:login',
+        'event_id' => str_repeat('ab', 32),
+        'content' => $login->content,
+        'relays_accepted' => 1,
+        'relays_total' => 1,
+        'posted_at' => now(),
+        'next_due_at' => now(),
+    ]);
+
+    $others = array_values(array_diff(array_keys($builders->all()), ['login']));
+    $next = app(StreamBot::class)->next(CarbonImmutable::now(), $others, []);
+
+    expect($next)->not->toBeNull()
+        ->and($next->builder)->toBe('login')
+        ->and($next->content)->not->toBe($login->content);
 });
 
 test('with every fact and tip used up, the bot says nothing', function () {
@@ -376,4 +412,77 @@ test('the chat check asks the chat relays for the stream\'s 1311s since the last
     config(['esports.stream_bot.chat_relays' => []]);
     expect($chat->humansSince($stream, $this->botKey->pubkey, 1000))->toBe([])
         ->and($reader->asked)->toHaveCount(2);
+});
+
+/*
+ * The league voice (plan "KI-Stimme der Liga", P2): with its switches on, the
+ * message the rotation picked goes out in the voice's German words with the
+ * template's link as its last line; off, rejected or failed, the template.
+ */
+
+test('the league voice writes the picked message in German, the template\'s link last', function () {
+    config(['esports.voice.functions.chat_rotation' => true, 'esports.voice.channels.stream_chat.enabled' => true]);
+    VoiceAgent::fake([['text' => 'Hey! Klar, das geht ganz schnell.', 'canon_id' => null, 'mood' => 'call']]);
+    streamIsLive();
+
+    expect(botTick())->toStartWith('posted ');
+    $event = SignedEvent::fromInput($this->published[0]['event']);
+    [$text, $link] = explode("\n", $event->content);
+
+    expect($text)->toBe('Hey! Klar, das geht ganz schnell.')
+        ->and($link)->toMatch('~^👉 https?://\S+$~')
+        ->and(StreamBotCopy::violations($event->content, $event->tags))->toBe([])
+        ->and(StreamBotPost::query()->sole()->content)->toBe($event->content);
+    VoiceAgent::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Sprache: Deutsch'));
+});
+
+test('the rotation posts its German template when the voice is off, rejected or failing', function (string $case) {
+    $on = $case !== 'off';
+    config(['esports.voice.functions.chat_rotation' => $on, 'esports.voice.channels.stream_chat.enabled' => true]);
+    $rejected = ['text' => 'Neu hier? #bitcoin', 'canon_id' => null, 'mood' => 'call'];
+    VoiceAgent::fake(match ($case) {
+        'rejected' => [$rejected, $rejected],
+        'failing' => fn () => throw new ConnectionException('cURL error 28: Operation timed out'),
+        default => [],
+    });
+    streamIsLive();
+
+    expect(botTick())->toStartWith('posted ');
+    $event = SignedEvent::fromInput($this->published[0]['event']);
+
+    expect($event->content)->not->toContain('#')
+        ->and(collect(explode("\n", $event->content))->every(fn (string $line): bool => preg_match('/^[^\p{L}\p{N}\s]/u', $line) === 1))->toBeTrue()
+        ->and(StreamBotCopy::violations($event->content, $event->tags))->toBe([]);
+
+    if ($on) {
+        expect(DB::table('voice_usage')->where('channel', 'stream_chat')->value($case === 'failing' ? 'failed' : 'rejected'))->toBeGreaterThan(0);
+    } else {
+        VoiceAgent::assertNeverPrompted();
+    }
+})->with(['off', 'rejected', 'failing']);
+
+test('the spam gate doubles the interval after an unanswered post', function () {
+    config(['esports.voice.spam.silent_posts' => 1, 'esports.stream_bot.alone_minutes' => 0]);
+    streamIsLive();
+
+    expect(botTick())->toStartWith('posted ');
+
+    // One unanswered post doubles the least interval (22 minutes without jitter here, now 44).
+    botLater(23);
+    expect(botTick())->toBe('no post: the spam gate holds the chat back (interval)');
+
+    botLater(21);
+    expect(botTick())->toStartWith('posted ');
+});
+
+test('a human in the chat ends the spam gate\'s backoff', function () {
+    config(['esports.voice.spam.silent_posts' => 1, 'esports.stream_bot.alone_minutes' => 30]);
+    streamIsLive();
+
+    expect(botTick())->toStartWith('posted ');
+
+    // 23 minutes on: the bot reads the chat (inside its 30 alone minutes), someone wrote, the backoff is gone.
+    $this->humans = [(new TestSigner)->pubkey];
+    botLater(23);
+    expect(botTick())->toStartWith('posted ');
 });

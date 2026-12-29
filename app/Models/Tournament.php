@@ -16,7 +16,9 @@ use App\Support\Tournaments\Estimator;
 use App\Support\Tournaments\FormatOptions;
 use App\Support\Tournaments\GameProfile;
 use App\Support\Tournaments\Lobbies;
+use App\Support\Tournaments\NightPause;
 use App\Support\Tournaments\TournamentDeadlines;
+use App\Support\Tournaments\TournamentStartVote;
 use Carbon\CarbonImmutable;
 use Database\Factories\TournamentFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -73,6 +75,10 @@ use Illuminate\Support\Carbon;
  * @property int|null $noshow_minutes
  * @property int|null $report_hours
  * @property int|null $response_minutes
+ * @property bool|null $night_pause the night pause on or off; null = the league default ({@see NightPause})
+ * @property string|null $night_pause_until "HH:MM" (league zone) the night pause starts; null = the league default
+ * @property string|null $night_pause_resume "HH:MM" (league zone) play goes on; null = the league default
+ * @property string|null $draw_decider a drawn two-leg decider: `standing` (the race standing decides) or `replay`; null = `replay`
  * @property int|null $prize_target_sats the organizer's goal for the pool (P9); shown, never paid from by itself
  * @property list<int>|null $prize_split percent per place, null = {@see self::DEFAULT_SPLIT}
  * @property Carbon|null $pool_opened_at the pot is open since then (set at publish)
@@ -95,6 +101,9 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $cup_extended_at when its sign-up was extended (once)
  * @property Carbon|null $cup_ended_at when it finished or was called off
  * @property string|null $score_course the course a score game's leaderboard is played on (plan "AoE2 und Trackmania", P4); null for every other tournament
+ * @property list<string>|null $start_options the starts its entries vote on, UTC `Y-m-d H:i`, earliest first; null = no vote ({@see TournamentStartVote})
+ * @property Carbon|null $start_vote_until when the start vote closes
+ * @property Carbon|null $start_decided_at when the league settled the start vote; null while it is open
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read User|null $creator
@@ -111,11 +120,12 @@ use Illuminate\Support\Carbon;
  */
 #[Fillable(['name', 'description', 'game', 'mode', 'format', 'options', 'capacity', 'starts_at', 'time_window', 'on_site', 'stations', 'times', 'results_mode', 'status', 'seed', 'created_by_id',
     'slug', 'signup_closes_at', 'published_at', 'event_id', 'draw_height', 'draw_hash', 'draw_event_id', 'draw_committed_at', 'ladder_address',
-    'checkin_minutes', 'noshow_minutes', 'report_hours', 'response_minutes',
+    'checkin_minutes', 'noshow_minutes', 'report_hours', 'response_minutes', 'night_pause', 'night_pause_until', 'night_pause_resume', 'draw_decider',
     'prize_target_sats', 'prize_split', 'pool_opened_at', 'pool_closed_at', 'payouts_approved_at', 'payouts_approved_by_id',
     'pot_source', 'pot_nwc_uri', 'pot_lud16', 'pot_balance_sats', 'pot_balance_at', 'pot_balance_error', 'paused_at',
     'prize_mode', 'prize_fixed', 'pot_can_receive',
-    'cup_series', 'cup_number', 'cup_open_series', 'cup_extended_at', 'cup_ended_at', 'score_course'])]
+    'cup_series', 'cup_number', 'cup_open_series', 'cup_extended_at', 'cup_ended_at', 'score_course',
+    'start_options', 'start_vote_until', 'start_decided_at'])]
 #[Hidden(['pot_nwc_uri'])]
 class Tournament extends Model
 {
@@ -171,6 +181,7 @@ class Tournament extends Model
             'noshow_minutes' => 'integer',
             'report_hours' => 'integer',
             'response_minutes' => 'integer',
+            'night_pause' => 'boolean',
             'prize_target_sats' => 'integer',
             'prize_split' => 'array',
             'pool_opened_at' => 'datetime',
@@ -185,6 +196,9 @@ class Tournament extends Model
             'cup_number' => 'integer',
             'cup_extended_at' => 'datetime',
             'cup_ended_at' => 'datetime',
+            'start_options' => 'array',
+            'start_vote_until' => 'datetime',
+            'start_decided_at' => 'datetime',
         ];
     }
 
@@ -463,12 +477,61 @@ class Tournament extends Model
     }
 
     /**
+     * The ladder a game of this slug is rated on in this tournament: its own ladder for its game; for the second game
+     * of a combined tournament (FormatOptions::$pairGame) that game's open ladder of the same season, while the
+     * tournament's own ladder is still open. Null: casual.
+     */
+    public function openLadderFor(string $slug): ?string
+    {
+        $open = $this->openLadder();
+
+        return $open === null || $slug === $this->game ? $open : Ladders::address($slug, $this->mode);
+    }
+
+    /**
+     * The games whose covers stand for this tournament: a combined tournament's games in the order they first come in
+     * its sequence (DerCaddy, 2026-11-12: its picture combines them, CoverStack), else its own game alone. Options
+     * that name fewer than two games are not parsed, so a list of single-game tournaments pays nothing for it.
+     *
+     * @return non-empty-list<string>
+     */
+    public function coverGames(): array
+    {
+        $options = $this->options ?? [];
+
+        // FormatOptions::toArray() always writes a `games` key, for a single game too: only two or more games, or the
+        // older `pairGame`, make a combined tournament.
+        if (count(is_array($options['games'] ?? null) ? $options['games'] : []) < 2 && ! is_string($options['pairGame'] ?? null)) {
+            return [$this->game];
+        }
+
+        $games = array_values(array_unique($this->formatOptions()->games));
+
+        return count($games) >= 2 ? $games : [$this->game];
+    }
+
+    /**
      * Paused by an organizer or admin (P18): no deadline runs and no new
      * match starts until it is resumed (TournamentControl).
      */
     public function isPaused(): bool
     {
         return $this->paused_at !== null;
+    }
+
+    /** A drawn two-leg decider goes to the side ahead in the race standing (DerCaddy, PR #5; user, 2026-10-11). */
+    public const DRAW_DECIDER_STANDING = 'standing';
+
+    /** A drawn two-leg decider is replayed up to the league's limit, then the seed decides (every tournament before 2026-10-11). */
+    public const DRAW_DECIDER_REPLAY = 'replay';
+
+    /**
+     * Whether a drawn deciding game of a two-leg pairing goes to the race standing of its final position.
+     * Only a race game (App\Support\Board\RaceStanding, Blockli) can be settled so; the runner checks that too.
+     */
+    public function decidesDrawByStanding(): bool
+    {
+        return $this->draw_decider === self::DRAW_DECIDER_STANDING;
     }
 
     /**
@@ -603,6 +666,18 @@ class Tournament extends Model
         return $this->isTmnfWeek()
             ? __('TMNF Week :week, :year', ['week' => $local->isoWeek(), 'year' => $local->isoWeekYear()])
             : __('Blockfill Week :week, :year', ['week' => $local->isoWeek(), 'year' => $local->isoWeekYear()]);
+    }
+
+    /**
+     * Its start is put to a vote that the league has not settled yet
+     * (TournamentStartVote): `starts_at` is the earliest offered start until then.
+     * Only before sign-up closes (a draft or in sign-up): a tournament that was
+     * called off, is drawn or running never says its start is put to a vote.
+     */
+    public function hasOpenStartVote(): bool
+    {
+        return $this->start_options !== null && $this->start_decided_at === null
+            && in_array($this->status, [TournamentStatus::Draft, TournamentStatus::Signup], true);
     }
 
     public function isDirectorMode(): bool

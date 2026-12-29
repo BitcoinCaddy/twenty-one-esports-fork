@@ -10,6 +10,7 @@ use App\Jobs\PublishTournamentCalendar;
 use App\Models\NostrEvent;
 use App\Models\Tournament;
 use App\Models\User;
+use App\Support\GameNames;
 use App\Support\Prizes\PoolInvoices;
 use App\Support\Prizes\PotTopUps;
 use App\Support\Prizes\PrizePool;
@@ -19,6 +20,7 @@ use App\Support\SeasonChain\LeagueKey;
 use App\Support\Series\Ladders;
 use App\Support\Tmnf\TmnfWeeks;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -61,6 +63,11 @@ final class TournamentPublisher
 
         if (! $signupClosesAt->isFuture() || $signupClosesAt->greaterThan($tournament->starts_at)) {
             throw new TournamentRuleViolation('deadline', __('Sign-up has to close in the future, at the latest when the tournament starts.'));
+        }
+
+        // A start put to a vote (TournamentStartVote): its offered starts still ahead, and the vote closing an hour before sign-up.
+        if ($tournament->hasOpenStartVote()) {
+            TournamentStartVote::assertValid($tournament, $tournament->start_options ?? [], $tournament->start_vote_until, $signupClosesAt);
         }
 
         return $this->openSignup($tournament, $signupClosesAt);
@@ -300,11 +307,16 @@ final class TournamentPublisher
         $page = route('tournaments.show', $tournament);
         // NIP-52 has no status for a called-off event (P18): the new version says it in title and summary.
         $calledOff = $tournament->status === TournamentStatus::Cancelled;
+        // A start put to a vote (TournamentStartVote), as "Called off" above: summary and alt name every offered start,
+        // never the earliest alone; the `start` tag carries the earliest until the vote is settled (no NIP change).
+        $byVote = $tournament->hasOpenStartVote()
+            ? 'start by vote: '.implode(' / ', array_map(fn (CarbonImmutable $at): string => $at->utc()->format('Y-m-d H:i'), TournamentStartVote::options($tournament))).' UTC'
+            : null;
 
         $tags = [
             ['d', (string) $tournament->slug],
             ['title', ($calledOff ? 'Called off: ' : '').$tournament->name],
-            ['summary', ($calledOff ? 'Called off. ' : '').$this->summary($tournament)],
+            ['summary', ($calledOff ? 'Called off. ' : '').$this->summary($tournament).($byVote === null ? '' : ' '.ucfirst($byVote).'.')],
             ['start', (string) $start],
             ['end', (string) $end],
             ...array_map(fn (int $day): array => ['D', (string) $day], range(intdiv($start, 86400), intdiv(max($start, $end - 1), 86400))),
@@ -326,7 +338,7 @@ final class TournamentPublisher
             $tags[] = ['zap', $pool, (string) (config('esports.relays')[0] ?? ''), '1'];
         }
 
-        $tags[] = ['alt', ($calledOff ? 'Called off tournament: ' : 'Tournament: ').$tournament->name.', '.$tournament->starts_at->utc()->format('Y-m-d H:i').' UTC'];
+        $tags[] = ['alt', ($calledOff ? 'Called off tournament: ' : 'Tournament: ').$tournament->name.', '.($byVote ?? $tournament->starts_at->utc()->format('Y-m-d H:i').' UTC')];
 
         return $tags;
     }
@@ -389,6 +401,14 @@ final class TournamentPublisher
 
         if ($tournament->pool_opened_at !== null && $tournament->hasPot()) {
             $lines[] = $this->prizes($tournament);
+        }
+
+        // A start put to a vote (TournamentStartVote): said in words while it is open, no tag and no NIP change; the
+        // `start` tag carries the earliest offered start until the league settles it and signs the next version.
+        if ($tournament->hasOpenStartVote()) {
+            $utc = fn (CarbonInterface $at): string => $at->toImmutable()->utc()->format('Y-m-d H:i').' UTC';
+            $lines[] = 'The start is put to a vote among the entries: '.implode(', ', array_map($utc, TournamentStartVote::options($tournament)))
+                .'; the vote closes '.$utc($tournament->start_vote_until ?? $tournament->starts_at).'. Until then the start given is the earliest offered one.';
         }
         $lines[] = 'Page: '.route('tournaments.show', $tournament);
         $rules = implode(' ', $lines);
@@ -479,9 +499,12 @@ final class TournamentPublisher
             : ($profile->entersTeams()
             ? 'Clan lineups are seeded by their rating at registration close; the mix teams of the solo draw follow in draw order.'
             : 'Players are seeded by their rating at registration close; equal ratings by who signed up first.'));
-        $lines[] = $tournament->isDirectorMode()
-            ? 'Results are entered by the tournament directors.'
-            : 'Players report results and the other side accepts them.';
+        $lines[] = match (true) {
+            // A game the league server plays: nobody reports its result (DerCaddy, 2026-11-04; GameProfile::playedOnLeague()).
+            $profile->playedOnLeague($tournament->isDirectorMode()) => 'Every game is played on the league server; its result comes from the game itself.',
+            $tournament->isDirectorMode() => 'Results are entered by the tournament directors.',
+            default => 'Players report results and the other side accepts them.',
+        };
         $lines[] = match (true) {
             $tournament->ladder_address === null => 'The matches are unrated: no ladder was open when the tournament was published, so they are casual for its whole run.',
             // A board game (plan "Mühle und Dame", P6) is rated like chess when played here; a directors' result rates nothing.
@@ -491,6 +514,23 @@ final class TournamentPublisher
         };
         if ($tournament->isCasualCup()) {
             $lines[] = $this->cupPlacesLine($tournament);
+        }
+
+        // A combined tournament (FormatOptions::$games, DerCaddy 2026-11-11): said in words, no tag and no NIP change;
+        // the `t` tags keep naming the tournament's own game.
+        $options = $tournament->formatOptions();
+
+        if ($options->sequence()) {
+            $names = array_map(GameNames::game(...), $options->games);
+            $first = $names[0];
+            $others = array_values(array_unique(array_filter($names, fn (string $name): bool => $name !== $first)));
+            $deciders = $options->decider === 'first'
+                ? "a level score in a knockout goes to deciders of {$first}, as many as it takes"
+                : "a level score in a knockout goes to deciders, the games in turn, {$first} first";
+            $lines[] = 'A combined tournament: each pairing plays '.count($names).' games in this order, one each: '.implode(', ', $names)
+                .", the colours alternating per game; {$deciders}."
+                // A sequence of the tournament's own game alone has no other game to name.
+                .($others === [] ? '' : ' The '.implode(' and ', $others).' games are rated on the open ladder of their game in the same season.');
         }
 
         return $lines;

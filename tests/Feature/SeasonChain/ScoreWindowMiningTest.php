@@ -38,7 +38,9 @@ use App\Support\Tournaments\TournamentRunner;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
+use Tests\Support\BlockliOn;
 use Tests\Support\ScoreDemoOn;
+use Tests\Support\SeriesChain;
 use Tests\Support\TestSigner;
 use Tests\Support\TrustedFacts;
 
@@ -297,6 +299,8 @@ describe('mining', function () {
 
 describe('chain draft', function () {
     beforeEach(function () {
+        // A draft in which the series games mine, as before 2026-11-18: four shares for the proposal to shrink.
+        SeriesChain::asDefaults();
         $this->board = User::factory()->withPubkey((new TestSigner)->pubkey)->create(['timezone' => 'UTC']);
         config(['esports.board' => [NostrKeys::hexToNpub($this->board->pubkey)], 'esports.league.nsec' => (new TestSigner)->secret, 'esports.trust.nsec' => (new TestSigner)->secret]);
     });
@@ -307,27 +311,32 @@ describe('chain draft', function () {
         expect(ChainDraft::table($defaults))->toHaveKey('score-demo')
             ->and(ChainDraft::table($defaults)['score-demo'])->toBe(['score-demo/time-trial', 'score-demo/highscore'])
             ->and($defaults['weights'])->not->toHaveKey('score-demo/time-trial')
-            ->and($defaults['shares'])->toBe(['chess' => 35, 'rocket-league' => 40, 'ea-sports-fc' => 25]);
+            ->and($defaults['shares'])->toBe(['chess' => 32, 'rocket-league' => 36, 'ea-sports-fc' => 22]);
     });
 
     test('the chain form shows a score game only as a proposal; filling it in saves nothing, saving it shrinks the other shares visibly', function () {
+        // With a board game on, the defaults fill all 100 % (32/36/22 and the board games' 10, user 2026-10-11): the
+        // proposal's 5 % come out of them, scaled to 95 (30.4, 34.2, 20.9, 9.5) and the two seats left over going to
+        // the largest remainders, EA Sports FC (0.9) and the board games (0.5).
+        BlockliOn::play();
+
         Livewire::actingAs($this->board)->test('pages::admin.season')
             ->assertSee('data-test="score-demo-proposal"', false)
             ->assertSet('draftWeights.score-demo/time-trial', '')
             ->assertSet('draftShares.score-demo', '')
-            ->assertSet('draftShares.chess', '35')
+            ->assertSet('draftShares.chess', '32')
             ->call('fillProposal', 'score-demo')
             ->assertSet('draftWeights.score-demo/time-trial', '1')
             ->assertSet('draftShares.score-demo', '5')
             ->assertSet('draftDaily.score-demo', '1')
-            ->assertSet('draftShares.chess', '33')
+            ->assertSet('draftShares.chess', '30')
             ->tap(fn () => expect(ChainDraft::stored())->toBeNull())
             ->call('saveDraft')
             ->assertSet('draftError', '')
             ->assertDontSee('data-test="score-demo-proposal"', false);
 
         expect(ChainDraft::stored()['weights'])->toMatchArray(['score-demo/time-trial' => 1000, 'chess/blitz' => 1000])
-            ->and(ChainDraft::stored()['shares'])->toBe(['chess' => 33, 'rocket-league' => 38, 'ea-sports-fc' => 24, 'score-demo' => 5]);
+            ->and(ChainDraft::stored()['shares'])->toEqual(['chess' => 30, 'rocket-league' => 34, 'ea-sports-fc' => 21, 'board-games' => 10, 'score-demo' => 5]);
     });
 
     test('Block 0 signs the solo rules after moves only when a score game mines; a draft of versus games signs the tags it always did', function () {
@@ -345,7 +354,8 @@ describe('chain draft', function () {
             ->and($versusNames)->not->toContain('solo')
             ->and($score['parameters']['solo'])->toBe([5, 3, 172_800])
             ->and($tags[array_search('solo', $names, true)])->toBe(['solo', '5', '3', '172800'])
-            ->and(array_search('solo', $names, true))->toBe(array_search('moves', $names, true) + 1);
+            // After the last `moves` row: the default, then one per game (NIP rev. 9.30).
+            ->and(array_search('solo', $names, true))->toBe(max(array_keys($names, 'moves', true)) + 1);
     });
 
     test('a season whose genesis carries solo values reads them; one without reads the NIP defaults', function () {
@@ -365,7 +375,7 @@ describe('chain draft', function () {
             ->assertSet('draftError', '');
 
         expect(ChainDraft::stored()['weights'])->not->toHaveKey('score-demo/time-trial')
-            ->and(ChainDraft::stored()['shares'])->toBe(['chess' => 35, 'rocket-league' => 40, 'ea-sports-fc' => 25]);
+            ->and(ChainDraft::stored()['shares'])->toBe(['chess' => 32, 'rocket-league' => 36, 'ea-sports-fc' => 22]);
     });
 });
 

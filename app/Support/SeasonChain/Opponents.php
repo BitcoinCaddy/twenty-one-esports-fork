@@ -112,23 +112,44 @@ final class Opponents
     }
 
     /**
-     * The entries of the player's list that list the player back.
+     * Where $player stands with $other (plan "Season vs. Casual", P5): on
+     * neither list, on $player's only (`listed`), on $other's only
+     * (`lists-you`: a request), or on both (`mutual`).
+     *
+     * @return 'none'|'listed'|'lists-you'|'mutual'
+     */
+    public function relation(User $player, User $other): string
+    {
+        $mine = $this->lists($player, $other);
+        $theirs = $this->lists($other, $player);
+
+        return match (true) {
+            $mine && $theirs => 'mutual',
+            $mine => 'listed',
+            $theirs => 'lists-you',
+            default => 'none',
+        };
+    }
+
+    /**
+     * The entries of the player's list that list the player back. The
+     * entries' newest lists in one read of the current rows (third review,
+     * finding 3: one read per entry grew with every opponent).
      *
      * @return list<string> pubkeys
      */
     public function mutual(User $player): array
     {
         $lists = OpponentLists::forLeague();
+        $entries = $lists === null ? [] : $this->entries($player);
 
-        if ($lists === null) {
+        if ($lists === null || $entries === []) {
             return [];
         }
 
-        return array_values(array_filter($this->entries($player), function (string $entry) use ($lists, $player): bool {
-            $theirs = $lists->newest($entry);
+        $theirs = $lists->newestEntriesOf($entries);
 
-            return $theirs !== null && in_array($player->pubkey, OpponentLists::entries($theirs), true);
-        }));
+        return array_values(array_filter($entries, fn (string $entry): bool => in_array($player->pubkey, $theirs[$entry] ?? [], true)));
     }
 
     /**

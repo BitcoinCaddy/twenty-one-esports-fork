@@ -23,6 +23,8 @@ export function shellHeader() {
         search: false,
         bell: false,
         hub: false,
+        // The phone's More sheet (shellSheet) is open: the header's menu button mirrors it in aria-expanded.
+        more: false,
         // The account menu (desktop chip): a WAI-ARIA menu button, see openAccount() and accountKey().
         account: false,
         filter: '',
@@ -43,15 +45,53 @@ export function shellHeader() {
             window.addEventListener('keydown', (event) => this.hotkey(event), { signal });
             window.addEventListener('nav-sheet', (event) => event.detail !== 'hub' && this.closeHub(false), { signal });
             window.addEventListener('matches-filter', (event) => this.followMatchesFilter(event.detail), { signal });
+            // The phone's tab bar "Spiele" opens the same game hub (it sits outside this scope).
+            window.addEventListener('hub-toggle', (event) => this.toggleHub(event.detail), { signal });
+            window.addEventListener('more-state', (event) => { this.more = event.detail; }, { signal });
             this.$nextTick(() => this.revealActiveChip());
+            this.watchSearchFit();
         },
 
         destroy() {
             this.teardown?.abort();
+            this.searchFit?.disconnect();
+        },
+
+        /**
+         * Row 1's search field takes what the row leaves it: 21 px of text at 1024 and 36 at 1280 in English with the stream on air
+         * and a live cup game, where its placeholder showed as "Searc" (E3, 2026-10-20). A placeholder that does not fit whole is
+         * not shown (`is-tight`); the magnifier stays, and the field keeps its label and title.
+         */
+        watchSearchFit() {
+            const input = this.$refs.searchInline;
+            if (!input || typeof ResizeObserver === 'undefined') return;
+            const context = document.createElement('canvas').getContext('2d');
+            const fit = () => {
+                if (!context || input.clientWidth === 0) return;
+                const style = getComputedStyle(input);
+                context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+                const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                input.parentElement.classList.toggle('is-tight', context.measureText(input.placeholder).width > room);
+            };
+            this.searchFit = new ResizeObserver(fit);
+            this.searchFit.observe(input);
+            // Webfonts change the measure once they arrive.
+            document.fonts?.ready.then(fit);
         },
 
         hotkey(event) {
             if (event.key !== '/' || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || typing(event)) return;
+            // From lg the field stands in row 1 (Header.dc.html): focus it there, no row to open.
+            const inline = this.$refs.searchInline;
+            if (inline && inline.getClientRects().length > 0) {
+                event.preventDefault();
+                this.focusTicket++;
+                this.closeHub(false);
+                this.account = false;
+                inline.focus();
+
+                return;
+            }
             const field = this.$refs.searchField;
             if (!field) return;
             event.preventDefault();
@@ -83,7 +123,7 @@ export function shellHeader() {
          * chain rail and the phone's sheet move their aria-current along (the rule of ShellNavigation::chain()).
          */
         followMatchesFilter(detail) {
-            const current = { mempool: detail?.chain === 'all' && detail?.game === 'all', casual: detail?.chain === 'casual' && detail?.game === 'all' };
+            const current = { mempool: detail?.chain === (detail?.home ?? 'all') && detail?.game === 'all', casual: detail?.chain === 'casual' && detail?.game === 'all' };
             for (const link of document.querySelectorAll('[data-chain-key]')) {
                 if (current[link.dataset.chainKey]) link.setAttribute('aria-current', 'page');
                 else link.removeAttribute('aria-current');
@@ -101,8 +141,9 @@ export function shellHeader() {
             this.hub = true;
             window.dispatchEvent(new CustomEvent('nav-sheet', { detail: 'hub' }));
             this.focusTicket++;
-            // The filter takes the focus on desktop only: on a phone it would open the keyboard over the grid.
-            this.$nextTick(() => (window.matchMedia(DESKTOP).matches ? this.$refs.hubFilter : this.$root.querySelector('#game-hub'))?.focus({ preventScroll: true }));
+            // The filter takes the focus on desktop only: on a phone it would open the keyboard over the grid. Below 13
+            // games the menu has no filter (GamesMenu.dc.html), and the panel itself takes the focus.
+            this.$nextTick(() => ((window.matchMedia(DESKTOP).matches && this.$refs.hubFilter) || this.$root.querySelector('#game-hub'))?.focus({ preventScroll: true }));
         },
 
         closeHub(returnFocus = true) {
@@ -197,6 +238,8 @@ export function shellSheet() {
         init() {
             this.teardown = new AbortController();
             window.addEventListener('nav-sheet', (event) => event.detail !== 'more' && this.close(false), { signal: this.teardown.signal });
+            // The header's menu button (phone top bar, Header.dc.html) sits outside this scope.
+            window.addEventListener('more-toggle', (event) => this.toggle(event.detail), { signal: this.teardown.signal });
         },
 
         destroy() {
@@ -212,6 +255,7 @@ export function shellSheet() {
             this.opener = button;
             this.open = true;
             window.dispatchEvent(new CustomEvent('nav-sheet', { detail: 'more' }));
+            window.dispatchEvent(new CustomEvent('more-state', { detail: true }));
             this.focusTicket++;
             this.$nextTick(() => document.getElementById('more-sheet')?.focus({ preventScroll: true }));
         },
@@ -219,6 +263,7 @@ export function shellSheet() {
         close(returnFocus = true) {
             if (!this.open) return;
             this.open = false;
+            window.dispatchEvent(new CustomEvent('more-state', { detail: false }));
             // After the panel is hidden and x-trap has let go: while the trap holds, focus cannot leave the panel.
             // Same deferred-steal race as shellHeader.closeHub() above: only reclaim focus if no later claim
             // (reopening the sheet, or anything else that bumps focusTicket) has been made since.
@@ -244,6 +289,91 @@ export function firstSteps() {
                 // No cookies either: the strip is gone for this page and comes back on the next.
             }
             document.documentElement.dataset.stepsDismissed = '1';
+        },
+    };
+}
+
+/**
+ * The header's "Aktionen" entry (Header.dc.html): how many entries the match dock holds, read from the dock's
+ * own root (`data-open`, rendered by components/⚡match-dock and kept current by its refreshes), so the header
+ * runs no query of its own. A click opens the dock; with nothing in it the link goes to the player's page.
+ */
+export function dockCount() {
+    // Closure state, never `this.*`: the entry sits inside the header's and the More sheet's scopes, and Alpine writes
+    // a property the parent also has (teardown) to the parent, which then aborted the wrong controller and leaked.
+    let observer = null;
+    let watched = null;
+    const teardown = new AbortController();
+
+    let timer = null;
+
+    return {
+        dockOpen: 0,
+        // The entry under its limit (ActionDock.dc.html "Zu, Frist unter 15 Min"): its label and the time left.
+        urgentLabel: '',
+        urgentTime: '',
+        // Red (`is-hot`): a dock entry under its limit, or the match room's own step under 15 minutes (Header.dc.html).
+        hot: false,
+        // The match room's step (`[data-test=room-deadline]`, pages/matches/⚡room): its chip wins over the dock's on that page.
+        room: false,
+
+        init() {
+            let urgent = null;
+            // Header.dc.html "Kopfzeile, Frist läuft": the room's step as "Lobby bis 20:15", under 15 minutes "Check-in 4:12" in red.
+            const roomStep = () => {
+                const el = document.querySelector('[data-test=room-deadline]');
+                if (!el) return false;
+                const ends = Number(el.dataset.ends || 0);
+                const left = ends > 0 ? Math.max(0, Math.ceil((ends - Date.now()) / 1000)) : null;
+                const soon = left !== null && left < 15 * 60 && el.dataset.short;
+                this.urgentLabel = soon ? el.dataset.short : (el.dataset.until ?? '');
+                this.urgentTime = soon ? Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') : '';
+                this.hot = !!soon;
+
+                return true;
+            };
+            const clock = () => {
+                this.room = roomStep();
+                if (this.room) return;
+                this.urgentLabel = urgent?.label ?? '';
+                this.hot = this.urgentLabel !== '';
+                if (!urgent?.tick) {
+                    this.urgentTime = '';
+
+                    return;
+                }
+                const left = Math.max(0, Math.ceil((urgent.tick.endsAt - Date.now()) / 1000));
+                this.urgentTime = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+            };
+            const read = () => {
+                const root = document.querySelector('[data-test=match-dock-root]');
+                this.dockOpen = root ? Number(root.dataset.open || 0) : 0;
+                try {
+                    urgent = root?.dataset.urgent ? JSON.parse(root.dataset.urgent) : null;
+                } catch {
+                    urgent = null;
+                }
+                clock();
+                if (root && root !== watched) {
+                    observer?.disconnect();
+                    watched = root;
+                    observer = new MutationObserver(read);
+                    observer.observe(root, { attributes: true, attributeFilter: ['data-open', 'data-urgent'] });
+                }
+            };
+            this.$nextTick(read);
+            timer = setInterval(clock, 1000);
+            document.addEventListener('livewire:navigated', read, { signal: teardown.signal });
+        },
+
+        destroy() {
+            observer?.disconnect();
+            clearInterval(timer);
+            teardown.abort();
+        },
+
+        openDock(event) {
+            window.dispatchEvent(new CustomEvent('dock-open', { detail: event }));
         },
     };
 }

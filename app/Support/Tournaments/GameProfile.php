@@ -67,10 +67,26 @@ final readonly class GameProfile
             // Board games (plan "Mühle und Dame", P5): one blitz game 5+3 per match, planned as blitz chess. No game offers
             // blitz since 2026-10-07 (user: correspondence only); kept so tournaments made before still plan and render.
             'nine-mens-morris/blitz', 'checkers/blitz' => new self("{$game}/{$mode}", $game, $mode, 'min', 14, 0, 3, 1, 1, [1], false, 'game', overhead: 3),
+            // Blockspace: blitz 5+3 with its fuse and rapid 10+5, planned as chess; the first move is no advantage (50.6 % in 3,000 bot games), so one game a slot.
+            'blockspace/blitz' => new self("{$game}/{$mode}", $game, $mode, 'min', 14, 0, 3, 1, 1, [1], false, 'game', overhead: 3),
+            'blockspace/rapid' => new self("{$game}/{$mode}", $game, $mode, 'min', 27, 0, 3, 1, 1, [1], false, 'game', overhead: 3),
             // Blockli plays each pairing twice with the colours swapped (plan "Blockli", P4): two games a slot.
             'blockli/blitz' => new self("{$game}/{$mode}", $game, $mode, 'min', 14, 0, 3, 2, 2, [2], false, 'game', overhead: 3),
+            // Blockli rapid 10+5 (user, 2026-10-11), planned as rapid chess, two games a slot.
+            'blockli/rapid' => new self("{$game}/{$mode}", $game, $mode, 'min', 27, 0, 3, 2, 2, [2], false, 'game', overhead: 3),
             // Their correspondence mode (P8): one game per match, planned as daily chess.
-            'nine-mens-morris/correspondence', 'checkers/correspondence', 'blockli/correspondence' => new self("{$game}/{$mode}", $game, $mode, 'day', 30, 0, 1, 1, 1, [1], true, 'game'),
+            'nine-mens-morris/correspondence', 'checkers/correspondence', 'blockli/correspondence', 'blockspace/correspondence' => new self("{$game}/{$mode}", $game, $mode, 'day', 30, 0, 1, 1, 1, [1], true, 'game'),
+            // Go (DerCaddy, 2026-10-27): one game per pairing, the komi makes up for the first move. Unmeasured, from the
+            // clock and the usual length of a game (9 x 9 about 60 plies, 13 x 13 about 150, 19 x 19 about 250): 9 x 9
+            // blitz and rapid as Blockli's, 13 x 13 rapid 2 x (10 min + 75 x 5 s) ≈ 33 min, 19 x 19 rapid 15+10
+            // 2 x (15 min + 125 x 10 s) ≈ 72 min; one move a day 30, 60 and 100 days.
+            'go-9/blitz' => new self("{$game}/{$mode}", $game, $mode, 'min', 14, 0, 3, 1, 1, [1], false, 'game', overhead: 3),
+            'go-9/rapid' => new self("{$game}/{$mode}", $game, $mode, 'min', 27, 0, 3, 1, 1, [1], false, 'game', overhead: 3),
+            'go-13/rapid' => new self("{$game}/{$mode}", $game, $mode, 'min', 33, 0, 3, 1, 1, [1], false, 'game', overhead: 3),
+            'go-19/rapid' => new self("{$game}/{$mode}", $game, $mode, 'min', 72, 0, 5, 1, 1, [1], false, 'game', overhead: 3),
+            'go-9/correspondence' => new self("{$game}/{$mode}", $game, $mode, 'day', 30, 0, 1, 1, 1, [1], true, 'game'),
+            'go-13/correspondence' => new self("{$game}/{$mode}", $game, $mode, 'day', 60, 0, 1, 1, 1, [1], true, 'game'),
+            'go-19/correspondence' => new self("{$game}/{$mode}", $game, $mode, 'day', 100, 0, 1, 1, 1, [1], true, 'game'),
             'rocket-league/1v1' => new self('rl1', $game, $mode, 'min', 8, 5, 5, 3, 5, [3, 5], false, 'series', 1, 5, 1.25),
             'rocket-league/2v2' => new self('rl2', $game, $mode, 'min', 8, 5, 5, 3, 5, [3, 5], false, 'series', 2, 5, 1.25),
             'rocket-league/3v3' => new self('rl3', $game, $mode, 'min', 8, 5, 5, 3, 5, [3, 5], false, 'series', 3, 5, 1.25),
@@ -161,6 +177,27 @@ final readonly class GameProfile
     public function isBoard(): bool
     {
         return in_array($this->game, BoardGame::RESERVED_SLUGS, true);
+    }
+
+    /**
+     * The league's server plays the match and its result comes from the game itself, so nobody reports it: chess and
+     * the board games in players mode (in director mode they are played at real boards and TournamentMatchMaker starts
+     * no game), Proof of Pong and Hyperbitcoinization in either mode (TournamentMatchMaker starts them before it reads
+     * the mode). The one rule the tournament form, the tournament page and the published rules read.
+     */
+    public function playedOnLeague(bool $directorMode = false): bool
+    {
+        return $this->isPong() || $this->isHyper() || (! $directorMode && ($this->isChess() || $this->isBoard()));
+    }
+
+    /**
+     * A board game whose pairings play two legs with the colours swapped (Blockli, TournamentRunner::playsTwoLegs()), in
+     * every time control, whatever its best-of here says. Asks the game registry for a board game only, so a chess or
+     * series profile plans without it.
+     */
+    public function playsTwoLegs(): bool
+    {
+        return $this->isBoard() && TournamentRunner::playsTwoLegs($this->game);
     }
 
     /**

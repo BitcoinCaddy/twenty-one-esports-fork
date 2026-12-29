@@ -59,9 +59,9 @@ const INVITE_BOX = <<<'JS'
     (selector) => { const r = document.querySelector(selector).getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), vh: innerHeight, vw: innerWidth }; }
     JS;
 
-/** Top of the shell's tab bar where it shows (below lg), else the window height. */
+/** Top of the shell's tab bar where it shows (below lg) and of a game page's play bar on it (P4), else the window height. */
 const INVITE_FLOOR = <<<'JS'
-    () => { const bar = document.querySelector('[data-test=tab-bar]'); return bar && bar.checkVisibility() ? Math.round(bar.getBoundingClientRect().top) : innerHeight; }
+    () => Math.round(Math.min(innerHeight, ...[...document.querySelectorAll('[data-test=tab-bar], [data-test=game-play-bar]')].filter((bar) => bar.checkVisibility()).map((bar) => bar.getBoundingClientRect().top)))
     JS;
 
 /** The module's visible call to action (log in, start a clan, create the link) and what a tap at its centre hits. */
@@ -120,19 +120,19 @@ function inviteShot(Page $page, string $name): void
  */
 function rocketLeagueFirstViewport(Page $page, int $width, string $label): void
 {
-    if ($width >= 1024) {
-        inviteInFirstViewport($page, $label);
-
-        return;
-    }
-
-    $tile = $page->evaluate(INVITE_BOX, '[data-tile=tournaments]');
+    // An own-copy game's page (template T1, GameSeries.dc.html): the ways to play in the first viewport, the invite in
+    // the secondary slot (T11 maps invite-link there), which opens in place and shows the module whole.
+    $rows = $page->evaluate(INVITE_BOX, '[data-test=play]');
     $floor = $page->evaluate(INVITE_FLOOR);
-    fwrite(STDERR, "\n[invite] {$label}: tournaments tile ".json_encode($tile + ['floor' => $floor])."\n");
+    fwrite(STDERR, "\n[invite] {$label}: ways to play ".json_encode($rows + ['floor' => $floor])."\n");
 
-    expect($tile['top'])->toBeGreaterThanOrEqual(0, $label)
-        ->and($tile['bottom'])->toBeLessThanOrEqual($floor, "{$label}: the Tournaments tile in the first viewport")
-        ->and($page->evaluate('() => document.querySelector("[data-test=invite-module]") !== null'))->toBeTrue("{$label}: the invite is on the page");
+    expect($rows['top'])->toBeGreaterThanOrEqual(0, $label)
+        ->and($rows['top'])->toBeLessThan($floor, "{$label}: the ways to play start in the first viewport");
+
+    $page->evaluate('() => { const details = document.querySelector("[data-test=game-secondary]"); details.open = true; details.scrollIntoView({ block: "start" }); }');
+    BrowserWait::until($page, '() => document.querySelector("[data-test=invite-module]")?.checkVisibility() === true', 5_000);
+    $box = $page->evaluate(INVITE_BOX, '[data-test=invite-module]');
+    expect($box['left'])->toBeGreaterThanOrEqual(0, $label)->and($box['right'])->toBeLessThanOrEqual($box['vw'], $label);
 }
 
 /**
@@ -165,6 +165,11 @@ function inviteInFirstViewport(Page $page, string $label): array
  */
 function inviteHitAboveFloor(Page $page, string $selector, string $label): void
 {
+    // On a phone game page the play bar (GamePhone.dc.html, plan "Canvas and live alignment", P4) holds the primary
+    // action in the first screen; a tile under it is one scroll away (accepted for /chess, 2026-11-09) and must take its
+    // tap once scrolled to. Without the bar the tile stays in the first viewport, as before.
+    $page->evaluate('(selector) => { const bar = document.querySelector("[data-test=game-play-bar]"); const el = document.querySelector(selector);
+        if (bar && bar.checkVisibility() && el.getBoundingClientRect().bottom > bar.getBoundingClientRect().top) { el.scrollIntoView({ block: "center" }); } }', $selector);
     $hit = $page->evaluate('(selector) => { const el = document.querySelector(selector); const r = el.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
         return { top: Math.round(r.top), bottom: Math.round(r.bottom), hit: !!top && (top === el || el.contains(top)), over: top ? (top.dataset?.test || top.closest("[data-test]")?.dataset.test || top.tagName) : null }; }', $selector);
     $floor = $page->evaluate(INVITE_FLOOR);
@@ -201,11 +206,16 @@ test('the invite sits in the first viewport of /chess at 375 and 1440 px and mak
             inviteHitAboveFloor($page, $tile, "chess {$tile} {$width}x{$height}");
         }
         ChessLobby::openBlitz($page);
+        // The opened panel scrolls itself into view (lobby template: the rows sit in a list, the panel under it); wait for
+        // that one scroll, then the same rule: "Find opponent" above the tab bar and not covered.
+        BrowserWait::until($page, '() => { const b = document.querySelector("[data-test=find-opponent-button]").getBoundingClientRect(); const bar = document.querySelector("[data-test=tab-bar]"); return b.bottom <= (bar && bar.checkVisibility() ? bar.getBoundingClientRect().top : innerHeight); }', 3_000);
         inviteHitAboveFloor($page, '[data-test=find-opponent-button]', "chess find-opponent {$width}x{$height}");
 
         // The invite tile opens the module in place: in the first viewport, its call to action free.
         $page->locator('[data-test=play-invite]')->click();
         BrowserWait::until($page, '() => document.querySelector("[data-test=invite-module]").checkVisibility()', 5_000);
+        // The opened panel scrolls itself into view one frame after it shows (pages/chess/partials/lobby-play): let it.
+        $page->evaluate('() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
         inviteInFirstViewport($page, "chess invite {$width}x{$height}");
         inviteShot($page, "chess-{$width}");
 
@@ -236,7 +246,7 @@ test('the invite sits in the first viewport of /chess at 375 and 1440 px and mak
         foreach (['ea-sports-fc-27', 'ea-sports-fc-26'] as $slug) {
             $page = invitePage($captain, route('games.series', $slug, false), $width, $height);
             BrowserWait::until($page, '() => document.querySelector("[data-test=invite-module]") !== null', 10_000);
-            inviteInFirstViewport($page, "{$slug} invite {$width}x{$height}");
+            rocketLeagueFirstViewport($page, $width, "{$slug} invite {$width}x{$height}");
             inviteClean($page, "{$slug} {$width}");
         }
 
@@ -254,6 +264,7 @@ test('the invite sits in the first viewport of /chess at 375 and 1440 px and mak
     inviteHitAboveFloor($page, '[data-test=play-invite]', 'chess guest invite tile 375x667');
     $page->locator('[data-test=play-invite]')->click();
     BrowserWait::until($page, '() => document.querySelector("[data-test=invite-module]").checkVisibility()', 5_000);
+    $page->evaluate('() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
     inviteInFirstViewport($page, 'chess guest 375x667');
     expect($page->evaluate('() => document.querySelector("[data-test=invite-login]").getAttribute("href")'))->toEndWith('/login');
     inviteShot($page, 'chess-guest-375');

@@ -10,7 +10,9 @@ use App\Models\ChessGame;
 use App\Models\Clan;
 use App\Models\ClanInvite;
 use App\Models\DisputeEvidence;
+use App\Models\ImpersonationHold;
 use App\Models\Lineup;
+use App\Models\PongMatch;
 use App\Models\RankBadge;
 use App\Models\Rating;
 use App\Models\ScoreRun;
@@ -22,6 +24,7 @@ use App\Models\TournamentParticipant;
 use App\Models\User;
 use App\Support\Chess\DailyChallenges;
 use App\Support\Invites\InviteLinks;
+use App\Support\Nostr\NostrKeys;
 use App\Support\StreamBot\PrideNotes;
 use App\Support\Tournaments\TournamentBrackets;
 use App\Support\Tournaments\TournamentRunner;
@@ -114,6 +117,15 @@ const SWEEP_JSON_ENDPOINTS = ['players.search', 'lnurl.pay', 'lnurl.callback', '
 const SWEEP_SECRET_URLS = ['broadcast.overlay'];
 
 /**
+ * Pictures of a moment the sweep's fixtures do not have (plan "KI-Stimme der Liga", P4): the player card of a player
+ * with a result in a ladder that counts now, the tale of the tape of a final that waits with both sides known. Fetched,
+ * sized and refused (404) in tests/Feature/Cards/PrideCardsTest.
+ *
+ * @var list<string>
+ */
+const SWEEP_MOMENT_IMAGES = ['cards.player', 'cards.tape'];
+
+/**
  * @param  array<string, string>  $bound  route key per bound parameter, from sweepFixtures()
  * @return list<array{name: string, url: string}>
  */
@@ -127,6 +139,7 @@ function sweepRoutes(array $bound = []): array
         ->reject(fn (RoutingRoute $route) => in_array($route->getName(), SWEEP_DOWNLOADS, true))
         ->reject(fn (RoutingRoute $route) => in_array($route->getName(), SWEEP_JSON_ENDPOINTS, true))
         ->reject(fn (RoutingRoute $route) => in_array($route->getName(), SWEEP_SECRET_URLS, true))
+        ->reject(fn (RoutingRoute $route) => in_array($route->getName(), SWEEP_MOMENT_IMAGES, true))
         ->reject(function (RoutingRoute $route) {
             foreach (SWEEP_VENDOR_PREFIXES as $prefix) {
                 if (str_starts_with($route->uri(), $prefix)) {
@@ -215,6 +228,9 @@ function sweepFixtures(): array
         // The generated avatar of that player's key.
         'pubkey' => fn (?User $user, array $made): Model => $made['npub'],
 
+        // A name hold on /admin/checks: admins open its check page, everyone else is refused like on every admin page.
+        'hold' => fn (?User $user, array $made): Model => ImpersonationHold::factory()->create(),
+
         // An open daily-chess invite link of another player (P6b): the guest
         // sweep gets the landing with the login, the member sweep "Ready to
         // play?". The same code fills the preview image route.
@@ -250,6 +266,8 @@ function sweepFixtures(): array
         'finished' => fn (?User $user, array $made): Model => shareTournament($made['npub'], User::factory()->create()),
         // A Blockfill moment's card: the `npub` player's verified personal best (the card stays while Blockfill is off).
         'run' => fn (?User $user, array $made): Model => StackerRun::factory()->for($made['npub'])->verified(2400)->create(),
+        // A meme card (plan "KI-Stimme der Liga", P5): a first live Proof of Pong win in overtime, 22:20.
+        'meme' => fn (?User $user, array $made): Model => PongMatch::factory()->finished(0, [22, 20])->create(),
 
         // A dispute screenshot of that series, served to admins only.
         'evidence' => function (?User $user, array $made): Model {
@@ -524,18 +542,28 @@ const SWEEP_PAGE_SIDE = [375 => 16, 1024 => 16, 1440 => 16];
 /**
  * Pages whose design starts flush under the header on purpose, by the path
  * the browser lands on (a redirect such as locale/{locale} is judged by its
- * target): only home, which opens with its full-bleed stage (the next
- * tournament or the games, pages/home.blade.php). The layout opt-out
- * is `<x-layouts::app flush>`. The NIP-05 JSON endpoint has no header at all
+ * target): home, which opens with its full-bleed band (the featured
+ * tournament or the Blockfill week, pages/home.blade.php), and the login,
+ * whose backdrop of covers runs edge to edge from lg (Login.dc.html, revamp
+ * P3). The layout opt-out is `<x-layouts::app flush>`. The NIP-05 JSON endpoint has no header at all
  * and is not a page.
  *
  * @var list<string>
  */
-const SWEEP_FLUSH_PATHS = ['/'];
+const SWEEP_FLUSH_PATHS = ['/', '/login'];
+
+/**
+ * Flush pages whose path carries an id: the tournament detail opens with its hero band directly under the header and
+ * its cover running to the right edge (TournamentDetail.dc.html, revamp P6); the player page opens with its head band
+ * directly under the header, edge to edge (PlayerPublic.dc.html, revamp P7).
+ *
+ * @var list<string>
+ */
+const SWEEP_FLUSH_PATTERNS = ['#^/tournaments/\d+$#', '#^/players/npub1[02-9ac-hj-np-z]+$#'];
 
 /** @var list<string> Routes that answer without the app shell (JSON, images, the player card fragment, the full-screen tournament TV, the broadcast styleguide). */
 const SWEEP_NO_HEADER_ROUTES = ['tournaments.tv', 'broadcast.styleguide', 'nostr.nip05', 'admin.disputes.evidence', 'players.card', 'avatars.generated', 'invites.card',
-    'badges.rank', 'badges.rank.thumb', 'cards.rank-up', 'cards.block', 'cards.tournament', 'cards.tournament-invite', 'cards.wrapped', 'cards.blockfill', 'cards.page', 'stream.cover', 'stream.pride-image'];
+    'badges.rank', 'badges.rank.thumb', 'cards.rank-up', 'cards.block', 'cards.tournament', 'cards.tournament-invite', 'cards.wrapped', 'cards.blockfill', 'cards.meme', 'cards.page', 'stream.cover', 'stream.pride-image'];
 
 const SWEEP_GAP_SCRIPT = <<<'JS'
     async () => {
@@ -559,7 +587,12 @@ const SWEEP_GAP_SCRIPT = <<<'JS'
 
         // A guest's "New here?" strip sits under the sticky header, outside it (it scrolls away): the chrome ends below it.
         const steps = document.querySelector('[data-test=first-steps]');
-        const headerBottom = Math.max(header.getBoundingClientRect().bottom, steps?.checkVisibility() ? steps.getBoundingClientRect().bottom : 0);
+        // A game page's sticky game bar (template T1/T5, rule R5) is chrome too: the content starts under it.
+        const gameBar = document.querySelector('[data-test=game-subnav]');
+        // The admin frame's sidebar (board AdminFrame, P8: 240 px from lg, a disclosure on phones) is chrome as well.
+        const adminNav = document.querySelector('[data-test=admin-nav]');
+        const headerBottom = Math.max(header.getBoundingClientRect().bottom, steps?.checkVisibility() ? steps.getBoundingClientRect().bottom : 0,
+            gameBar?.checkVisibility() ? gameBar.getBoundingClientRect().bottom : 0);
         const viewport = document.documentElement.clientWidth;
         let top = Infinity;
         let first = null;
@@ -568,6 +601,8 @@ const SWEEP_GAP_SCRIPT = <<<'JS'
 
         for (const el of main.querySelectorAll('*')) {
             if (el.closest('svg') && el.tagName !== 'svg') continue;
+            if (gameBar?.contains(el)) continue;
+            if (adminNav?.contains(el)) continue;
             if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
             const rect = el.getBoundingClientRect();
             if (rect.width <= 1 || rect.height <= 1) continue;
@@ -670,7 +705,7 @@ function recordGapViolation(array $data, string $routeName, string $label, int $
         return;
     }
 
-    if (in_array($data['path'], SWEEP_FLUSH_PATHS, true)) {
+    if (in_array($data['path'], SWEEP_FLUSH_PATHS, true) || array_filter(SWEEP_FLUSH_PATTERNS, fn (string $pattern): bool => preg_match($pattern, $data['path']) === 1) !== []) {
         return;
     }
 
@@ -701,6 +736,9 @@ test('every route renders without console errors, page errors, bad responses or 
     if ($authenticated) {
         $user = User::factory()->create();
         Admin::query()->create(['pubkey' => $user->pubkey]);
+        // On the board as well: the Block 0 stage (admin.season.stage) answers 403 to a plain admin
+        // (tests/Feature/SeasonChain/StageTest), and the sweep reads its console and widths too.
+        config(['esports.board' => [NostrKeys::hexToNpub($user->pubkey)]]);
         test()->actingAs($user);
     }
 
@@ -770,7 +808,7 @@ test('positive control: the sweep fails on an injected JS error', function () {
 });
 
 test('positive control: the top-gap probe measures a page that starts flush', function () {
-    // Home is the one opt-out: its stage band sits directly under the header. The probe must report that as ~0px, or a page that
+    // Home is an opt-out: its first band (hero, live bar or mempool) sits directly under the header. The probe must report that as ~0px, or a page that
     // loses its spacing would pass unnoticed.
     $page = freshSweepPage(route('home'));
     $page->setViewportSize(375, 800);
@@ -778,7 +816,7 @@ test('positive control: the top-gap probe measures a page that starts flush', fu
     $data = $page->evaluate(SWEEP_GAP_SCRIPT);
 
     expect($data['gap'])->toBeLessThan(SWEEP_PAGE_TOP[375])
-        ->and($data['first'])->toContain('home-stage');
+        ->and($data['first'])->toContain('[data-test=home-');
 });
 
 test('positive control: the sweep fails on an injected 500', function () {

@@ -2,16 +2,24 @@
 
 namespace App\Support\Navigation;
 
-use App\Enums\PayoutStatus;
 use App\Enums\StackerRunStatus;
 use App\Models\LeagueWeek;
+use App\Models\NostrEvent;
 use App\Models\ScoreRun;
+use App\Models\Season;
 use App\Models\SeriesMatch;
 use App\Models\StackerRun;
-use App\Models\TournamentPayout;
+use App\Models\TrustExclusion;
+use App\Models\TrustReportConfirmation;
+use App\Models\TrustReportDismissal;
 use App\Models\User;
+use App\Support\Payouts\PayoutOverview;
 use App\Support\Scores\ScoreAccounts;
+use App\Support\SeasonChain\TrustJob;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Throwable;
 
 /**
  * The map of the admin area (P17): every admin page in one of four groups,
@@ -42,6 +50,8 @@ final class AdminNavigation
         'organizers' => 'people',
         'trust' => 'people',
         'fair-play' => 'people',
+        // The checking view of the live season (App\Support\FairPlay\Checks), next to the page that bars.
+        'checks' => 'people',
         'nip05' => 'people',
         'status' => 'system',
         // Site-wide mutes and bans. Here, not under Players & roles or League: in German both are as wide as the nav allows (NavigationMenusTest, 640 px).
@@ -76,7 +86,8 @@ final class AdminNavigation
         }
 
         $openCases = SeriesMatch::query()->openCase()->count();
-        $payable = TournamentPayout::query()->whereIn('status', [PayoutStatus::Pending, PayoutStatus::Failed])->count();
+        // The same count as the payouts page's readout and its "waiting" chip: tournaments, not single payouts.
+        $payable = PayoutOverview::waitingTotal();
 
         return [
             ['key' => 'league', 'label' => self::groupLabel('league'), 'items' => [
@@ -99,8 +110,10 @@ final class AdminNavigation
             ['key' => 'people', 'label' => self::groupLabel('people'), 'items' => [
                 self::item('admins', __('Admins'), route('admin.admins')),
                 self::item('organizers', __('Organizers'), route('admin.organizers')),
-                self::item('trust', __('Trust'), route('admin.trust')),
+                // A report has no effect until an admin confirms or dismisses it: the admin sees how many wait.
+                self::item('trust', __('Trust'), route('admin.trust'), self::waitingReports()),
                 self::item('fair-play', __('Fair play'), route('admin.fair-play')),
+                self::item('checks', __('Checks'), route('admin.checks')),
                 self::item('nip05', __('Nostr addresses'), route('admin.nip05')),
             ]],
             ['key' => 'system', 'label' => self::groupLabel('system'), 'items' => [
@@ -109,6 +122,39 @@ final class AdminNavigation
                 self::item('overlays', __('OBS overlays'), route('admin.overlays')),
             ]],
         ];
+    }
+
+    /**
+     * The league reports waiting for an admin, as the trust page marks them ("waiting"): signed since
+     * Block 0 of the live season (what the trust job reads), neither confirmed nor dismissed, their author
+     * not excluded (an excluded key's reports cannot count, so nothing waits on them). One query
+     * on every admin page: the live season (Seasons::live(): Block 0 passed, not ended; only one runs at
+     * a time) is a subquery, so the count never costs a second one, and it is 0 without a live season.
+     *
+     * `signed_at` is a Unix time and `genesis_at` a timestamp (UTC, config app.timezone), so Block 0 is
+     * turned into seconds in SQL: PostgreSQL in production, SQLite locally and in the tests.
+     *
+     * The count is a hint on every admin page, the Block 0 stage included, and its SQL differs per
+     * driver: a count that fails is reported and shown as 0, it never takes the page down.
+     */
+    private static function waitingReports(): int
+    {
+        try {
+            $now = CarbonImmutable::now();
+            $epoch = DB::connection()->getDriverName() === 'sqlite' ? "cast(strftime('%s', genesis_at) as integer)" : 'extract(epoch from genesis_at)';
+
+            return NostrEvent::query()
+                ->where('kind', TrustJob::REPORT)
+                ->where('signed_at', '>=', Season::query()->where('genesis_at', '<=', $now)->where('ends_at', '>', $now)->latest('genesis_at')->limit(1)->selectRaw($epoch))
+                ->whereNotIn('pubkey', TrustExclusion::query()->select('pubkey'))
+                ->whereNotIn('event_id', TrustReportConfirmation::query()->select('event_id'))
+                ->whereNotIn('event_id', TrustReportDismissal::query()->select('event_id'))
+                ->count();
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return 0;
+        }
     }
 
     public static function groupLabel(string $group): string

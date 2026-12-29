@@ -64,6 +64,7 @@ const CUP_MEASURE = <<<'JS'
             const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
             return hit !== null && (el === hit || el.contains(hit));
         };
+        // The cup entry floats above the floating dock's bar again (user, 2026-10-14: the floating dock is back).
         const bar = box('[data-test=dock-mobile-bar]') ?? box('[data-test=match-dock]');
         return {
             badge: box('[data-test=cup-badge]'),

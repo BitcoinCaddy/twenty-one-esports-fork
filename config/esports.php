@@ -2,10 +2,14 @@
 
 use App\Games\AgeOfEmpires2;
 use App\Games\Blockli;
+use App\Games\Blockspace;
 use App\Games\Checkers;
 use App\Games\Chess;
 use App\Games\EaSportsFc26;
 use App\Games\EaSportsFc27;
+use App\Games\Go13;
+use App\Games\Go19;
+use App\Games\Go9;
 use App\Games\NineMensMorris;
 use App\Games\RocketLeague;
 
@@ -73,7 +77,7 @@ return [
 
     'profile_relays' => array_values(array_filter(array_map('trim', explode(',', env('APP_ENV') === 'testing'
         ? (string) env('ESPORTS_PROFILE_RELAYS', '')
-        : ((string) env('ESPORTS_PROFILE_RELAYS') ?: 'wss://purplepag.es,wss://relay.damus.io,wss://nos.lol,wss://relay.primal.net,wss://nostr.mom,wss://relay.snort.social'))))),
+        : ((string) env('ESPORTS_PROFILE_RELAYS') ?: 'wss://purplepag.es,wss://relay.ditto.pub,wss://nos.lol,wss://relay.primal.net,wss://nostr.mom,wss://relay.snort.social'))))),
 
     /*
     |--------------------------------------------------------------------------
@@ -82,8 +86,9 @@ return [
     |
     | ttl_minutes: a profile a browser confirmed or updated within this time
     | is not asked from relays again by any page.
-    | nip05_recheck_hours: how long a NIP-05 check stands before a newer
-    | profile triggers the next one.
+    | nip05_recheck_hours: how long a NIP-05 check stands, passed or failed,
+    | before the next profile hand-in (a newer version or the same one again)
+    | repeats it.
     | throttle_per_minute: profile hand-ins per minute and client (IP).
     | wait_ms: how long a page waits for relays before it gives up.
     |
@@ -220,10 +225,18 @@ return [
     | the `last` slugs. User 2026-10-01: Blockfill third, Nine Men's Morris
     | and Checkers at the very end. User 2026-10-07: Blockli right after
     | TMNF (the last registered game), before Nine Men's Morris and Checkers.
+    | Revamp (user 2026-10-10, rule R19): the browser games lead, Proof of Pong
+    | second so the coloured covers start on top, then the own-copy games
+    | (App\Games\Contracts\PlayedOnOwnCopy) in this order. Go (DerCaddy,
+    | 2026-10-27) is a browser game: its three sizes after Checkers.
     */
     'game_order' => [
-        'first' => ['chess', 'rocket-league', 'blockfill'],
-        'last' => ['blockli', 'nine-mens-morris', 'checkers'],
+        'first' => [
+            'hyperbitcoinization', 'proof-of-pong', 'chess', 'blockfill', 'blockli', 'blockspace', 'nine-mens-morris', 'checkers',
+            'go-9', 'go-13', 'go-19',
+            'rocket-league', 'ea-sports-fc-27', 'ea-sports-fc-26', 'age-of-empires-2', 'tmnf',
+        ],
+        'last' => [],
     ],
 
     'games' => [
@@ -248,7 +261,11 @@ return [
     | classes come with P3 (nine men's morris) and P4 (checkers); an entry
     | without a class stays off. first_move_seconds (P2): before both sides
     | made their first move no clock runs; the side to move has this long for
-    | it or the game is aborted (as `chess.first_move_seconds`). queue (P5):
+    | it or the game is aborted (as `chess.first_move_seconds`).
+    | take_back_seconds: a player may take their move back for this long, as
+    | long as the opponent has not answered it, without asking (a misclick;
+    | DerCaddy and the players, 2026-10-15: 21 seconds, no accept step); 0
+    | switches it off. queue (P5):
     | the casual queue of each board game, paired by the casual rating of
     | that game within a range that widens while a player waits (as
     | `chess.queue.range`). invite_seconds (P5): how long an invite to a
@@ -270,6 +287,7 @@ return [
     'board_games' => [
         'enabled' => (bool) env('ESPORTS_BOARD_GAMES', false),
         'first_move_seconds' => 30,
+        'take_back_seconds' => 21,
         'queue' => [
             'range' => ['initial' => 150, 'step' => 150, 'every_seconds' => 30, 'max' => 600],
         ],
@@ -287,6 +305,13 @@ return [
             // appears; `credit_url` makes it a link (a profile or website, none yet).
             'blockli' => ['enabled' => (bool) env('ESPORTS_BOARD_GAME_BLOCKLI', false), 'class' => Blockli::class,
                 'credit' => env('ESPORTS_BOARD_GAME_BLOCKLI_CREDIT', 'by DerCaddy'), 'credit_url' => env('ESPORTS_BOARD_GAME_BLOCKLI_CREDIT_URL')],
+            'blockspace' => ['enabled' => (bool) env('ESPORTS_BOARD_GAME_BLOCKSPACE', false), 'class' => Blockspace::class,
+                'credit' => env('ESPORTS_BOARD_GAME_BLOCKSPACE_CREDIT', 'by StackingJones'), 'credit_url' => env('ESPORTS_BOARD_GAME_BLOCKSPACE_CREDIT_URL')],
+            // Go, one game per board size (DerCaddy, 2026-10-27): ESPORTS_BOARD_GAME_GO turns on all three, a size's own
+            // switch (ESPORTS_BOARD_GAME_GO_19 …) overrides it, so 9 x 9 can start alone.
+            'go-9' => ['enabled' => (bool) env('ESPORTS_BOARD_GAME_GO_9', env('ESPORTS_BOARD_GAME_GO', false)), 'class' => Go9::class],
+            'go-13' => ['enabled' => (bool) env('ESPORTS_BOARD_GAME_GO_13', env('ESPORTS_BOARD_GAME_GO', false)), 'class' => Go13::class],
+            'go-19' => ['enabled' => (bool) env('ESPORTS_BOARD_GAME_GO_19', env('ESPORTS_BOARD_GAME_GO', false)), 'class' => Go19::class],
         ],
     ],
 
@@ -408,7 +433,9 @@ return [
     ],
 
     'chess' => [
-        'rated_queue' => (bool) env('ESPORTS_RATED_CHESS', false),
+        // On by default since Season 1 (2026-11-20): a deploy opens the Rated choice without an .env edit.
+        // Before Block 0 nothing mines; ESPORTS_RATED_CHESS=false closes it again.
+        'rated_queue' => (bool) env('ESPORTS_RATED_CHESS', true),
         'first_move_seconds' => 30,
         'disconnect_claim_seconds' => (int) env('ESPORTS_DISCONNECT_CLAIM_SECONDS', 60),
         'challenge_hours' => 48,
@@ -635,6 +662,8 @@ return [
     | not move and Black never opened the board), the game restarts this many
     | times; after that the match is decided by the double no-show rule
     | (Swiss/round robin: a loss for both; knockout: the higher seed advances).
+    | A board game's White who misses it again loses the pairing by forfeit:
+    | Black cannot move first, so the miss is White's alone (2026-10-15).
     |
     | drawn_replays: a drawn knockout chess game is replayed with the colours
     | swapped at most this many times; after that the higher seed advances.
@@ -677,6 +706,9 @@ return [
     'tournaments' => [
         'first_move_seconds' => ['blitz' => 600, 'rapid' => 600, 'correspondence' => 86400],
         'first_move_restarts' => 1,
+        // Players mode: an entry that lost this many matches of one tournament by not showing up is disqualified by the
+        // league, its open matches go to the opponents (NoShowDisqualifier, user 2026-10-15); 0 = off.
+        'auto_disqualify_noshows' => (int) env('ESPORTS_TOURNAMENT_AUTO_DISQUALIFY_NOSHOWS', 2),
         'drawn_replays' => 2,
         'unanswered_report_hours' => 2,
         'report_hours' => 2,
@@ -689,6 +721,19 @@ return [
         'reminders' => array_values(array_map(intval(...), array_filter(array_map('trim', explode(',', (string) env('ESPORTS_TOURNAMENT_REMINDERS', '30,5'))), is_numeric(...)))),
         'remind_every_minutes' => 10,
         'first_move_nudge_seconds' => 120,
+        // A combined tournament's sequence (App\Support\Tournaments\FormatOptions::$games): at most this many games per
+        // pairing before the deciders, the tournament's own game included.
+        'sequence_max_games' => 5,
+        // Night pause (user, 2026-10-10; App\Support\Tournaments\NightPause): from `until` to `resume` in the league's zone
+        // no new match starts and no league clock runs; a match under way may finish. A tournament may override all three.
+        // `warn_minutes`: the "pause starts soon" notice; `resume_reminder_minutes`: the DM before the restart.
+        'night_pause' => [
+            'enabled' => (bool) env('ESPORTS_NIGHT_PAUSE', true),
+            'until' => '00:00',
+            'resume' => '18:00',
+            'warn_minutes' => 60,
+            'resume_reminder_minutes' => 30,
+        ],
     ],
 
     /*
@@ -828,8 +873,9 @@ return [
 
         // League relays the mute list writer neither reads nor counts towards its quorum: measured
         // unreachable from production on 2026-09-26 (relay.damus.io answers 403, nos.lol does not
-        // connect). Comma-separated in ESPORTS_MUTE_LIST_UNREACHABLE; empty string for none.
-        'mute_list_unreachable' => array_values(array_filter(array_map('trim', explode(',', (string) env('ESPORTS_MUTE_LIST_UNREACHABLE', 'wss://nos.lol,wss://relay.damus.io'))))),
+        // connect). relay.damus.io left the league relays on 2026-11-20 (dead from prod and workstation), so
+        // it no longer needs skipping. Comma-separated in ESPORTS_MUTE_LIST_UNREACHABLE; empty string for none.
+        'mute_list_unreachable' => array_values(array_filter(array_map('trim', explode(',', (string) env('ESPORTS_MUTE_LIST_UNREACHABLE', 'wss://nos.lol'))))),
     ],
 
     /*
@@ -871,12 +917,82 @@ return [
     | (App\Support\FairPlay\FairPlay::lockedUntil()). /rules states these
     | numbers, read at render time.
     |
+    | Forfeits: a seat of a rated Hyperbitcoinization match its player left
+    | or let run out (`hyper_seats.takeover` = forfeit). `forfeits` of them
+    | within `forfeit_window_days` days bar the player from rated play in
+    | every game for `forfeit_lock_days` days from the last one. Only
+    | forfeits since Block 0 of the live season count.
+    |
+    | Checks: the thresholds of the admin checking view (/admin/checks,
+    | App\Support\FairPlay\Checks). They only decide which chip an admin
+    | sees; nothing is punished automatically, and no player ever sees them.
+    | Chosen loose for the first season (a test run): better one chip too
+    | many than a blind spot.
+    |
     */
 
     'fair_play' => [
         'false_reports' => (int) env('ESPORTS_FAIR_PLAY_FALSE_REPORTS', 2),
         'window_days' => (int) env('ESPORTS_FAIR_PLAY_WINDOW_DAYS', 30),
         'lock_days' => (int) env('ESPORTS_FAIR_PLAY_LOCK_DAYS', 7),
+        'forfeits' => (int) env('ESPORTS_FAIR_PLAY_FORFEITS', 2),
+        'forfeit_window_days' => (int) env('ESPORTS_FAIR_PLAY_FORFEIT_WINDOW_DAYS', 30),
+        'forfeit_lock_days' => (int) env('ESPORTS_FAIR_PLAY_FORFEIT_LOCK_DAYS', 7),
+
+        // Profile standard of rated play (App\Support\FairPlay\ProfileStandard, user decision 2026-11-21): known to
+        // the league `known_days` days since the first login, a well-formed NIP-05 in the profile (or the league's
+        // own name), a name and a picture. Verein members are exempt, and so is whoever played rated in the live
+        // season before `since` (a date in the league's zone; without a date the cut-off is now). On by default
+        // since 2026-11-21 (prod count that day: 2 of 48 ranked players below the standard).
+        'profile_standard' => [
+            'enabled' => (bool) env('ESPORTS_PROFILE_STANDARD', true),
+            'known_days' => (int) env('ESPORTS_PROFILE_STANDARD_KNOWN_DAYS', 7),
+            'since' => env('ESPORTS_PROFILE_STANDARD_SINCE', '2026-11-21'),
+        ],
+
+        // Impersonation hold (App\Support\FairPlay\Impersonation, plan "Profile standard and impersonation", P2): on
+        // login and on every applied profile change, an account whose name reads like (confusables folded, at least 3
+        // characters) or whose picture URL equals that of an account with precedence is held from new rated play until
+        // an admin decided on /admin/checks. On by default since 2026-11-21 (prod count that day: 0 accounts shared a
+        // name key or picture). Off, nothing is detected, written or read.
+        'impersonation' => [
+            'enabled' => (bool) env('ESPORTS_IMPERSONATION_HOLD', true),
+        ],
+
+        'checks' => [
+            // One opponent dominates: this share (percent) of a player's blocks won against one opponent. With the
+            // season pair limit of 3, an honest player passes 60 % only while he has mined 5 blocks or fewer.
+            'dominant_share' => 60,
+            // ... and only from this many blocks on: one block is always 100 % against one opponent.
+            'dominant_min_blocks' => 3,
+            // Pairings that reached the season pair limit: from the first on, the limit itself is the bound.
+            'pairs_at_limit' => 1,
+            // Wins refused for the pair limit (day or season) or the daily limit: once or twice happens to an
+            // eager player, three times is playing against the limits.
+            'limit_refusals' => 3,
+            // Short wins: a chess or board win that ended by resignation or timeout within this many plies above
+            // the minimum move count (three full moves) ...
+            'short_win_margin_plies' => 6,
+            // ... at least this many of them (one short game proves nothing) ...
+            'short_win_min' => 2,
+            // ... and this share (percent) of the player's chess and board blocks.
+            'short_win_share' => 50,
+            // Mutual wins: each of two players mined this many blocks from the other. One each is a normal rematch.
+            'mutual_min_each' => 2,
+            // Left rated Hyperbitcoinization matches in the season: shown from the first; the lock itself needs
+            // `forfeits` (2) within the window.
+            'forfeits' => 1,
+            // Thin trust: this share (percent) of the player's trust comes from one member. 100 = that member alone.
+            'thin_trust_share' => 100,
+            // New account: created at most this many days before its first block. A week covers "made for the season".
+            'new_account_days' => 7,
+            // Reports against the player that wait for an admin: every single one is worth a look.
+            'reports' => 1,
+            // The page lists at most this many players, the ones with the most chips first.
+            'rows' => 100,
+            // The season's newest candidates read in one pass; a season is expected to hold a few thousand.
+            'read_limit' => 20000,
+        ],
     ],
 
     /*
@@ -996,6 +1112,10 @@ return [
         'min_sats' => 1,
         'max_sats' => 10_000_000,
         'invoice_expiry_seconds' => 900,
+        // LNURL hosts whose payout invoices may carry a description hash other than sha256(metadata) (user decision
+        // 2026-10-26): Primal hashes "sats for <name>" while its metadata says "sats for <name>@primal.net". Amount,
+        // network and expiry are still checked; a mismatch is logged and kept in the payout's debug trace.
+        'description_hash_lenient_hosts' => array_values(array_filter(array_map('trim', explode(',', (string) env('ESPORTS_DESCRIPTION_HASH_LENIENT_HOSTS', 'primal.net'))))),
         'invoice_networks' => array_values(array_filter(array_map('trim', explode(',', (string) env('ESPORTS_INVOICE_NETWORKS', 'bc'))))),
         'lnurl_insecure_hosts' => array_values(array_filter(array_map('trim', explode(',', (string) env('ESPORTS_LNURL_INSECURE_HOSTS', ''))))),
         'lnurl_request_seconds' => 8,
@@ -1031,13 +1151,17 @@ return [
     | account's own NIP-65 list (primal, nostr.mom; damus and nos.lol too,
     | although damus answered 403 and nos.lol was unreachable from the prod
     | server on 2026-09-26) plus the relays the stream uses from prod.
+    | On 2026-11-20 relay.damus.io and nostr.oxtr.dev served no REQ from prod
+    | or the workstation and gave way to relay.ditto.pub and
+    | relay.nostr.wirednet.jp, both of which took the league's own kinds
+    | (2154, 32150) from a throwaway key.
     |
     */
 
     'relays' => array_values(array_filter(array_map('trim', explode(',', match (env('APP_ENV')) {
         'local' => (string) (env('ESPORTS_RELAYS') ?: 'ws://127.0.0.1:7777,ws://127.0.0.1:7780,ws://127.0.0.1:7782'),
         'testing' => (string) env('ESPORTS_RELAYS', ''),
-        default => (string) (env('ESPORTS_RELAYS') ?: 'wss://relay.primal.net,wss://nostr.mom,wss://relay.damus.io,wss://nos.lol,wss://relay.snort.social,wss://offchain.pub,wss://nostr.bitcoiner.social,wss://nostr.oxtr.dev'),
+        default => (string) (env('ESPORTS_RELAYS') ?: 'wss://relay.primal.net,wss://nostr.mom,wss://relay.ditto.pub,wss://nos.lol,wss://relay.snort.social,wss://offchain.pub,wss://nostr.bitcoiner.social,wss://relay.nostr.wirednet.jp'),
     })))),
 
     'relay_timeout_seconds' => 5,
@@ -1211,7 +1335,9 @@ return [
     | never sees any, so only the `alone_minutes` rule lets it post again.
     |
     | Rotation: no builder again within `builder_gap` posts, no fact (a
-    | tournament, a game, a feature tip) again within `repeat_hours`.
+    | tournament, a game, a feature tip) again within `repeat_hours`. A line
+    | whose exact text already went out is never posted again, whatever the
+    | window. A tip with every wording used simply stops.
     |
     */
 
@@ -1221,14 +1347,14 @@ return [
         'chat_relays' => array_values(array_filter(array_map('trim', explode(',', (string) env('ESPORTS_STREAM_BOT_CHAT_RELAYS', ''))))),
         'quiet_hours' => env('ESPORTS_STREAM_BOT_QUIET_HOURS'),
         'timezone' => 'Europe/Berlin',
-        'interval_minutes' => 20,
-        'jitter_minutes' => 5,
+        'interval_minutes' => 22,
+        'jitter_minutes' => 6,
         'alone_minutes' => 45,
-        'daily_cap' => 24,
-        // One kind-1 note on the bot profile across every type: four hours, about four notes on a waking day. 0 turns the shared brake off.
-        'profile_gap_minutes' => 240,
-        'builder_gap' => 4,
-        'repeat_hours' => 12,
+        'daily_cap' => 18,
+        // One kind-1 note on the bot profile across every type: three hours, about five notes on a waking day. 0 turns the shared brake off.
+        'profile_gap_minutes' => 180,
+        'builder_gap' => 5,
+        'repeat_hours' => 24,
         // A failed post (no relay accepted) is tried again after this long.
         'retry_minutes' => 5,
         // The stream counts as live while its last accepted `live` 30311 is this young (republished every 20 min) ...
@@ -1335,9 +1461,18 @@ return [
     | kind 9735) with the stream's `a` tag. The server never talks to a relay
     | for it and stores nothing but a viewer's own mutes (ChatMute).
     |
-    | `relays`: where the page reads and posts. Unset = the stream's relays
-    | (`twentyone.stream.relays`) plus the bot's `chat_relays`; set but empty
-    | = no chat (the tests force that, so no page ever reaches a real relay).
+    | `relays`: where the page reads and posts, the caster's ChatReactions
+    | reads, and what the kind 30311 announces as its `relays` tag
+    | (App\Support\StreamChat\StreamChat::compose()). Unset = the stream's
+    | relays (`twentyone.stream.relays`), then `public_relays`, then the bot's
+    | `chat_relays`; set but empty = no chat (the tests force that, so no page
+    | ever reaches a real relay).
+    |
+    | `public_relays` (comma-separated `ESPORTS_STREAM_CHAT_PUBLIC_RELAYS`):
+    | where clients that ignore the `relays` tag post anyway, zap.stream's
+    | defaults first. Measured 2026-10-12: a kind 1311 on nos.lol and damus
+    | only never showed on /live while the page read just the six stream
+    | relays. Empty locally and in testing unless set.
     |
     | Zap receipts shown (NIP-57: the receipt is signed by the recipient's
     | LNURL server; anyone can publish a 9735, so any other signer's receipt
@@ -1361,6 +1496,10 @@ return [
         'relays' => env('ESPORTS_STREAM_CHAT_RELAYS') === null
             ? null
             : array_values(array_filter(array_map('trim', explode(',', (string) env('ESPORTS_STREAM_CHAT_RELAYS'))))),
+        'public_relays' => array_values(array_filter(array_map('trim', explode(',', match (env('APP_ENV')) {
+            'local', 'testing' => (string) env('ESPORTS_STREAM_CHAT_PUBLIC_RELAYS', ''),
+            default => (string) (env('ESPORTS_STREAM_CHAT_PUBLIC_RELAYS') ?: 'wss://nos.lol,wss://relay.ditto.pub,wss://relay.primal.net,wss://relay.snort.social'),
+        })))),
         'zap_signers' => array_values(array_filter(array_map('trim', explode(',', (string) env(
             'ESPORTS_STREAM_ZAP_SIGNERS',
             '79f00d3f5a19ec806189fcab03c1be4ff81d18ee4f653c88fac41fe03570f432',
@@ -1404,7 +1543,8 @@ return [
     | testing, where the chat relays suffice). The default (user, 2026-10-05: „Mehr
     | Relays einsetzen und Relays dürfen soft failen!") adds the public relays
     | that answered from the prod server on 2026-09-26 (primal, nostr.mom,
-    | snort, offchain.pub, nostr.bitcoiner.social, nostr.oxtr.dev). A relay
+    | snort, offchain.pub, nostr.bitcoiner.social; relay.ditto.pub replaced
+    | nostr.oxtr.dev, dead from prod and workstation on 2026-11-20). A relay
     | that refuses (rate limit, a newer kind 41, a timeout) is logged and
     | never fails the run. The kind 41 still names only the chat relays.
     |
@@ -1420,7 +1560,7 @@ return [
         'creator' => env('ESPORTS_GAME_CHAT_CREATOR'),
         'publish_relays' => array_values(array_filter(array_map('trim', explode(',', match (env('APP_ENV')) {
             'local', 'testing' => (string) env('ESPORTS_GAME_CHANNEL_RELAYS', ''),
-            default => (string) (env('ESPORTS_GAME_CHANNEL_RELAYS') ?: 'wss://relay.primal.net,wss://nostr.mom,wss://relay.snort.social,wss://offchain.pub,wss://nostr.bitcoiner.social,wss://nostr.oxtr.dev'),
+            default => (string) (env('ESPORTS_GAME_CHANNEL_RELAYS') ?: 'wss://relay.primal.net,wss://nostr.mom,wss://relay.snort.social,wss://offchain.pub,wss://nostr.bitcoiner.social,wss://relay.ditto.pub'),
         })))),
         'max_length' => 280,
         'cooldown_ms' => 2000,
@@ -1660,9 +1800,17 @@ return [
     | it ends on the following Monday 00:00 either way. Not approved, no
     | week runs.
     |
+    | auto_approve (on by default since 2026-12-03, after week 49 ran in
+    | neither game because nobody approved it): the league plans and
+    | approves its weeks by itself. TMNF takes the next track of
+    | `esports.tmnf.tracks` in order, Blockfill a playable rule set drawn
+    | for the week (BlockfillRules::drawFor()). Admins may still change a
+    | week before it starts; it is approved again within the hour.
+    |
     */
 
     'league_weeks' => [
+        'auto_approve' => (bool) env('ESPORTS_LEAGUE_WEEKS_AUTO', true),
         'draft_weekday' => 4,
         'draft_time' => '12:00',
         'reminder_hours' => 24,
@@ -1798,6 +1946,208 @@ return [
         'live_speed' => 1,
         'reports_per_minute' => 600,
         'tournaments' => (bool) env('ESPORTS_PONG_TOURNAMENTS', false),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Tournament recap (plan "KI-Stimme der Liga", P3)
+    |--------------------------------------------------------------------------
+    |
+    | App\Support\Tournaments\TournamentRecap reads a finished tournament's
+    | upsets by Elo, its closest match and the champion's path.
+    |
+    | page: the recap section on the tournament page (TournamentDetail
+    | board, frame "Rückblick"). On by default; it shows facts only, no
+    | text of the league voice.
+    |
+    | notes: the recap note on the stream bot's profile
+    | (App\Support\StreamBot\TournamentRecapNotes), once per tournament,
+    | after its champion note; written by the league voice (channel `recap`)
+    | when that is on, else from its template. `days` and `per_run` as for
+    | the champion notes.
+    |
+    */
+
+    'recap' => [
+        'page' => (bool) env('ESPORTS_RECAP_PAGE', true),
+        'notes' => [
+            'enabled' => (bool) env('ESPORTS_STREAM_BOT_RECAP_NOTES', false),
+            'days' => 5,
+            'per_run' => 1,
+            'retry_minutes' => 10,
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | League voice (plan "KI-Stimme der Liga", P1)
+    |--------------------------------------------------------------------------
+    |
+    | App\Support\Voice\LeagueVoice writes a post from the facts of a moment
+    | with Claude (laravel/ai, provider `anthropic`, key ANTHROPIC_API_KEY in
+    | `.env` only). Whatever fails (switch off, cap reached, timeout, 429,
+    | 500, a text the deterministic guard rejects) returns null, and the
+    | caller posts its own template instead (StreamBotCopy and friends).
+    |
+    | channels: one entry per voice function. `enabled` is off by default
+    | (each goes live only after the user approved its tone, P7);
+    | `daily_cap` counts attempts per Berlin day; `max_chars` is the guard's
+    | length limit; `language` is the language of the post.
+    |
+    | monthly_budget_usd: soft budget across all channels. Once the month's
+    | estimate (VoiceUsage, `php artisan voice:usage`) reaches it, every
+    | channel falls back to its template until the month turns. The key's
+    | own limit at Anthropic stays the hard stop.
+    |
+    | prices_usd_per_mtok: per model, Haiku 5.5 below 100k prompt tokens and Sonnet 5.5
+    | (platform.claude.com/docs/en/about-claude/pricing, read 2026-10-11).
+    | The cache write price is not on the plan's list; 1.25x input is assumed.
+    |
+    | canon: how many canon entries one prompt carries (`min`..`max`), the
+    | ceiling of their estimated tokens (chars/4), and how many canon IDs a
+    | channel's last posts used that are left out of the next selection.
+    |
+    */
+
+    'voice' => [
+        // "anthropic" or "opencode" (App\Support\Voice\TextModel; `php artisan caster:text` switches at runtime). On
+        // "opencode" the workstation writes every text with the opencode CLI (`caster:text-gateway`, reverse-tunnelled to
+        // `opencode.url` on the server's loopback), all on `opencode.model`, with at least `opencode.timeout_seconds`.
+        'provider' => env('ESPORTS_VOICE_PROVIDER', 'anthropic'),
+        'opencode' => [
+            'url' => env('ESPORTS_VOICE_OPENCODE_URL', 'http://127.0.0.1:4097/v1'),
+            // The live chat reactions' own lane (TextModel::asChat()): its own port and workers on the workstation.
+            'chat_url' => env('ESPORTS_VOICE_OPENCODE_CHAT_URL', 'http://127.0.0.1:4099/v1'),
+            // As opencode names it ("provider/model"); `caster:text --model=` overrides it at runtime.
+            'model' => env('ESPORTS_VOICE_OPENCODE_MODEL', 'zai-coding-plan/glm-5.3-flash'),
+            'timeout_seconds' => (int) env('ESPORTS_VOICE_OPENCODE_TIMEOUT', 90),
+            // The workstation side (`caster:text-gateway`): the reverse tunnel's user@host and the Regie file, read on
+            // every request (rules for every text, changed without a deploy). A file beside it named after the model
+            // (OpencodeGateway::regieFileFor(), e.g. regie.zai-coding-plan-glm-5.3-flash.md) is sent after it and wins
+            // their conflicts: tuning that fits one model never reaches another (user 2026-10-15).
+            'gateway_ssh' => env('ESPORTS_VOICE_OPENCODE_SSH', ''),
+            'regie_file' => env('ESPORTS_VOICE_OPENCODE_REGIE', storage_path('app/opencode/regie.md')),
+        ],
+        'model' => env('ESPORTS_VOICE_MODEL', 'claude-haiku-5-5'),
+        'timeout_seconds' => (int) env('ESPORTS_VOICE_TIMEOUT', 15),
+        'max_output_tokens' => 400,
+        'timezone' => 'Europe/Berlin',
+        'monthly_budget_usd' => (float) env('ESPORTS_VOICE_MONTHLY_BUDGET_USD', 60),
+        // Per model (platform.claude.com/docs/en/about-claude/pricing, read 2026-10-13): the month's estimate prices every
+        // call at the configured model; Sonnet is 20x Haiku, so the old Haiku-only table undercounted prod about 20-fold.
+        'prices_usd_per_mtok' => [
+            'claude-haiku-5-5' => ['input' => 0.10, 'cache_read' => 0.01, 'cache_write' => 0.125, 'output' => 0.50],
+            'claude-sonnet-5-5' => ['input' => 2.0, 'cache_read' => 0.10, 'cache_write' => 2.50, 'output' => 10.0],
+            // The admins' account scan (App\Support\FairPlay\AccountScans) defaults to Opus 5.5 (claude-api skill, read 2026-11-21).
+            'claude-opus-5-5' => ['input' => 4.0, 'cache_read' => 0.20, 'cache_write' => 5.0, 'output' => 20.0],
+        ],
+        'canon' => [
+            'min' => 50,
+            'max' => 100,
+            'token_budget' => 12_000,
+            'avoid_recent' => 30,
+        ],
+        // Words that never go out (VoiceGuard). User 2026-10-14 allowed ordinary insults and profanity for
+        // the stream, including "fotze" and the community gag "Maul"; what stays: ableist slurs (protected
+        // traits), fact-claim words about real people ("scam", "betrüger"), fee words (players never pay)
+        // and "Gesicht"/"face" (pseudonymous league).
+        'blocklist' => [
+            'spast', 'behindert', 'missgeburt',
+            'scam', 'betrüger',
+            'gebühr', 'gebühren', 'startgeld', 'teilnahmegebühr', 'fee', 'fees', 'entry fee', 'gesicht', 'face',
+        ],
+        // Real people of the community and of the canon's clips (meme-research/characters.md): named only as
+        // the speaker of the canon entry the text quotes, never with a sentence of their own.
+        'persons' => [
+            'Markus Turm', 'Praxmatika', 'Praxmatiker', 'Praxman', 'Finn', 'Gambler', 'Sirius', 'Gigi', 'Chris Sidor',
+            'Coinjoin Chris', 'Tanja', 'Schnurz', 'Holger', 'HolgerHatGarKeineNode', 'Yachti', 'Bit Tornado',
+            'Fiat Tracker', 'Garfield', 'Leo Mattis', 'Niko Jilch', 'Jilch', 'Michael Saylor', 'Saylor', 'Julian Hosp',
+            'Hosp', 'Kinski', 'Schnabel', 'Beppo', 'Kenobi', 'Roman Reher', 'Jack Mallers', 'Mises',
+        ],
+        'channels' => [
+            // Languages per channel (user 2026-10-11, binding): the stream chat (kind 1311) German, the bot's Nostr profile
+            // notes (kind 1) English. A share post is the player's own note, in the player's language (BotVoice::sentence()).
+            // Three sentences (P2): short everyday sentences need one more than P1's two to say the same within the length.
+            'stream_chat' => ['enabled' => (bool) env('ESPORTS_VOICE_STREAM_CHAT', false), 'daily_cap' => 150, 'max_chars' => 180, 'max_sentences' => 3, 'language' => 'de'],
+            'gg' => ['enabled' => (bool) env('ESPORTS_VOICE_GG', false), 'daily_cap' => 20, 'max_chars' => 180, 'max_sentences' => 3, 'language' => 'de'],
+            'nostr_note' => ['enabled' => (bool) env('ESPORTS_VOICE_NOSTR_NOTE', false), 'daily_cap' => 40, 'max_chars' => 280, 'max_sentences' => 3, 'language' => 'en'],
+            'profile_note' => ['enabled' => (bool) env('ESPORTS_VOICE_PROFILE_NOTE', false), 'daily_cap' => 30, 'max_chars' => 280, 'max_sentences' => 3, 'language' => 'en'],
+            'share_post' => ['enabled' => (bool) env('ESPORTS_VOICE_SHARE_POST', false), 'daily_cap' => 60, 'max_chars' => 200, 'max_sentences' => 3, 'language' => 'en',
+                'instruction' => 'The player posts this about their own moment, in the first person ("I", "ich"). No mention of other people.'],
+            // Recap and weekly report go on the bot's profile (P3): English (user 2026-10-11, profile posts stay English)
+            // and short enough for the spam gate's 280 characters once the app adds the link line.
+            'recap' => ['enabled' => (bool) env('ESPORTS_VOICE_RECAP', false), 'daily_cap' => 10, 'max_chars' => 200, 'max_sentences' => 2, 'language' => 'en'],
+            'weekly' => ['enabled' => (bool) env('ESPORTS_VOICE_WEEKLY', false), 'daily_cap' => 4, 'max_chars' => 200, 'max_sentences' => 2, 'language' => 'en'],
+            // P4: one switch per pride picture on top of the channel's (App\Support\Cards\PrideVoice), each off by default.
+            'card' => ['enabled' => (bool) env('ESPORTS_VOICE_CARD', false), 'daily_cap' => 50, 'max_chars' => 120, 'max_sentences' => 2, 'language' => 'de',
+                'functions' => ['player' => (bool) env('ESPORTS_VOICE_CARD_PLAYER', false), 'wrapped' => (bool) env('ESPORTS_VOICE_CARD_WRAPPED', false), 'tape' => (bool) env('ESPORTS_VOICE_CARD_TAPE', false)]],
+            'meme' => ['enabled' => (bool) env('ESPORTS_VOICE_MEME', false), 'daily_cap' => 30, 'max_chars' => 200, 'max_sentences' => 2, 'language' => 'de'],
+            // The caster is the largest consumer: throttled hardest per call, capped per day.
+            'caster' => ['enabled' => (bool) env('ESPORTS_VOICE_CASTER', false), 'daily_cap' => 300, 'max_chars' => 160, 'max_sentences' => 2, 'language' => 'de'],
+            // P5: a bot opponent's line in the game chat (App\Support\Memes\BotBanter), written ahead into a pool, never while a page waits.
+            'bot_chat' => ['enabled' => (bool) env('ESPORTS_VOICE_BOT_CHAT', false), 'daily_cap' => 60, 'max_chars' => 120, 'max_sentences' => 2, 'language' => 'de'],
+        ],
+        // The posts that may speak with the voice (App\Support\Voice\BotVoice, plan "KI-Stimme der Liga", P2), each with
+        // its own switch, all off until the user approved its tone (P7). Off, a post keeps its template; on, it also
+        // needs its channel above switched on. The voice only replaces the wording of a post that goes out anyway.
+        'functions' => [
+            'chat_rotation' => (bool) env('ESPORTS_VOICE_FN_CHAT_ROTATION', false),
+            'chat_gg' => (bool) env('ESPORTS_VOICE_FN_CHAT_GG', false),
+            'note_tournament' => (bool) env('ESPORTS_VOICE_FN_NOTE_TOURNAMENT', false),
+            'note_free_places' => (bool) env('ESPORTS_VOICE_FN_NOTE_FREE_PLACES', false),
+            'note_champion' => (bool) env('ESPORTS_VOICE_FN_NOTE_CHAMPION', false),
+            'note_pride' => (bool) env('ESPORTS_VOICE_FN_NOTE_PRIDE', false),
+            'note_weekly' => (bool) env('ESPORTS_VOICE_FN_NOTE_WEEKLY', false),
+            'share_post' => (bool) env('ESPORTS_VOICE_FN_SHARE_POST', false),
+        ],
+        // The second look at a voice text (App\Support\Voice\VoiceFactCheck): Haiku lists claims the facts do not support
+        // ("Blockfill Week 42 is done" for a running week); one claim rejects the text. Its tokens count as channel `fact_check`.
+        'fact_check' => [
+            'enabled' => (bool) env('ESPORTS_VOICE_FACT_CHECK', true),
+            // 600 cut the answer about an eight-sentence caster script off (2 of 9 real checks unreadable, 2026-10-11).
+            'max_tokens' => 1200,
+        ],
+        // Everyday language (user 2026-10-11: "Ein Mensch redet im Alltag nicht in Schachtelsätzen"): words per sentence
+        // and commas per sentence (a list of short items is exempt), checked by VoiceHygiene; a text that breaks them
+        // is written once more, then the template goes out.
+        'style' => [
+            'max_words' => 14,
+            'max_commas' => 1,
+        ],
+        // The spam gate (App\Support\Voice\SpamGate, user 2026-10-11: "damit alles nicht zu bloaty und chatty wird
+        // und zu muting führt"). It can only hold a post back, never add one: the stream bot's own cadence
+        // (`stream_bot.interval_minutes`, `daily_cap`, `profile_gap_minutes`, `quiet_hours`, `repeat_hours`) stays
+        // the upper bound. Its own switch, independent of the voice channels; off, it lets everything through.
+        'spam' => [
+            'enabled' => (bool) env('ESPORTS_VOICE_SPAM_GATE', true),
+            'max_chars' => ['chat' => 180, 'profile' => 280],
+            'max_sentences' => 3,
+            // A person is mentioned at most once per `mention_hours` on the profile and once per stream session in
+            // the chat; a champion or tournament-win moment may add one more.
+            'mention_hours' => 24,
+            'mention_extra_moments' => ['champion', 'tournament_final'],
+            // Chat: after `silent_posts` bot posts without a human message in between, the interval doubles
+            // (`backoff_factor`), until a human writes again.
+            'silent_posts' => 3,
+            'backoff_factor' => 2,
+            // Repetition: compared with the channel's last `recent_posts` posts.
+            'recent_posts' => 10,
+            'near_copy_percent' => 80,
+            'opening_words' => 4,
+            'form_streak' => 3,
+            // Links: the same URL once per `link_hours`, the same kind of target (first path segment) `link_kind_per_day` times.
+            'link_hours' => 24,
+            'link_kind_per_day' => 2,
+        ],
+        // P5, meme moments (App\Support\Memes\MemeMoments) read from a finished match: `upset_elo`, the Elo the winner
+        // was below the loser before the match at least; `comeback_points`, the points a Proof of Pong winner was behind
+        // at least on the way (only when the match log adds up to its final score). `banter_pool`: lines kept per bot
+        // archetype and occasion.
+        'memes' => [
+            'upset_elo' => 150,
+            'comeback_points' => 6,
+            'banter_pool' => 8,
+        ],
     ],
 
 ];

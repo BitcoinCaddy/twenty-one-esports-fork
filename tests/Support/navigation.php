@@ -11,6 +11,8 @@ use App\Models\Lineup;
 use App\Models\Rating;
 use App\Models\SeriesMatch;
 use App\Models\User;
+use App\Support\Chess\ChessModes;
+use App\Support\Nostr\NostrKeys;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
@@ -47,8 +49,12 @@ const NAV_PAGES = [
     'login' => ['roles' => ['guest'], 'max' => 1],
     'play' => ['roles' => NAV_ROLES, 'max' => 1],
     'chess.lobby' => ['roles' => NAV_ROLES, 'max' => 1],
-    'chess.challenge' => ['roles' => NAV_LOGGED_IN, 'max' => 1],
+    // "Challenge a player" picks the game first (DerCaddy, 2026-11-13); daily chess is one click below it, or in the chess menu.
+    'challenge' => ['roles' => NAV_LOGGED_IN, 'max' => 1],
+    'chess.challenge' => ['roles' => NAV_LOGGED_IN, 'max' => 2],
     'me.correspondence' => ['roles' => NAV_LOGGED_IN, 'max' => 1],
+    // "Your chats", in the account menu below the matches (DerCaddy, 2026-10-18).
+    'me.chats' => ['roles' => NAV_LOGGED_IN, 'max' => 1],
     'dashboard' => ['roles' => NAV_LOGGED_IN, 'max' => 1],
     'games.index' => ['roles' => NAV_ROLES, 'max' => 1],
     'live' => ['roles' => NAV_ROLES, 'max' => 1],
@@ -60,6 +66,8 @@ const NAV_PAGES = [
     'ladder.strongest' => ['roles' => NAV_ROLES, 'max' => 1],
     'players.show' => ['roles' => NAV_ROLES, 'max' => 2],
     'mining' => ['roles' => NAV_ROLES, 'max' => 1],
+    // The season chain moved here from /mining (plan "Season 1 matchmaking wizard", P4): one click from the wizard's "The chain" link.
+    'mining.chain' => ['roles' => NAV_ROLES, 'max' => 2],
     'matches.index' => ['roles' => NAV_ROLES, 'max' => 1],
     'matches.show' => ['roles' => NAV_ROLES, 'max' => 2],
     'matches.room' => ['roles' => ['captain'], 'max' => 3],
@@ -72,6 +80,8 @@ const NAV_PAGES = [
     // "Invite a friend": the account menu's link, on phones in the More sheet (ShellNavigation::account()).
     'invites.create' => ['roles' => NAV_LOGGED_IN, 'max' => 1],
     'tournaments.index' => ['roles' => NAV_ROLES, 'max' => 1],
+    // P6 of plan "Refactor und Design-Revamp": finished and called-off tournaments, the "Archiv" button of the list.
+    'tournaments.archive' => ['roles' => NAV_ROLES, 'max' => 2],
     'tournaments.show' => ['roles' => NAV_ROLES, 'max' => 2],
     'tournaments.draw' => ['roles' => NAV_ROLES, 'max' => 3],
     'tournaments.tv' => ['roles' => NAV_ROLES, 'max' => 3],
@@ -88,6 +98,9 @@ const NAV_PAGES = [
     'admin.disputes.show' => ['roles' => ['admin'], 'max' => 2],
     'admin.payouts' => ['roles' => ['admin'], 'max' => 2],
     'admin.season' => ['roles' => ['admin'], 'max' => 2],
+    // The Block 0 stage, for board members only (a plain admin gets 403): linked from the release box of the admin
+    // season page while Block 0 can be released, so the crawl's admin sits on the board (navWorld()).
+    'admin.season.stage' => ['roles' => ['admin'], 'max' => 3],
     'admin.events' => ['roles' => ['admin'], 'max' => 2],
     'admin.settings' => ['roles' => ['admin'], 'max' => 2],
     // The next Blockfill and TMNF week and its approval: a page of the admin strip, like the other admin pages.
@@ -95,12 +108,15 @@ const NAV_PAGES = [
     'admin.moderation' => ['roles' => ['admin'], 'max' => 2],
     'admin.trust' => ['roles' => ['admin'], 'max' => 2],
     'admin.fair-play' => ['roles' => ['admin'], 'max' => 2],
+    'admin.checks' => ['roles' => ['admin'], 'max' => 2],
     'admin.nip05' => ['roles' => ['admin'], 'max' => 2],
     'admin.admins' => ['roles' => ['admin'], 'max' => 2],
     'admin.organizers' => ['roles' => ['admin'], 'max' => 2],
     'admin.overlays' => ['roles' => ['admin'], 'max' => 2],
     'gaming.edit' => ['roles' => NAV_LOGGED_IN, 'max' => 1],
     'settings.account' => ['roles' => NAV_LOGGED_IN, 'max' => 2],
+    // Name, picture and Lightning address: the account menu's first entry, the welcome banner's button and a tab of every settings page.
+    'settings.profile' => ['roles' => NAV_LOGGED_IN, 'max' => 1],
     'settings.notifications' => ['roles' => NAV_LOGGED_IN, 'max' => 1],
     'settings.chess' => ['roles' => NAV_LOGGED_IN, 'max' => 1],
     'settings.opponents' => ['roles' => NAV_LOGGED_IN, 'max' => 2],
@@ -120,6 +136,7 @@ const NAV_PAGES = [
  * @var array<string, string>
  */
 const NAV_NOT_PAGES = [
+    'mining.invite' => 'the Nostr opponent invite landing: reached from a shared note, per inviter, noindex',
     'tournaments.bracket-data' => 'JSON for the 3D bracket view on the tournament page, not a page',
     'invites.link' => 'entry point: the invite link a player shares outside the app',
     'challenges.casual' => 'entry point: "Schedule a 1v1" from the casual 1v1 module and a player page, always with ?to=',
@@ -135,6 +152,8 @@ const NAV_NOT_PAGES = [
     'stream.status' => 'JSON: the live stream status the pages poll',
     'stream.cover' => 'image: the live stream cover the 30311 event points at',
     'stream.pride-image' => 'image: a pride note slide the league\'s Nostr note points at',
+    'admin.checks.player' => 'detail: the check page of an account, linked from the checks overview only once an account is flagged; the route sweep opens it with a real account',
+    'admin.checks.hold' => 'detail: the check page of a held name, linked from the checks overview only while a hold exists; the route sweep opens it with a real hold',
     'admin.disputes.evidence' => 'file: a dispute screenshot, linked from the dispute page',
     'nostr.nip05' => 'JSON for Nostr clients',
     'lnurl.pay' => 'JSON for Lightning wallets: the pool address (LUD-06/16)',
@@ -155,6 +174,10 @@ const NAV_NOT_PAGES = [
     'cards.page' => 'image',
     'cards.wrapped' => 'image',
     'cards.blockfill' => 'image: the share card of a Blockfill run',
+    'cards.meme' => 'image: the meme card of a live Proof of Pong win',
+    'cards.player' => 'image: the player card (plan "KI-Stimme der Liga", P4)',
+    'cards.tape' => 'image: the tale of the tape before a final (P4)',
+    'season.wrapped' => 'entry point: a player\'s Season Wrapped story, linked from their player page only when they played the season',
 ];
 
 /**
@@ -239,7 +262,8 @@ function navWorld(): array
     SeriesMatch::factory()->accepted()->create(['challenger_lineup_id' => $captainLineup->id, 'challenged_lineup_id' => $rivalLineup->id]);
     SeriesMatch::factory()->accepted()->create(['status' => SeriesStatus::Disputed]);
 
-    config(['esports.league.nsec' => (new TestSigner)->secret]);
+    // The admin is a board member and both keys are set, so Block 0 can be released: the admin season page links the stage.
+    config(['esports.league.nsec' => (new TestSigner)->secret, 'esports.trust.nsec' => (new TestSigner)->secret, 'esports.board' => [NostrKeys::hexToNpub($admin->pubkey)]]);
     openTournament(['created_by_id' => $organizer->id], rocketLeague: true);
     // Drawn from a block, as a real running tournament is: its page links the draw.
     runningChess(TournamentFormat::SingleElimination, 4)->forceFill(['created_by_id' => $organizer->id, 'draw_height' => 915000, 'draw_hash' => str_repeat('ab', 32)])->save();
@@ -251,6 +275,10 @@ function navWorld(): array
     foreach ([$player, $captain, $organizer, $admin, ...User::factory()->count(2)->create()->all()] as $index => $user) {
         Rating::query()->create(['pool' => Rating::CASUAL, 'season' => '', 'game' => 'chess', 'mode' => 'blitz', 'subject' => 'user:'.$user->id,
             'user_id' => $user->id, 'rating' => 1000 + 20 * $index, 'results' => 3, 'wins' => 2, 'draws' => 0, 'losses' => 1]);
+        // The ladder the chrome links (the game hub's "Ladder", ChessModes::DEFAULT): since home lost its ladder tiles
+        // (revamp P3, Main.dc.html) a guest reaches a player through it, so it has players too.
+        Rating::query()->create(['pool' => Rating::CASUAL, 'season' => '', 'game' => 'chess', 'mode' => ChessModes::DEFAULT, 'subject' => 'user:'.$user->id,
+            'user_id' => $user->id, 'rating' => 1010 + 20 * $index, 'results' => 3, 'wins' => 2, 'draws' => 0, 'losses' => 1]);
     }
 
     ClanInvite::query()->create([

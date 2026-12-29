@@ -4,6 +4,9 @@ use App\Jobs\VerifyNip05;
 use App\Models\ChessGame;
 use App\Models\Clan;
 use App\Models\ClanMember;
+use App\Models\Tournament;
+use App\Models\TournamentParticipant;
+use App\Models\TournamentSignup;
 use App\Models\User;
 use App\Support\Nostr\Blockpile;
 use App\Support\Nostr\ProfileCache;
@@ -139,6 +142,39 @@ test('the same profile version fills in a Lightning address the stored copy lack
     expect($player->refresh()->lud16)->toBe('theben@getalby.com')
         ->and($player->lud16_changed_at)->toBeNull();
 });
+
+test('the same profile version repeats a NIP-05 check that has stood its interval', function (bool $passed) {
+    Queue::fake([VerifyNip05::class]);
+    $this->freezeSecond();
+    $at = now()->subDays(3);
+    // Cached three days ago, checked 25 hours ago, and the player published nothing since (issue #1).
+    [$player, $signer] = knownPlayer([
+        'nip05' => 'max@mempool.example', 'profile_event_at' => $at,
+        'nip05_checked_at' => now()->subHours(25), 'nip05_verified_at' => $passed ? now()->subHours(25) : null,
+    ]);
+
+    handIn([kindZero($signer, ['nip05' => 'Max@Mempool.example'], createdAt: $at->getTimestamp())])->assertOk()->assertExactJson(['updated' => []]);
+
+    Queue::assertPushed(VerifyNip05::class, fn (VerifyNip05 $job) => $job->user->is($player));
+    // The outcome stands until the check speaks: the player page does not flicker to "unchecked" meanwhile.
+    expect($player->refresh())->nip05_checked_at->toEqual(now()->subHours(25))->profile_checked_at->toEqual(now());
+})->with([
+    'after a failed check' => [false],
+    'after a passed check' => [true],
+]);
+
+test('within the interval, the same profile version leaves the NIP-05 check alone', function (?string $nip05, ?int $checkedHoursAgo) {
+    Queue::fake([VerifyNip05::class]);
+    $at = now()->subDays(3)->startOfSecond();
+    [$player, $signer] = knownPlayer(['profile_event_at' => $at, 'nip05' => $nip05, 'nip05_checked_at' => $checkedHoursAgo === null ? null : now()->subHours($checkedHoursAgo)]);
+
+    handIn([kindZero($signer, ['name' => 'max'], createdAt: $at->getTimestamp())])->assertOk();
+
+    Queue::assertNotPushed(VerifyNip05::class);
+})->with([
+    'checked 23 hours ago' => ['max@mempool.example', 23],
+    'no address' => [null, null],
+]);
 
 test('of two versions in one batch the newer wins, whatever their order', function () {
     [$player, $signer] = knownPlayer();
@@ -371,4 +407,29 @@ test('only players whose profile was not confirmed within the TTL are asked for 
     expect($marked($fresh))->toBeFalse()
         ->and($marked($stale))->toBeTrue()
         ->and($marked($never))->toBeTrue();
+});
+
+test('a cached profile renames the solo tournament entries that still carry the npub or the old name, not a lineup or another name (user, 2026-10-25)', function () {
+    Queue::fake();
+    [$player, $signer] = knownPlayer();
+    $placeholder = $player->displayName();
+    $tournament = Tournament::factory()->create();
+    $signup = TournamentSignup::query()->create(['tournament_id' => $tournament->id, 'user_id' => $player->id, 'name' => $placeholder, 'members' => [$player->id]]);
+    $seed = TournamentParticipant::query()->create(['tournament_id' => $tournament->id, 'user_id' => $player->id, 'name' => $placeholder, 'members' => [$player->id], 'tournament_signup_id' => $signup->id]);
+    $other = TournamentParticipant::query()->create(['tournament_id' => $tournament->id, 'user_id' => $player->id, 'name' => 'Team Mempool', 'members' => [$player->id]]);
+
+    handIn([kindZero($signer, ['name' => 'Naz'], now()->subHour()->getTimestamp())])->assertOk();
+
+    expect($signup->refresh()->name)->toBe('Naz')
+        ->and($seed->refresh()->name)->toBe('Naz')
+        ->and($other->refresh()->name)->toBe('Team Mempool');
+
+    // A newer profile renames again; an entry stored before the fix heals when the same version comes in once more.
+    handIn([kindZero($signer, ['name' => 'Naz21'], now()->getTimestamp())])->assertOk();
+    $seed->forceFill(['name' => $placeholder])->save();
+    handIn([kindZero($signer, ['name' => 'Naz21'], now()->getTimestamp())])->assertOk();
+
+    expect($signup->refresh()->name)->toBe('Naz21')
+        ->and($seed->refresh()->name)->toBe('Naz21')
+        ->and($other->refresh()->name)->toBe('Team Mempool');
 });

@@ -3,7 +3,10 @@
 namespace App\Support\Nostr;
 
 use App\Jobs\VerifyNip05;
+use App\Models\TournamentParticipant;
+use App\Models\TournamentSignup;
 use App\Models\User;
+use App\Support\FairPlay\Impersonation;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -59,13 +62,22 @@ final class ProfileCache
      */
     public static function acceptBatch(array $inputs): Collection
     {
+        return self::acceptEvents(array_values(array_filter(array_map(SignedEvent::fromInput(...), array_slice(array_values($inputs), 0, self::MAX_BATCH)))));
+    }
+
+    /**
+     * Profiles the server read from the relays itself (the payouts page's refresh), checked like a browser's.
+     *
+     * @param  list<SignedEvent>  $events
+     * @return Collection<int, User>
+     */
+    public static function acceptEvents(array $events): Collection
+    {
         // Newest well-formed kind 0 per pubkey, before any database or Schnorr work.
         $newest = [];
 
-        foreach (array_slice(array_values($inputs), 0, self::MAX_BATCH) as $input) {
-            $event = SignedEvent::fromInput($input);
-
-            if ($event === null || $event->kind !== 0) {
+        foreach (array_slice($events, 0, self::MAX_BATCH) as $event) {
+            if ($event->kind !== 0) {
                 continue;
             }
 
@@ -125,9 +137,17 @@ final class ProfileCache
             $lud16 = $user->lud16 === null ? self::lud16($metadata['lud16'] ?? null) : null;
             $user->forceFill(['profile_checked_at' => now(), ...($lud16 !== null ? ['lud16' => $lud16] : [])])->save();
 
+            // A NIP-05 check is repeated here too once it has stood its interval (issue #1): before, only a NEWER profile
+            // did, so a check that failed on a briefly unreachable domain, or passed before the domain gave the name to
+            // another key, stood until the player republished the profile.
+            self::verifyNip05WhenDue($user);
+            self::renameEntries($user, $user->displayName());
+
             return $lud16 !== null;
         }
 
+        $previousName = $user->displayName();
+        $previousProfile = [$user->name, $user->picture];
         $nip05 = self::nip05($metadata['nip05'] ?? null);
         $nip05Changed = $nip05 !== $user->nip05;
         $lud16 = self::lud16($metadata['lud16'] ?? null);
@@ -149,17 +169,61 @@ final class ProfileCache
             'profile_checked_at' => now(),
         ])->save();
 
-        if ($nip05 !== null && ($nip05Changed || Nip05Verifier::isDue($user))) {
-            VerifyNip05::dispatch($user);
+        // A changed address has no check time any more, so it is due at once.
+        self::verifyNip05WhenDue($user);
+        self::renameEntries($user, $previousName);
+
+        // A new name or picture is compared with the other accounts (impersonation hold; nothing runs while it is off).
+        // A failing check never aborts the profile refresh (or a batch of them): it is reported, the next change checks again.
+        if ($user->wasChanged(['name', 'picture'])) {
+            // First since when it carries them (a rename counts from now), then the check that reads it.
+            rescue(fn () => Impersonation::noteProfile($user, ...$previousProfile, firstProfile: $cachedAt === null));
+            rescue(fn () => Impersonation::check($user));
         }
 
         return true;
     }
 
     /**
+     * A solo tournament entry keeps the name the player had at sign-up, and the draw copies it to the participant:
+     * an npub until the profile was cached (user, 2026-10-25: three seeds of tournament 43 stayed "npub1…" although
+     * their profiles load). Every entry that still carries the shortened npub or the previous name takes the
+     * current one, at each hand-in, so rows stored before this fix heal too.
+     */
+    private static function renameEntries(User $user, string $previousName): void
+    {
+        $current = $user->displayName();
+        $stale = array_values(array_unique(array_diff([Str::limit((string) $user->npub, 12, '…'), $previousName], [$current])));
+
+        if ($stale === [] || ! filled($user->name)) {
+            return;
+        }
+
+        TournamentSignup::query()->where('user_id', $user->id)->whereNull('lineup_id')->whereIn('name', $stale)->update(['name' => mb_substr($current, 0, 80)]);
+        TournamentParticipant::query()->where('user_id', $user->id)->whereNull('lineup_id')->whereIn('name', $stale)->update(['name' => mb_substr($current, 0, 80)]);
+    }
+
+    /**
+     * Queues the NIP-05 check when the player has an address and the last
+     * check is older than `esports.profiles.nip05_recheck_hours` (or there
+     * was none). In memory only; the job is unique per player, so a page
+     * that hands the profile in twice queues it once.
+     */
+    private static function verifyNip05WhenDue(User $user): void
+    {
+        if ($user->nip05 !== null && Nip05Verifier::isDue($user)) {
+            VerifyNip05::dispatch($user);
+        }
+    }
+
+    /**
+     * The shown name of a kind-0 content: `display_name`, else `name`, one
+     * line, cut to 100 characters. Public for the listed profiles
+     * (App\Support\FairPlay\ListedProfiles), which store names the same way.
+     *
      * @param  array<mixed>  $metadata
      */
-    private static function name(array $metadata): ?string
+    public static function name(array $metadata): ?string
     {
         foreach (['display_name', 'name'] as $field) {
             // One line: no line or paragraph separators, no format characters but the joiners emoji need.
@@ -193,7 +257,7 @@ final class ProfileCache
      * Only https, only well-formed: a picture or banner is loaded straight
      * from its host by every visitor, and a website is a link.
      */
-    private static function httpsUrl(mixed $url): ?string
+    public static function httpsUrl(mixed $url): ?string
     {
         if (! is_string($url)) {
             return null;

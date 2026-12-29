@@ -6,18 +6,18 @@
 @php
     use App\Support\Rating\Ratings;
 
-    $dailyPool = Ratings::headline(null, 'chess', 'correspondence')['pool'];
     $dailyGames = $this->dailyGames;
     $challenges = $this->dailyChallenges;
     $nowMs = (int) now()->getTimestampMs();
     $tag = 'shrink-0 rounded-xs px-1.5 py-0.5 text-[11px] leading-4 font-bold';
 @endphp
 
-<section id="your-games" aria-labelledby="games-h" class="flex flex-col gap-3 rounded-lg bg-card px-4 py-4 lg:col-span-4 lg:px-5 xl:max-2xl:col-span-5" data-test="lobby-daily">
-    <span class="flex items-baseline justify-between gap-3">
-        <h2 id="games-h" class="m-0 text-[15px] font-bold">{{ __('Your games') }}</h2>
-        @auth<a href="{{ route('me.correspondence') }}" class="inline-flex min-h-11 items-center text-xs text-ink lg:min-h-6" data-test="lobby-daily-all">{{ __('All :count', ['count' => $dailyGames->count()]) }}</a>@endauth
-    </span>
+<section id="your-games" aria-labelledby="games-h" class="flex flex-col gap-3" data-test="lobby-daily">
+    <div class="gp-head">
+        <h2 id="games-h" class="gp-h">{{ __('Your running games') }}</h2>
+        @auth<a href="{{ route('me.correspondence') }}" class="rv-lk inline-flex min-h-11 items-center lg:min-h-6" data-test="lobby-daily-all">{{ __('All :count', ['count' => $dailyGames->count()]) }}</a>@endauth
+    </div>
+    <div class="gp-panel flex flex-col gap-3 px-4 py-2">
 
     @guest
         <p class="m-0 text-[13px] leading-normal text-ink-2">{{ __('Log in to see your games.') }}</p>
@@ -46,7 +46,7 @@
                         <x-avatar :user="$challenge->challenger" :size="28" class="rounded-sm" />
                         <span class="flex min-w-0 grow flex-col gap-0.5">
                             <b class="truncate text-[13px]">{{ $challenge->challenger->displayName() }}</b>
-                            <span class="text-xs text-ink-2">{{ __('Daily chess · Casual · you play :color', ['color' => match ($challenge->color) { 'white' => __('Black'), 'black' => __('White'), default => __('a random colour') }]) }}</span>
+                            <span class="text-xs text-ink-2">{{ __('Daily chess · :type · you play :color', ['type' => $challenge->typeLabel(), 'color' => match ($challenge->color) { 'white' => __('Black'), 'black' => __('White'), default => __('a random colour') }]) }}</span>
                         </span>
                         <span class="{{ $tag }} bg-btc-press text-btc-hi">{{ __('challenges you') }}</span>
                     </span>
@@ -67,7 +67,7 @@
                     <a href="{{ route('games.show', $daily) }}" class="flex min-h-14 items-center gap-3 border-b border-hairline py-2 text-ink hover:text-ink" data-test="lobby-daily-game" data-mine="{{ $mine ? 'true' : 'false' }}">
                         <x-avatar :user="$opp" :size="28" class="rounded-sm" />
                         <span class="flex min-w-0 grow flex-col gap-0.5">
-                            <span class="flex min-w-0 items-baseline gap-2 text-[13px]"><b class="truncate">{{ $opp?->displayName() }}</b><span class="shrink-0 text-xs text-ink-2" data-test="daily-opponent-elo">{{ Ratings::forUser($opp?->id, 'chess', 'correspondence', $dailyPool)['rating'] }}</span></span>
+                            <span class="flex min-w-0 items-baseline gap-2 text-[13px]"><b class="truncate">{{ $opp?->displayName() }}</b><span class="shrink-0 text-xs text-ink-2" data-test="daily-opponent-elo">{{ Ratings::headline($opp?->id, 'chess', 'correspondence')['rating'] }}</span></span>
                             <span class="text-xs text-ink-2">{{ $mine ? __(':h h :m min left', ['h' => intdiv($left, 60), 'm' => str_pad((string) ($left % 60), 2, '0', STR_PAD_LEFT)]) : __('move :n', ['n' => intdiv($daily->ply, 2) + 1]) }}</span>
                         </span>
                         @if ($mine)
@@ -81,7 +81,8 @@
         </ul>
 
         @if (! $active && $challenges->isEmpty() && $dailyGames->isEmpty())
-            <p class="m-0 text-[13px] leading-normal text-ink-2" data-test="lobby-daily-empty">{{ __('No game running. Start one with a tile above.') }}</p>
+            <p class="m-0 text-[13px] leading-normal text-ink-2" data-test="lobby-daily-empty">{{ __('No game running. Start one above.') }}</p>
         @endif
     @endguest
+    </div>
 </section>

@@ -55,7 +55,12 @@ use App\Games\TrackmaniaNationsForever;
  * the tournament TV shows them (RUNNING_PARTS in the TV look, tv1..tv4: bracket,
  * up now, standings, pot; a part without data is left out, the rest share the hold).
  * Several running tournaments take turns, never the same twice in a row, and nothing else
- * shows until the last one ends: no match, no teaser, no loop.
+ * shows until the last one ends: no match, no teaser, no loop. That is the exclusive mode
+ * (`runningExclusive`, TWENTYONE_STREAM_RUNNING_TOURNAMENT_EXCLUSIVE); off (user 2026-10-15:
+ * "Die normalen Slides im Live Stream dürfen wieder durchgelooped werden, zusammen mit den Live
+ * Turnieren"), a running tournament's round and a normal round take turns: a tournament that
+ * just started still takes the stream at once, then every other round is the normal rotation,
+ * without the running tournaments' own slides.
  *
  * A tournament just decided takes the stream for its champion (user,
  * 2026-10-03): the first poll that reports a finished tournament with its
@@ -92,6 +97,15 @@ use App\Games\TrackmaniaNationsForever;
  * PongScene), right after the Hyperbitcoinization slot: one result a round for `pongSeconds` (20), the recent results
  * taking turns from round to round (no live gameplay on the stream: the encoder takes no live frame rate). None
  * while no match was won within the day or the switch is off.
+ *
+ * The radio programme (plan "TWENTY ONE Radio", P19; ProgrammeSlides) has three slides, PROGRAMME: the programme of
+ * the next hours (r1), the next show in the spotlight (r2), the talk show's duel card (r3), as the caller reports
+ * which of them have something to show (ProgrammeSlides::entries()). Every `programmeEvery`-th round that is not the
+ * loop and no running tournament's or champion moment's takes one of them, after the Blockfill slot, in turn: about
+ * one slot in seven of a round without games. A show (no bulletin) that starts within two minutes gets its
+ * spotlight (the duel card for the talk show) as the very next slot, once per show, like a new Blockfill #1: never
+ * cutting a slot short, never while a tournament runs or a champion moment waits. A programme slide whose slide has
+ * nothing to show any more ends at once.
  */
 final class RotationPlanner
 {
@@ -125,6 +139,12 @@ final class RotationPlanner
 
     /** The scene of PONG. */
     public const PONG_SCENE = PongScene::SCENE;
+
+    /** A radio programme slide (r1..r3, ProgrammeSlides). */
+    public const PROGRAMME = 'programme';
+
+    /** A season slide (SeasonSlides): the countdown or the launch as the lead, one game that mines (`gameId`: its place in GameRegistry::listed()). */
+    public const SEASON = 'season';
 
     /** Without a live board game, the board teaser comes every this many rounds. */
     public const BOARD_IDLE_EVERY = 3;
@@ -191,10 +211,14 @@ final class RotationPlanner
         'm1' => 'stream.rotation.m1-mempool',
         'h1' => 'stream.rotation.h1-hyper',
         'p1' => 'stream.rotation.p1-pong',
+        // The radio programme (plan "TWENTY ONE Radio", P19): the next hours, the spotlight, the talk show's duel.
+        ...ProgrammeSlides::VIEWS,
         'f1' => 'stream.rotation.f1-blockfill',
         'f2' => 'stream.rotation.f2-board', 'f3' => 'stream.rotation.f3-fresh', 'f4' => 'stream.rotation.f4-moment', 'f5' => 'stream.rotation.f5-play',
         'g1' => 'stream.rotation.g1-tmnf',
         'g2' => 'stream.rotation.g2-tmnf-race', 'g3' => 'stream.rotation.g3-tmnf-join', 'g4' => 'stream.rotation.g4-tmnf-leader',
+        // The season (SeasonSlides): the countdown to Block 0, the launch after it, one game that mines.
+        's1' => 'stream.rotation.s1-countdown', 's2' => 'stream.rotation.s2-launch', 's3' => 'stream.rotation.s3-game',
     ];
 
     /**
@@ -268,6 +292,9 @@ final class RotationPlanner
     /** Running-tournament rounds so far. */
     private int $runningRounds = 0;
 
+    /** @var array<int, true> the running tournaments that have had a round (in mixed mode only a new one cuts in) */
+    private array $runningShown = [];
+
     /** Rounds that carried a look (every round with games, every tournament round without). */
     private int $lookRounds = 0;
 
@@ -315,6 +342,33 @@ final class RotationPlanner
     /** Rounds that took a Proof of Pong result (the results take turns by it). */
     private int $pongTurn = 0;
 
+    /** @var array{scenes: list<string>, soon: string|null, soonScene?: string|null} the radio programme slides that may show, as the last call to at() reported them */
+    private array $programme = ['scenes' => [], 'soon' => null];
+
+    /** Rounds planned while a programme slide could show (every `programmeEvery`-th takes one). */
+    private int $programmeRounds = 0;
+
+    /** Programme slides planned (the slides take turns by it). */
+    private int $programmeTurn = 0;
+
+    /** The key of the last show whose spotlight came before its start. */
+    private ?string $lastSoon = null;
+
+    /** Slots shown so far: a new number is a new slot, however long the commentary holds one. */
+    private int $slotNumber = 0;
+
+    /** Until when the slot on show is held (App\Support\Caster\SceneDirector); 0: not held. */
+    private float $holdUntil = 0.0;
+
+    /** @var array{lead: string|null, games: list<int>, boost: bool} the season slides that may show, as the last call to at() reported them */
+    private array $season = ['lead' => null, 'games' => [], 'boost' => false];
+
+    /** Season game slides planned (the games take turns by it). */
+    private int $seasonTurn = 0;
+
+    /** Rounds whose closing teaser gave way to the countdown (the teaser it replaces takes turns by it, the last first). */
+    private int $seasonLight = 0;
+
     /** The key of the last new #1 shown, and when. */
     private ?string $lastMoment = null;
 
@@ -336,6 +390,12 @@ final class RotationPlanner
         private float $hyperMinSeconds = 60,
         private float $hyperMaxSeconds = 180,
         private float $pongSeconds = 20,
+        private int $programmeEvery = 1,
+        private float $programmeSeconds = 20,
+        private float $spotlightSeconds = 15,
+        private bool $runningExclusive = true,
+        private float $seasonSeconds = 15,
+        private int $seasonGamesPerRound = 3,
     ) {}
 
     public static function fromConfig(float $loopSeconds): self
@@ -356,6 +416,12 @@ final class RotationPlanner
             (float) config('twentyone.stream.rotation.hyper_min_seconds', 60),
             (float) config('twentyone.stream.rotation.hyper_max_seconds', 180),
             (float) config('twentyone.stream.rotation.pong_seconds', 20),
+            (int) config('twentyone.stream.rotation.programme_every_rounds', 1),
+            (float) config('twentyone.stream.rotation.programme_seconds', 20),
+            (float) config('twentyone.stream.rotation.programme_spotlight_seconds', 15),
+            (bool) config('twentyone.stream.rotation.running_tournament_exclusive', false),
+            (float) config('twentyone.stream.rotation.season_seconds', 15),
+            (int) config('twentyone.stream.rotation.season_games_per_round', 3),
         );
     }
 
@@ -396,11 +462,15 @@ final class RotationPlanner
      * @param  string|null  $blockfillMoment  the key of a new #1 of the last minutes (BlockfillSlides::state())
      * @param  list<array{id: int, tense: bool}>  $hyper  the running Hyperbitcoinization matches (HyperScene::entries()), in turn order
      * @param  list<array{id: int}>  $pong  the recent won Proof of Pong matches (PongScene::entries()), in turn order
-     * @return array{kind: string, scene: string|null, gameId: int|null, tournamentId: int|null, until: float} `gameId` is the Hyperbitcoinization match's id for HYPER, the Proof of Pong match's for PONG
+     * @param  array{scenes?: list<string>, soon?: string|null, soonScene?: string|null}  $programme  the radio programme slides that have something to show and a show starting within two minutes (ProgrammeSlides::entries())
+     * @param  array{lead?: string|null, games?: list<int>, boost?: bool}  $season  the season slides (SeasonSlides::entries())
+     * @return array{kind: string, scene: string|null, gameId: int|null, tournamentId: int|null, until: float} `gameId` is the Hyperbitcoinization match's id for HYPER, the Proof of Pong match's for PONG, the game's place in GameRegistry::listed() for SEASON
      */
-    public function at(float $now, array $games, array $tournaments = [], string $boards = BoardScene::OFF, array $live = [], string $blockfillWeek = BlockfillSlides::OFF, ?string $blockfillMoment = null, array $hyper = [], array $pong = []): array
+    public function at(float $now, array $games, array $tournaments = [], string $boards = BoardScene::OFF, array $live = [], string $blockfillWeek = BlockfillSlides::OFF, ?string $blockfillMoment = null, array $hyper = [], array $pong = [], array $programme = [], array $season = []): array
     {
+        $this->season = ['lead' => $season['lead'] ?? null, 'games' => $season['games'] ?? [], 'boost' => (bool) ($season['boost'] ?? false)];
         $ids = array_column($games, 'id');
+        $this->programme = ['scenes' => $programme['scenes'] ?? [], 'soon' => $programme['soon'] ?? null, 'soonScene' => $programme['soonScene'] ?? null];
         $this->boards = $boards;
         $this->hyper = $hyper;
         $this->pong = $pong;
@@ -434,13 +504,55 @@ final class RotationPlanner
 
         $this->holdTenseHyper($now);
 
-        if ($this->slot === null || $now >= $this->slot['until'] || $this->endsEarly($ids, $tournaments)) {
+        // A hold (the commentary still speaking about this slot) keeps it on show until then, early ends included.
+        if ($this->slot === null || $now >= $this->slot['until'] || ($now >= $this->holdUntil && $this->endsEarly($ids, $tournaments))) {
             $this->advance($now, $games, $tournaments, $blockfillMoment);
         }
 
         assert($this->slot !== null);
 
         return $this->slot;
+    }
+
+    /**
+     * Keep the slot on show until `$until` (plan "KI-Stimme der Liga", P6: a scene stands until its commentary
+     * clip has been spoken): its time is extended to at least `$until`, and until then nothing ends it early,
+     * a champion moment or a running tournament included. A later, earlier hold shortens the hold (a takeover
+     * waits for the end of the sentence on air), never the slot's own time. Used only while the commentary is on.
+     */
+    public function hold(float $until): void
+    {
+        if ($this->slot === null) {
+            return;
+        }
+
+        $this->holdUntil = $until;
+        $this->slot['until'] = max($this->slot['until'], $until);
+    }
+
+    /** A new number for every slot shown (the slot's `until` can move while it is held). */
+    public function slotNumber(): int
+    {
+        return $this->slotNumber;
+    }
+
+    /** Whether a champion moment or a running tournament waits to take the stream from the slot on show. */
+    public function urgentPending(): bool
+    {
+        return ($this->moments !== [] && ! $this->roundMoment) || $this->runningCutsIn();
+    }
+
+    /**
+     * Whether a running tournament ends the round on show: any while one runs in exclusive mode, in mixed mode
+     * only one that has not had a round yet (the others wait for the end of the normal round).
+     */
+    private function runningCutsIn(): bool
+    {
+        if ($this->running === [] || $this->roundRunning || $this->roundMoment) {
+            return false;
+        }
+
+        return $this->runningExclusive || array_diff($this->running, array_keys($this->runningShown)) !== [];
     }
 
     /**
@@ -475,7 +587,7 @@ final class RotationPlanner
         }
 
         // A running tournament takes the stream at once, after a champion moment.
-        if ($this->running !== [] && ! $this->roundRunning && ! $this->roundMoment) {
+        if ($this->runningCutsIn()) {
             return true;
         }
 
@@ -491,6 +603,8 @@ final class RotationPlanner
             // The match ended, or the game was switched off.
             self::HYPER => ! in_array($this->slot['gameId'], array_column($this->hyper, 'id'), true),
             self::PONG => ! in_array($this->slot['gameId'], array_column($this->pong, 'id'), true),
+            // Nothing to show on that slide any more (the show aired, the spool emptied).
+            self::PROGRAMME => ! in_array($this->slot['scene'], $this->programme['scenes'], true),
             default => false,
         };
     }
@@ -510,7 +624,7 @@ final class RotationPlanner
         }
 
         // A running tournament ends any other round.
-        if ($this->running !== [] && ! $this->roundRunning) {
+        if ($this->runningCutsIn()) {
             $this->queue = [];
         }
 
@@ -527,6 +641,15 @@ final class RotationPlanner
             array_unshift($this->queue, ['kind' => self::BLOCKFILL, 'scene' => BlockfillSlides::MOMENT]);
         }
 
+        // A show starting within two minutes: its spotlight next, once per show (not while a tournament runs or a champion moment waits).
+        $soon = $this->programme['soon'];
+        $soonScene = $this->programme['soonScene'] ?? ProgrammeSlides::SPOTLIGHT;
+        if ($soon !== null && $soon !== $this->lastSoon && $this->moments === [] && ($this->running === [] || ! $this->runningExclusive) && ! $this->roundRunning && ! $this->roundMoment
+            && in_array($soonScene, $this->programme['scenes'], true)) {
+            $this->lastSoon = $soon;
+            array_unshift($this->queue, ['kind' => self::PROGRAMME, 'scene' => $soonScene]);
+        }
+
         while (true) {
             if ($this->queue === []) {
                 $this->plan($games, $tournaments);
@@ -537,6 +660,8 @@ final class RotationPlanner
 
             if ($slot !== null) {
                 $this->slot = $slot;
+                $this->slotNumber++;
+                $this->holdUntil = 0.0;
 
                 return;
             }
@@ -564,7 +689,8 @@ final class RotationPlanner
         }
 
         $this->roundMoment = false;
-        $this->roundRunning = $this->running !== [];
+        // Mixed mode: a normal round after every running tournament's round, then the next one's.
+        $this->roundRunning = $this->running !== [] && ($this->runningExclusive || ! $this->roundRunning || array_diff($this->running, array_keys($this->runningShown)) !== []);
 
         if ($this->roundRunning) {
             $this->roundWithGames = false;
@@ -573,15 +699,20 @@ final class RotationPlanner
             return;
         }
 
+        // The running tournaments have their own rounds: the normal one leaves their slides out.
+        $tournaments = array_values(array_diff($tournaments, array_map(fn (int $id): string => 'running:'.$id, $this->running)));
+
         if ($games === []) {
             $this->roundWithGames = false;
 
             if ($this->idleRounds++ % max(1, $this->loopEvery) === 0) {
-                $this->queue = [['kind' => self::LOOP]];
+                // While the season leads with games that mine, the loop round carries its slides too (every round does). With
+                // the lead alone it would show twice in a row (the next round opens with it), so the loop stays alone then.
+                $this->queue = [['kind' => self::LOOP], ...($this->season['boost'] && $this->season['games'] !== [] ? $this->seasonRound() : [])];
             } elseif ($tournaments !== []) {
-                $this->queue = [...$this->board(), ...$this->hyperRound(), ...$this->pongRound(), ...$this->tournamentSlides($this->nextLook(), $tournaments), ...$this->everyRound(), ...$this->blockfillRound(), ['kind' => self::TEASER]];
+                $this->queue = $this->withProgramme([...$this->board(), ...$this->hyperRound(), ...$this->pongRound(), ...$this->tournamentSlides($this->nextLook(), $tournaments), ...$this->seasonRound(), ...$this->everyRound(), ...$this->blockfillRound()], $this->seasonTail([['kind' => self::TEASER]]));
             } else {
-                $this->queue = [...$this->board(), ...$this->hyperRound(), ...$this->pongRound(), ...$this->everyRound(), ...$this->blockfillRound(), ...$teasers];
+                $this->queue = $this->withProgramme([...$this->board(), ...$this->hyperRound(), ...$this->pongRound(), ...$this->seasonRound(), ...$this->everyRound(), ...$this->blockfillRound()], $this->seasonTail($teasers));
             }
 
             return;
@@ -590,7 +721,7 @@ final class RotationPlanner
         $this->roundWithGames = true;
         $look = $this->nextLook();
         $game = $games[$this->matchTurn++ % count($games)];
-        $this->queue = [
+        $this->queue = $this->withProgramme([
             ['kind' => self::MATCH, 'look' => $look, 'gameId' => $game['id']],
             // Skipped when fewer than two games are on show by then (slotFor()).
             ['kind' => self::GALLERY, 'look' => $look],
@@ -598,10 +729,110 @@ final class RotationPlanner
             ...$this->hyperRound(),
             ...$this->pongRound(),
             ...($tournaments === [] ? [] : $this->tournamentSlides($look, $tournaments)),
+            ...$this->seasonRound(),
             ...$this->everyRound(),
             ...$this->blockfillRound(),
-            ...$teasers,
-        ];
+        ], $this->seasonTail($teasers));
+    }
+
+    /**
+     * This round's season slides while the season leads (`boost`: live, or Block 0 overdue or within
+     * `season_lead_days`): the lead (countdown or launch) when due, then up to `seasonGamesPerRound` games that mine,
+     * taking turns across rounds; none otherwise.
+     *
+     * @return list<array{kind: string, scene: string, gameId?: int}>
+     */
+    private function seasonRound(): array
+    {
+        if (! $this->season['boost']) {
+            return [];
+        }
+
+        $entries = $this->season['lead'] === null ? [] : [['kind' => self::SEASON, 'scene' => $this->season['lead']]];
+        $games = $this->season['games'];
+
+        for ($i = 0; $i < min(max(0, $this->seasonGamesPerRound), count($games)); $i++) {
+            $entries[] = ['kind' => self::SEASON, 'scene' => SeasonSlides::GAME, 'gameId' => $games[$this->seasonTurn++ % count($games)]];
+        }
+
+        return $entries;
+    }
+
+    /**
+     * The round's closing teasers with the season in mind: while the season leads with games that mine, its slides
+     * take their place (none left); before a far or undated Block 0 the countdown takes one teaser's place, a
+     * different one each round (the last first), so no teaser drops out for good; otherwise unchanged.
+     *
+     * @param  list<array{kind: string, look?: string, gameId?: int, tournamentId?: int, part?: int, scene?: string, key?: string, seconds?: float}>  $tail
+     * @return list<array{kind: string, look?: string, gameId?: int, tournamentId?: int, part?: int, scene?: string, key?: string, seconds?: float}>
+     */
+    private function seasonTail(array $tail): array
+    {
+        if ($this->season['boost'] && $this->season['games'] !== []) {
+            return [];
+        }
+
+        if ($this->season['boost'] || $this->season['lead'] === null || $tail === []) {
+            return $tail;
+        }
+
+        $tail[count($tail) - 1 - $this->seasonLight++ % count($tail)] = ['kind' => self::SEASON, 'scene' => $this->season['lead']];
+
+        return $tail;
+    }
+
+    /**
+     * The round with the radio programme spread through it (user 2026-10-13: "Die Radio-Sender-Slides müssen viel
+     * viel öfter kommen"): one programme slide after every `programme_every_slots` slides, the slides in turn; 0 falls
+     * back to one per `programmeEvery`-th round at its end.
+     *
+     * @param  list<array{kind: string, look?: string, gameId?: int, tournamentId?: int, part?: int, scene?: string, key?: string, seconds?: float}>  $round
+     * @param  list<array{kind: string, look?: string, gameId?: int, tournamentId?: int, part?: int, scene?: string, key?: string, seconds?: float}>  $tail  the round's closing teasers
+     * @return list<array{kind: string, look?: string, gameId?: int, tournamentId?: int, part?: int, scene?: string, key?: string, seconds?: float}>
+     */
+    private function withProgramme(array $round, array $tail = []): array
+    {
+        // Plain unit tests build the planner without the framework: then the old once-a-round rule.
+        $every = app()->bound('config') ? (int) config('twentyone.stream.rotation.programme_every_slots', 2) : 0;
+        $scenes = $this->programme['scenes'];
+
+        if ($every <= 0 || $scenes === []) {
+            return [...$round, ...$this->programmeRound(), ...$tail];
+        }
+
+        $round = [...$round, ...$tail];
+        $spread = [];
+
+        foreach ($round as $index => $slide) {
+            $spread[] = $slide;
+
+            if (($index + 1) % $every === 0) {
+                $spread[] = ['kind' => self::PROGRAMME, 'scene' => $scenes[$this->programmeTurn++ % count($scenes)]];
+            }
+        }
+
+        if (count($round) < $every) {
+            $spread[] = ['kind' => self::PROGRAMME, 'scene' => $scenes[$this->programmeTurn++ % count($scenes)]];
+        }
+
+        return $spread;
+    }
+
+    /**
+     * This round's radio programme slide: one of the slides that have something to show, in turn, every
+     * `programmeEvery`-th round; none while none has.
+     *
+     * @return list<array{kind: string, scene: string}>
+     */
+    private function programmeRound(): array
+    {
+        $scenes = $this->programme['scenes'];
+
+        if ($scenes === [] || $this->programmeRounds++ % max(1, $this->programmeEvery) !== 0) {
+            return [];
+        }
+
+        return [['kind' => self::PROGRAMME, 'scene' => $scenes[$this->programmeTurn++ % count($scenes)]]];
     }
 
     /**
@@ -618,12 +849,14 @@ final class RotationPlanner
         $at = $this->lastRunning === null ? false : array_search($this->lastRunning, $this->running, true);
         $id = $this->running[$at === false ? 0 : ($at + 1) % count($this->running)];
         $this->lastRunning = $id;
+        $this->runningShown += array_fill_keys($this->running, true);
         $parts = $this->runningParts[$id] ?? self::RUNNING_PARTS;
         $seconds = max(1.0, $this->runningSeconds) / count($parts);
         $queue = array_map(fn (int $part): array => ['kind' => self::TOURNAMENT, 'look' => self::RUNNING_LOOK, 'tournamentId' => $id, 'part' => $part, 'key' => 'running:'.$id, 'seconds' => $seconds], $parts);
 
-        // Only the running tournaments' slides while one runs, nothing in between (user, 2026-10-03:
-        // "bei laufenden Turnieren auch nur noch die Live-Turnier-Folien … erst wenn das Turnier fertig ist, wieder alle anderen").
+        // Exclusive mode: only the running tournaments' slides while one runs, nothing in between (user, 2026-10-03:
+        // "bei laufenden Turnieren auch nur noch die Live-Turnier-Folien … erst wenn das Turnier fertig ist, wieder alle anderen");
+        // mixed mode (2026-10-15): plan() puts a normal round after this one.
         $this->runningRounds++;
 
         return $queue;
@@ -813,6 +1046,18 @@ final class RotationPlanner
                 }
 
                 return $this->slot(self::PONG, self::PONG_SCENE, $entry['gameId'], $start + max(1.0, $this->pongSeconds));
+            case self::PROGRAMME:
+                $scene = (string) ($entry['scene'] ?? '');
+
+                // Nothing to show on it any more since the round was planned: skipped.
+                return in_array($scene, $this->programme['scenes'], true)
+                    ? $this->slot(self::PROGRAMME, $scene, null, $start + max(1.0, $scene === ProgrammeSlides::RUNDOWN ? $this->programmeSeconds : $this->spotlightSeconds)) : null;
+            case self::SEASON:
+                $scene = (string) ($entry['scene'] ?? '');
+                $applies = $scene === SeasonSlides::GAME ? in_array($entry['gameId'] ?? null, $this->season['games'], true) : $scene === $this->season['lead'];
+
+                // The lead changed (Block 0 was released, the launch window closed) or the game stopped mining since the round was planned: skipped.
+                return $applies ? $this->slot(self::SEASON, $scene, $scene === SeasonSlides::GAME ? ($entry['gameId'] ?? null) : null, $start + max(3.0, $this->seasonSeconds)) : null;
             case self::BOARD:
                 // Switched off since the round was planned: skipped.
                 return $this->boards === BoardScene::OFF ? null

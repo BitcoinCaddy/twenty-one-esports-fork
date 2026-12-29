@@ -13,7 +13,10 @@ use App\Support\Prizes\PrizePool;
 use App\Support\SeasonChain\LeagueKey;
 use App\Support\Tournaments\CasualCups;
 use App\Support\Tournaments\Lobbies;
+use App\Support\Tournaments\TournamentStartVote;
 use App\Support\TwentyOne\EventBuilder;
+use App\Support\Voice\BotVoice;
+use App\Support\Voice\HeldBack;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -79,6 +82,9 @@ class TournamentNotes
     /** NIP-09 deletion request. */
     public const KIND_DELETION = 5;
 
+    /** Hours a tournament's note is not corrected again after a correction. */
+    public const CORRECTION_HOURS = 24;
+
     /** Sends of one deletion before the relays that never took it are given up (logged). */
     private const DELETION_ATTEMPTS = 12;
 
@@ -92,6 +98,7 @@ class TournamentNotes
         private StreamBotPublisher $publisher,
         private GameRegistry $games,
         private PrizePool $pools,
+        private BotVoice $voice,
     ) {}
 
     /**
@@ -177,7 +184,7 @@ class TournamentNotes
 
         Log::info('Stream bot tournament note deleted by its author, renewing', ['tournament' => $tournament->id, 'deleted' => $deletedId]);
 
-        return $this->post($key, $tournament, $relays, $now);
+        return $this->post($key, $tournament, $relays, $now, correction: true);
     }
 
     /**
@@ -201,8 +208,36 @@ class TournamentNotes
 
         $stale = [];
 
+        // A tournament corrected within the day is left alone (2026-10-13: tournament 34 was deleted and re-posted every
+        // five minutes, its corrected note never matching the start check): at most one correction per day.
+        // Only once the corrected note replaced the old one (the note on record is no longer the one a deletion names):
+        // a correction still in progress keeps its retries.
+        // A start vote settled after that correction is the exception (TournamentStartVote): the note on record said
+        // "by vote", never a fixed start, so it is corrected once more, whenever the vote settles.
+        $deleted = [];
+        $correctedAt = [];
+        foreach (BotPost::query()->where(['subject_type' => BotPost::SUBJECT_TOURNAMENT, 'kind' => self::KIND_DELETION])
+            ->where('created_at', '>', now()->subHours(self::CORRECTION_HOURS))->whereNotNull('event')->get(['subject_id', 'event', 'created_at']) as $row) {
+            if (! isset($correctedAt[$row->subject_id]) || $row->created_at->greaterThan($correctedAt[$row->subject_id])) {
+                $correctedAt[$row->subject_id] = $row->created_at;
+            }
+
+            foreach ((array) (json_decode((string) $row->event, true)['tags'] ?? []) as $tag) {
+                if (($tag[0] ?? null) === 'e' && is_string($tag[1] ?? null)) {
+                    $deleted[$row->subject_id][] = $tag[1];
+                }
+            }
+        }
+
         foreach ($posts as $post) {
             $tournament = $tournaments->get($post->subject_id);
+
+            $noteId = json_decode((string) $post->event, true)['id'] ?? null;
+            $settledSince = $tournament instanceof Tournament && $tournament->start_decided_at !== null
+                && isset($correctedAt[$post->subject_id]) && $tournament->start_decided_at->greaterThanOrEqualTo($correctedAt[$post->subject_id]);
+            if (isset($deleted[$post->subject_id]) && ! in_array($noteId, $deleted[$post->subject_id], true) && ! $settledSince) {
+                continue;
+            }
 
             if ($tournament instanceof Tournament && ! $this->announcesStart((string) $post->event, $tournament)
                 && ($key === null || $this->signedBy((string) $post->event, $key, $tournament))) {
@@ -236,7 +271,12 @@ class TournamentNotes
         try {
             // A lobby tournament's note (P10) also names the format in its game line ("one lobby match"): a note from
             // before the switch to lobbies announced another format.
+            // A note from while the start was put to a vote (TournamentStartVote::startLine()) holds the settled start
+            // as one of the offered ones: it announced the vote, not the start, once the vote is settled.
+            $voteLine = explode(':options', __('by vote: :options, vote closes :close'))[0];
+
             return str_contains($note->content, $this->startStamp($tournament))
+                && ($tournament->hasOpenStartVote() || ! str_contains($note->content, $voteLine))
                 && (! Lobbies::isLobby($tournament) || str_contains($note->content, $this->gameLine($tournament)));
         } finally {
             app()->setLocale($previous);
@@ -547,28 +587,35 @@ class TournamentNotes
      */
     public function content(Tournament $tournament, ?int $variant = null): string
     {
+        return StreamBotCopy::render($this->template($tournament), $variant ?? $this->nextVariant($tournament), $this->values($tournament))
+            ."\n\nnostr:".$this->naddr($tournament);
+    }
+
+    /**
+     * The values of a tournament's note, in English.
+     *
+     * @return array<string, string|null>
+     */
+    public function values(Tournament $tournament): array
+    {
         $previous = app()->getLocale();
         app()->setLocale(self::LOCALE);
 
         try {
-            $template = $this->template($tournament);
-
-            $body = StreamBotCopy::render($template, $variant ?? $this->nextVariant($tournament), [
+            return [
                 'name' => StreamBotCopy::clean($tournament->name, self::NAME_LENGTH),
                 'game' => $this->gameLine($tournament),
                 'starts' => $this->startStamp($tournament),
                 'pot' => $this->pot($tournament),
                 'url' => route('tournaments.show', $tournament),
-            ]);
+            ];
         } finally {
             app()->setLocale($previous);
         }
-
-        return $body."\n\nnostr:".$this->naddr($tournament);
     }
 
     /** The template of a tournament's note, by its status when the note goes out. */
-    private function template(Tournament $tournament): string
+    public function template(Tournament $tournament): string
     {
         return match ($tournament->status) {
             TournamentStatus::Signup => 'tournament_note_open',
@@ -578,7 +625,7 @@ class TournamentNotes
     }
 
     /** The wording the next tournament note takes (ProfileNotes). */
-    private function nextVariant(Tournament $tournament): int
+    public function nextVariant(Tournament $tournament): int
     {
         return ProfileNotes::nextVariant(self::NOTE_TYPE, StreamBotCopy::variants($this->template($tournament)));
     }
@@ -587,21 +634,35 @@ class TournamentNotes
      * The kind-1 note in the wording `$variant` (null: the next one): the
      * content and one NIP-18 `q` tag on the calendar event's address with
      * its relay hint. No `t` tag, no `#` (a standing rule of this project),
-     * no `p` (the league account is not pinged).
+     * no `p` (the league account is not pinged). With its switch on, the
+     * league voice writes the text from the same facts (BotVoice, function
+     * `note_tournament`); it must name the start word for word, which is how
+     * stale() finds a moved tournament's note.
      */
-    public function event(LeagueKey $key, Tournament $tournament, int $createdAt, ?int $variant = null): SignedEvent
+    public function event(LeagueKey $key, Tournament $tournament, int $createdAt, ?int $variant = null, bool $correction = false): SignedEvent
     {
         $address = $tournament->address() ?? throw new LogicException('An unpublished tournament has no note.');
-        $content = $this->content($tournament, $variant);
-        $tags = [['q', $address, $this->relayHint() ?? '']];
-        $body = explode("\n\nnostr:", $content, 2)[0];
-        $problems = StreamBotCopy::violations($body, $tags);
+        $composed = $this->voice->compose('note_tournament', $this->template($tournament), $variant ?? $this->nextVariant($tournament), $this->values($tournament),
+            [['q', $address, $this->relayHint() ?? '']], CarbonImmutable::createFromTimestamp($createdAt), [
+                'must_contain' => ['starts'],
+                // A correction replaces a note this bot deleted (NIP-09): it reads almost like the old one and must go out anyway.
+                'hold_template' => ! $correction && ! $this->corrects($tournament),
+                'link_optional' => true,
+            ])
+            ?? throw new HeldBack;
+        $problems = StreamBotCopy::violations($composed['content'], $composed['tags'], linkRequired: false);
 
         if ($problems !== []) {
             throw new LogicException('The stream bot refused its own note: '.implode(', ', $problems));
         }
 
-        return $key->sign(self::KIND_NOTE, $tags, $content, $createdAt);
+        return $key->sign(self::KIND_NOTE, $composed['tags'], $composed['content']."\n\nnostr:".$this->naddr($tournament), $createdAt);
+    }
+
+    /** Whether the tournament's next note corrects one this bot deleted (a deletion row exists). */
+    private function corrects(Tournament $tournament): bool
+    {
+        return BotPost::query()->where(['subject_type' => BotPost::SUBJECT_TOURNAMENT, 'subject_id' => $tournament->id, 'kind' => self::KIND_DELETION])->exists();
     }
 
     /**
@@ -620,7 +681,7 @@ class TournamentNotes
      *
      * @param  list<string>  $relays
      */
-    private function post(LeagueKey $key, Tournament $tournament, array $relays, CarbonImmutable $now): string
+    private function post(LeagueKey $key, Tournament $tournament, array $relays, CarbonImmutable $now, bool $correction = false): string
     {
         $subject = ['subject_type' => BotPost::SUBJECT_TOURNAMENT, 'subject_id' => $tournament->id, 'kind' => self::KIND_NOTE];
 
@@ -640,7 +701,12 @@ class TournamentNotes
         // Signed once; a retry sends the stored event again, never a new one.
         if ($post->event === null) {
             $variant = $this->nextVariant($tournament);
-            $signed = $this->event($key, $tournament, $now->getTimestamp(), $variant);
+            try {
+                $signed = $this->event($key, $tournament, $now->getTimestamp(), $variant, $correction);
+            } catch (HeldBack $held) {
+                return 'tournament '.$tournament->id.': '.$held->getMessage();
+            }
+
             $post->forceFill([
                 'event_id' => $signed->id,
                 'event' => json_encode($signed->toArray(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
@@ -661,6 +727,10 @@ class TournamentNotes
             'published_at' => $accepted > 0 ? $now : null,
         ])->save();
 
+        if ($accepted > 0) {
+            $this->voice->delivered('note_tournament', $this->template($tournament), $event->content, $event->tags, $now, subjects: ['tournament:'.$tournament->id]);
+        }
+
         Log::info('Stream bot tournament note', [
             'tournament' => $tournament->id,
             'id' => $event->id,
@@ -670,10 +740,14 @@ class TournamentNotes
         return sprintf('tournament %d: %s id=%s to %d/%d relays', $tournament->id, $accepted > 0 ? 'posted' : 'not accepted, retried later', $event->id, $accepted, count($results));
     }
 
-    /** A casual cup's start on its region's clock (a US cup in New York time), everything else in the league's. */
+    /**
+     * A casual cup's start on its region's clock (a US cup in New York time), everything else in the league's; while
+     * the start is put to a vote, every offered start and the vote's close (TournamentStartVote::startLine()), so the
+     * note never names the earliest as THE start, and a settled vote makes the note stale (stale()).
+     */
     private function startStamp(Tournament $tournament): string
     {
-        return LeagueTime::stamp($tournament->starts_at, $tournament->isCasualCup() ? CasualCups::timezoneOf($tournament) : null);
+        return $tournament->isCasualCup() ? LeagueTime::stamp($tournament->starts_at, CasualCups::timezoneOf($tournament)) : TournamentStartVote::startLine($tournament);
     }
 
     private function perRun(): int

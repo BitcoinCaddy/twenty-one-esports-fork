@@ -21,6 +21,7 @@ use App\Support\Chess\RatedChess;
 use App\Support\PageMeta;
 use App\Support\Rating\Ratings;
 use App\Support\SeasonChain\Opponents;
+use App\Support\SeasonChain\RatedTrustGate;
 use App\Support\SeasonChain\Seasons;
 use App\Support\Series\CasualInvites;
 use App\Support\Series\Ladders;
@@ -199,21 +200,70 @@ new #[Layout('layouts::app', ['section' => 'chess', 'realtime' => true, 'scripts
     #[Computed]
     public function ratedRefusals(): array
     {
+        return array_map(fn (?array $reason): ?string => $reason['message'] ?? null, $this->ratedReasons);
+    }
+
+    /**
+     * The refusals with their class, for the quick-play panel: the word on
+     * the Rated option names the kind of reason (`badge`), the short line
+     * under the choice says what to do (`line`), with a link where a page
+     * helps (`href`, `cta`). `message` stays the full sentence a refused
+     * search answers with. The trust line names the minimum and how it
+     * rises, never a figure about this player.
+     *
+     * @return array<string, array{kind: string, badge: string, message: string, line: string, href: string|null, cta: string|null}|null>
+     */
+    #[Computed]
+    public function ratedReasons(): array
+    {
         $user = auth()->user();
-        $refusals = [];
+        $reasons = [];
 
         foreach (ChessModes::live() as $mode) {
             if (! $user instanceof User) {
-                $refusals[$mode] = Ladders::isOpen('chess', $mode) ? __('Log in to play rated games.') : Seasons::restMessage();
-
-                continue;
+                $reason = Ladders::isOpen('chess', $mode)
+                    ? ['kind' => 'login', 'message' => __('Log in to play rated games.')]
+                    : ['kind' => Seasons::live() !== null ? 'later' : 'season', 'message' => Seasons::restMessage()];
+            } else {
+                $reason = app(RatedChess::class)->reason($user, $mode)
+                    ?? ($this->mutualOpponents === 0 ? ['kind' => 'opponent', 'message' => __('Rated play needs a player you list each other with. Add opponents on their player pages; they add you back.')] : null);
             }
 
-            $refusals[$mode] = app(RatedChess::class)->refusal($user, $mode)
-                ?? ($this->mutualOpponents === 0 ? __('Rated play needs a player you list each other with. Add opponents on their player pages; they add you back.') : null);
+            $reasons[$mode] = $reason === null ? null : [
+                ...$reason,
+                'badge' => match ($reason['kind']) {
+                    'login' => __('log in first'),
+                    'season' => __('from Block 0'),
+                    'later' => __('opens later'),
+                    'barred' => __('barred'),
+                    'standard' => __('profile not ready'),
+                    'held' => __('account being checked'),
+                    'trust' => __('Trusted needed'),
+                    'opponent' => __('opponent missing'),
+                    default => __('not open yet'),
+                },
+                'line' => match ($reason['kind']) {
+                    'trust' => __('Rated from trust rank :minimum. It rises when members or Trusted players list you as an opponent.', ['minimum' => RatedTrustGate::minimum()]),
+                    'opponent' => __('Rated needs an opponent who adds you back.'),
+                    default => $reason['message'],
+                },
+                'href' => match ($reason['kind']) {
+                    'login' => route('login'),
+                    'trust' => route('settings.opponents').'#trust',
+                    'opponent' => route('settings.opponents'),
+                    'standard' => route('settings.opponents').'#rated-standard',
+                    default => null,
+                },
+                'cta' => match ($reason['kind']) {
+                    'login' => __('Log in'),
+                    'trust', 'opponent' => __('Your opponents'),
+                    'standard' => __('What is missing'),
+                    default => null,
+                },
+            ];
         }
 
-        return $refusals;
+        return $reasons;
     }
 
     /** How many players this one lists each other with (the rated queue pairs only those). */
@@ -313,6 +363,49 @@ new #[Layout('layouts::app', ['section' => 'chess', 'realtime' => true, 'scripts
         $this->attempt(fn (User $user) => $this->goTo(app(ChessInvites::class)->accept(ChessInvite::query()->findOrFail($inviteId), $user)));
     }
 
+    /**
+     * A rated invite the two cannot play rated any more (plan "mining
+     * wizard", P4): accepted as a casual game instead.
+     */
+    public function acceptInviteCasual(int $inviteId): void
+    {
+        $this->attempt(fn (User $user) => $this->goTo(app(ChessInvites::class)->accept(ChessInvite::query()->findOrFail($inviteId), $user, casual: true)));
+    }
+
+    /** The inviter's way out of a rated invite that cannot be rated now: the same invite, casual (it replaces the open one). */
+    public function inviteCasualInstead(): void
+    {
+        $this->attempt(function (User $user): void {
+            $invite = app(ChessInvites::class)->outgoing($user);
+
+            if ($invite !== null) {
+                $this->goTo(app(ChessInvites::class)->invite($user, $invite->invitee, $invite->mode)->game);
+            }
+        });
+    }
+
+    /**
+     * Why each open rated invite, sent or received, cannot start rated now,
+     * keyed by invite id (RatedChess::challengeRefusal(), the accept's own
+     * check): both sides see the reason and the casual way out.
+     *
+     * @return array<int, string>
+     */
+    #[Computed]
+    public function ratedInviteRefusals(): array
+    {
+        $refusals = [];
+        $rated = app(RatedChess::class);
+
+        foreach ([...$this->incoming->all(), $this->outgoing] as $invite) {
+            if ($invite instanceof ChessInvite && $invite->rated && ($refusal = $rated->challengeRefusal($invite->inviter, $invite->invitee, $invite->mode)) !== null) {
+                $refusals[$invite->id] = $refusal['message'];
+            }
+        }
+
+        return $refusals;
+    }
+
     public function declineInvite(int $inviteId): void
     {
         $this->attempt(fn (User $user) => app(ChessInvites::class)->close(ChessInvite::query()->findOrFail($inviteId), $user));
@@ -410,6 +503,13 @@ new #[Layout('layouts::app', ['section' => 'chess', 'realtime' => true, 'scripts
     public function liveGames(): Collection
     {
         return ChessGame::query()->live()->where('status', ChessGameStatus::Active)->with(['white', 'black'])->latest('id')->limit(3)->get();
+    }
+
+    /** The daily games running league-wide: the hero's number (GameLobby.dc.html "18 Fernpartien laufen"). */
+    #[Computed]
+    public function dailyRunning(): int
+    {
+        return ChessGame::query()->daily()->where('status', ChessGameStatus::Active)->count();
     }
 
     /** Every running live game, not only the three boards shown. */
@@ -597,7 +697,7 @@ new #[Layout('layouts::app', ['section' => 'chess', 'realtime' => true, 'scripts
                 'accept_while_playing' => __('You are in a live game. One live game at a time: finish it, then accept the invite.'),
                 'challenge_closed' => __('That challenge is no longer open.'),
                 'invite_self' => __('You cannot invite yourself.'),
-                'rated_not_open', 'not_looking' => $violation->getMessage(),
+                'rated_not_open', 'not_looking', 'rated_unavailable', 'rated_pair', 'rated_limit' => $violation->getMessage(),
                 'casual_playing' => __('Finish your casual 1v1 first.'),
                 // The casual lock (user, 2026-10-03): the banner above links the cup match.
                 'cup_match_first' => __('Your cup match comes first.'),
@@ -610,7 +710,7 @@ new #[Layout('layouts::app', ['section' => 'chess', 'realtime' => true, 'scripts
             };
         }
 
-        unset($this->entry, $this->outgoing, $this->incoming, $this->activeGame, $this->searchingByMode, $this->switchHint);
+        unset($this->entry, $this->outgoing, $this->incoming, $this->activeGame, $this->searchingByMode, $this->switchHint, $this->ratedInviteRefusals);
     }
 
     private function goTo(?ChessGame $game): void
@@ -628,73 +728,82 @@ new #[Layout('layouts::app', ['section' => 'chess', 'realtime' => true, 'scripts
     $active = $this->activeGame;
 @endphp
 
+{{-- The lobby template T1 (x-game.page, GameLobby.dc.html "Schach-Lobby"): game bar, hero, Spielarten, your games, live, ladder, next tournament | secondary slot; the chat in the right column. --}}
 <div class="flex grow flex-col" x-data="chessLobby(@js(['userId' => $user?->id, 'poll' => max(30, (int) config('esports.chess.lobby_poll_seconds')), 'liveMode' => ChessModes::DEFAULT]))" data-server-now="{{ (int) now()->getTimestampMs() }}" data-looking="{{ $user?->looking_to_play === 'chess/blitz' ? 'true' : 'false' }}">
-    <div class="chat-rail-host flex flex-col gap-6 px-4 pb-8 lg:gap-8 lg:px-12 lg:pb-10">
-        {{-- An open cup match comes first (CupMatchNow; user, 2026-10-03): above the title, and the casual lock says why a search is refused. --}}
-        @auth
-            <livewire:cup-match variant="banner" frame="block" wire:key="cup-banner-lobby" />
-        @endauth
+    <x-game.page game="chess" :mode="ChessModes::short(ChessModes::DEFAULT)" :play-label="__('Play: find :mode', ['mode' => ChessModes::short(ChessModes::DEFAULT)])"
+                 :lede="__(':modes. :season', ['modes' => implode(', ', [ChessModes::short('rapid'), ChessModes::label('blitz'), __('Daily chess')]), 'season' => \App\Support\SeasonChain\Seasons::live() === null ? __('Rated from Block 0, casual until then.') : __(':season is live', ['season' => \App\Support\Badges\BadgeCopy::season(\App\Support\SeasonChain\Seasons::live()->slug)])])"
+                 :stat="$this->dailyRunning" :stat-label="trans_choice('daily game running|daily games running', $this->dailyRunning)" :stat-live="$this->dailyRunning > 0">
+        <x-slot:primary>
+            <button type="button" class="rv-b" x-on:click="const row = document.querySelector('[data-test=play-rapid]'); row?.getAttribute('aria-expanded') === 'true' || row?.click(); row?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })" data-test="game-primary">{{ __('Play') }}</button>
+        </x-slot:primary>
 
-        {{-- The title below lg; from lg the header's chess bar names the page. --}}
-        <div class="flex items-baseline justify-between gap-3 lg:hidden" data-test="lobby-title">
-            <h1 class="m-0 font-display text-2xl leading-tight font-bold">{{ __('Chess') }}</h1>
-            @auth<x-rating :rating="\App\Support\Rating\Ratings::headline($user->id, 'chess', ChessModes::DEFAULT)" :label="ChessModes::short(ChessModes::DEFAULT)" class="text-[13px] text-ink-2" />@endauth
-        </div>
-        <h1 class="sr-only max-lg:hidden">{{ __('Chess') }}</h1>
-
-        @if ($error || $notice || $this->incoming->isNotEmpty())
-            <div class="flex flex-col gap-2 empty:hidden">
-                @if ($error)
-                    <p role="alert" class="m-0 rounded-lg bg-loss-tint px-4 py-3 text-[13px] text-loss">{{ $error }}</p>
-                @endif
-
-                @if ($notice)
-                    <p role="status" class="m-0 rounded-lg bg-card px-4 py-3 text-[13px] leading-normal text-ink-2 shadow-ring" data-test="lobby-notice">{{ $notice }}</p>
-                @endif
-
-                {{-- Live invites received (rapid or blitz): they expire in minutes, so they come before everything else. --}}
-                @foreach ($this->incoming as $invite)
-                    <div wire:key="invite-{{ $invite->id }}" class="flex flex-col gap-3 rounded-lg bg-card p-3 shadow-ring-btc lg:flex-row lg:items-center lg:px-4" data-test="incoming-invite">
-                        <span class="flex min-w-0 grow items-center gap-3">
-                            <x-player-link :user="$invite->inviter" class="shrink-0"><x-avatar :user="$invite->inviter" :size="40" class="rounded-md" /></x-player-link>
-                            <span class="flex min-w-0 flex-col gap-0.5">
-                                <b class="text-[15px] wrap-anywhere">{{ __(':name invites you', ['name' => $invite->inviter->displayName()]) }}</b>
-                                <span class="text-xs text-ink-2" data-test="incoming-invite-mode">{{ __(':mode · Casual · colours drawn at random', ['mode' => ChessModes::label($invite->mode)]) }}</span>
-                            </span>
+        <x-slot:top>
+            {{-- An open cup match comes first (CupMatchNow; user, 2026-10-03): above everything, and the casual lock says why a search is refused. --}}
+            @auth
+                <livewire:cup-match variant="banner" frame="block" wire:key="cup-banner-lobby" />
+            @endauth
+            @if ($error)
+                <p role="alert" class="m-0 rounded-[4px] bg-loss-tint px-4 py-3 text-[13px] text-loss">{{ $error }}</p>
+            @endif
+            @if ($notice)
+                <p role="status" class="m-0 rounded-[4px] bg-card px-4 py-3 text-[13px] leading-normal text-ink-2 shadow-ring" data-test="lobby-notice">{{ $notice }}</p>
+            @endif
+            {{-- Live invites received (rapid or blitz): they expire in minutes, so they come before everything else. --}}
+            @foreach ($this->incoming as $invite)
+                <div wire:key="invite-{{ $invite->id }}" class="flex flex-col gap-3 rounded-[4px] bg-card p-3 shadow-ring-btc lg:flex-row lg:items-center lg:px-4" data-test="incoming-invite">
+                    <span class="flex min-w-0 grow items-center gap-3">
+                        <x-player-link :user="$invite->inviter" class="shrink-0"><x-avatar :user="$invite->inviter" :size="40" class="rounded-[4px]" /></x-player-link>
+                        <span class="flex min-w-0 flex-col gap-0.5">
+                            <b class="text-[15px] wrap-anywhere">{{ __(':name invites you', ['name' => $invite->inviter->displayName()]) }}</b>
+                            <span class="text-xs text-ink-2" data-test="incoming-invite-mode">{{ $invite->rated ? __(':mode · Rated · colours drawn at random', ['mode' => ChessModes::label($invite->mode)]) : __(':mode · Casual · colours drawn at random', ['mode' => ChessModes::label($invite->mode)]) }}</span>
+                            {{-- A rated invite the two cannot play rated now (plan "mining wizard", P4): the reason, and casual as the way out. --}}
+                            @if ($refusal = $this->ratedInviteRefusals[$invite->id] ?? null)
+                                <span class="text-xs leading-normal text-loss" data-test="incoming-invite-refused">{{ $refusal }}</span>
+                            @endif
                         </span>
-                        <span class="grid grid-cols-2 gap-2 lg:flex">
-                            <x-button variant="quiet" wire:click="declineInvite({{ $invite->id }})" data-test="decline-invite">{{ __('Decline') }}</x-button>
+                    </span>
+                    <span class="grid grid-cols-2 gap-2 lg:flex">
+                        <x-button variant="quiet" wire:click="declineInvite({{ $invite->id }})" data-test="decline-invite">{{ __('Decline') }}</x-button>
+                        @if (isset($this->ratedInviteRefusals[$invite->id]))
+                            <x-button icon="shield-check" wire:click="acceptInviteCasual({{ $invite->id }})" data-test="accept-invite-casual">{{ __('Accept casual') }}</x-button>
+                        @else
                             <x-button icon="shield-check" wire:click="acceptInvite({{ $invite->id }})" data-test="accept-invite">{{ __('Accept') }}</x-button>
-                        </span>
-                    </div>
-                @endforeach
-            </div>
-        @endif
+                        @endif
+                    </span>
+                </div>
+            @endforeach
+        </x-slot:top>
 
-        @include('pages.chess.partials.lobby-play', ['user' => $user, 'entry' => $entry, 'outgoing' => $outgoing])
+        <x-slot:lead>
+            @include('pages.chess.partials.lobby-play', ['user' => $user, 'entry' => $entry, 'outgoing' => $outgoing])
+        </x-slot:lead>
 
-        {{-- The global chat of chess (P21), right under the way to play (2026-10-03); from xl the side column (.chat-rail). --}}
-        <div class="chat-rail"><livewire:game-channel game="chess" wire:key="game-channel-chess" /></div>
+        @include('pages.chess.partials.lobby-games', ['user' => $user, 'active' => $active])
+        @include('pages.chess.partials.lobby-live', ['user' => $user, 'active' => $active])
+        @include('pages.chess.partials.lobby-ladder', ['ladderMode' => $this->ladderMode, 'ladderModes' => ChessModes::all()])
 
-        {{-- The next chess tournament open for sign-up, as on every game page (user, 2026-09-28). --}}
-        @if ($this->nextTournament)
-            <x-tournaments.poster :tournament="$this->nextTournament" heading-id="lobby-next-h" />
-        @else
-            <x-tournaments.next-empty game="chess" heading-id="lobby-next-h" />
-        @endif
-        <x-tournaments.cup-mentions game="chess" titled />
+        <x-slot:next>
+            {{-- The next chess tournament open for sign-up, as on every game page (user, 2026-09-28). --}}
+            @if ($this->nextTournament)
+                <x-tournaments.poster :tournament="$this->nextTournament" heading-id="lobby-next-h" />
+            @else
+                <x-tournaments.next-empty game="chess" heading-id="lobby-next-h" />
+            @endif
+            <x-tournaments.cup-mentions game="chess" titled />
+        </x-slot:next>
 
-        {{-- The player's own business and the live lobby. Below lg in reading order: your games, live, ladder. From xl to 2xl, beside the chat column, 5 | 7 with the ladder under both. --}}
-        <div class="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-5">
-            @include('pages.chess.partials.lobby-games', ['user' => $user, 'active' => $active])
-            @include('pages.chess.partials.lobby-live', ['user' => $user, 'active' => $active])
-            @include('pages.chess.partials.lobby-ladder', ['ladderMode' => $this->ladderMode, 'ladderModes' => ChessModes::all()])
-        </div>
+        <x-slot:secondary>
+            <x-game.secondary>
+                {{-- P47: who of the player's Nostr follows plays here, to challenge; an invite DM for the others. --}}
+                <livewire:follows-here context="chess" />
+                {{-- Weekly events (P10): the next dates of the recurring slots, all games. --}}
+                <x-weekly-events :events="app(App\Support\Engagement\WeeklySlots::class)->upcoming(4)" heading-id="lobby-weekly-h" />
+            </x-game.secondary>
+        </x-slot:secondary>
 
-        {{-- P47: who of the player's Nostr follows plays here, to challenge; an invite DM for the others --}}
-        <livewire:follows-here context="chess" />
-
-        {{-- Weekly events (P10): the next dates of the recurring slots, all games. --}}
-        <x-weekly-events :events="app(App\Support\Engagement\WeeklySlots::class)->upcoming(4)" heading-id="lobby-weekly-h" class="rounded-lg bg-card px-4 py-5 lg:px-6" />
-    </div>
+        <x-slot:chat>
+            {{-- The global chat of chess (P21): the right column, sticky (rule R6). --}}
+            <livewire:game-channel game="chess" wire:key="game-channel-chess" />
+        </x-slot:chat>
+    </x-game.page>
 </div>

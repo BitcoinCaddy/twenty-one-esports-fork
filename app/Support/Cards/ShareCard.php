@@ -15,6 +15,7 @@ use App\Models\Tournament;
 use App\Models\TournamentParticipant;
 use App\Models\User;
 use App\Support\Badges\BadgeCopy;
+use App\Support\Formats;
 use App\Support\GameNames;
 use App\Support\Nostr\NostrKeys;
 use App\Support\Rating\RankTiers;
@@ -48,7 +49,7 @@ final class ShareCard
     private const FEES = ['#7383A6', '#3B82E0', '#0FA394', '#5AAE3C', '#F2D45C', '#F7931A', '#F9A8D4'];
 
     /** Bump when a layout changes: every card gets a new file and URL. */
-    private const LAYOUT = 2;
+    private const LAYOUT = 3;
 
     private Canvas $c;
 
@@ -148,8 +149,10 @@ final class ShareCard
         // The cover a card draws is part of what it shows: new art is a new file and a new `v`.
         $game = $this->type === 'tmnf' ? TrackmaniaNationsForever::SLUG : ($this->facts['game'] ?? null);
         $cover = is_string($game) ? app(GameRegistry::class)->coverVersion($game) : null;
+        // A combined tournament's invite draws every game's cover.
+        $more = array_values(array_filter(array_map(fn (string $slug): ?string => $slug === $game ? null : app(GameRegistry::class)->coverVersion($slug), array_filter((array) ($this->facts['games'] ?? []), 'is_string'))));
 
-        return substr(hash('sha256', (string) json_encode([self::LAYOUT, $this->type, $this->key, $format, App::getLocale(), $this->facts, config('app.url'), ...($cover === null ? [] : [$cover])])), 0, 16);
+        return substr(hash('sha256', (string) json_encode([self::LAYOUT, $this->type, $this->key, $format, App::getLocale(), $this->facts, config('app.url'), ...($cover === null ? [] : [$cover]), ...$more])), 0, 16);
     }
 
     /** The public URL of the card in the current locale, with its fingerprint. */
@@ -390,10 +393,17 @@ final class ShareCard
         $this->inviteSeats(72, 1400, 936, 72, 40);
     }
 
-    /** The game's cover, or its name on the game's colours. */
+    /** The game's cover (a combined tournament's: its games' covers as stacked cards), or its name on the game's colours. */
     private function inviteCover(int $x, int $y, int $w, int $h): void
     {
-        $path = app(GameRegistry::class)->coverPath((string) $this->facts['game']);
+        $registry = app(GameRegistry::class);
+        $combined = array_values(array_filter(array_map(fn (string $slug): ?string => $registry->coverPath($slug), array_filter((array) ($this->facts['games'] ?? []), 'is_string'))));
+
+        if (count($combined) >= 2 && $this->c->covers($combined, $x, $y, $w, $h)) {
+            return;
+        }
+
+        $path = $registry->coverPath((string) $this->facts['game']);
 
         if ($path !== null && $this->c->cover($path, $x, $y, $w, $h)) {
             return;
@@ -429,7 +439,10 @@ final class ShareCard
         $game = $f['lobby'] ? GameNames::credited((string) $f['game']) : GameNames::fullCredited((string) $f['game'], (string) $f['mode']);
         $format = $f['lobby'] ? __('One lobby match') : TournamentFormat::from((string) $f['format'])->label();
 
-        return __(':game, :format. Starts :date.', ['game' => $game, 'format' => $format, 'date' => $f['starts']]);
+        // A start put to a vote (TournamentStartVote) has no date yet; the offered starts do not fit two lines.
+        return ($f['vote'] ?? false)
+            ? __(':game, :format. Start by vote.', ['game' => $game, 'format' => $format])
+            : __(':game, :format. Starts :date.', ['game' => $game, 'format' => $format, 'date' => $f['starts']]);
     }
 
     /** One block per place, taken ones orange, and the count. */
@@ -827,9 +840,9 @@ final class ShareCard
         return $names === [] ? (string) $last : __(':first and :last', ['first' => implode(', ', $names), 'last' => $last]);
     }
 
-    /** 195000 → "195 000", with a no-break space. */
+    /** 195000 → "195.000" in German, "195,000" in English (plan "Canvas and live alignment", P1, G5). */
     public static function sats(int $amount): string
     {
-        return number_format($amount, 0, '.', "\u{00A0}");
+        return Formats::number($amount);
     }
 }

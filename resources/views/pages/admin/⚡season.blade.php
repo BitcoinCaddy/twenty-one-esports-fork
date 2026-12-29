@@ -7,6 +7,7 @@ use App\Models\SeasonPlan;
 use App\Models\SeasonSettingChange;
 use App\Models\User;
 use App\Support\Board;
+use App\Support\Hyper\HyperMining;
 use App\Support\Nostr\NostrKeys;
 use App\Support\Nostr\RejectedEvent;
 use App\Support\Nostr\SignerMessages;
@@ -98,9 +99,6 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
 
     /** @var array<string, string> `<game>/<mode>` => factor, e.g. "1.5" */
     public array $weights = [];
-
-    /** @var array<string, string> */
-    public array $shares = [];
 
     /** @var array<string, string> */
     public array $daily = [];
@@ -251,6 +249,28 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
         $this->notice = __('The proposal for :game is filled in. Check it and save the change.', ['game' => ChainOverview::keyLabel('chess/rapid')]);
     }
 
+    /**
+     * Load the league defaults (ChainDraft::defaults()) into the draft form:
+     * a draft saved before a game joined the defaults overrides them
+     * wholesale, and this is the way back. The genesis message and the
+     * planned Block 0 stay as they stand in the form. Nothing is saved; the
+     * board saves it with the form's button.
+     */
+    public function resetDraft(): void
+    {
+        Gate::authorize('admin');
+
+        if (Seasons::isLive()) {
+            return;
+        }
+
+        $kept = ['block0_at' => (string) ($this->draft['block0_at'] ?? ''), 'message' => (string) ($this->draft['message'] ?? '')];
+        $this->fillDraftForm(ChainDraft::defaults());
+        $this->draft = [...$this->draft, ...$kept];
+        $this->draftError = '';
+        $this->notice = __('The league defaults are filled in; the genesis message and the planned Block 0 are kept. Check them and save the draft.');
+    }
+
     /** Save the chain draft for Block 0 (board only, checked again in RatingSettings::saveDraft()), with its log row. */
     public function saveDraft(): void
     {
@@ -272,7 +292,7 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
                 'weeks' => $text('weeks'),
                 'supply' => $text('supply'),
                 'subsidy' => $text('subsidy'),
-                'halving_days' => $text('halving_days'),
+                'eras' => $text('eras'),
                 'claim_days' => $text('claim_days'),
                 'trust_minimum' => $text('trust_minimum'),
                 'message' => $text('message'),
@@ -480,7 +500,7 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
             'chain.weeks' => __('Length in weeks'),
             'chain.supply' => __('Supply in sats'),
             'chain.subsidy' => __('Base subsidy in sats'),
-            'chain.halving_days' => __('Days per era'),
+            'chain.eras' => __('Eras'),
             'chain.claim_days' => __('Claim window in days'),
             'chain.trust_minimum' => __('Trust rank for rated play'),
             'chain.message' => __('Genesis message'),
@@ -586,7 +606,7 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
      * Only what differs from the rules in force; a value that is not a
      * number is refused.
      *
-     * @return array{weights?: array<string, int>, shares?: array<string, int>, daily?: array<string, int>, pairlimit?: array{0: int, 1: int}, subtree?: int, moves?: int}
+     * @return array{weights?: array<string, int>, daily?: array<string, int>, pairlimit?: array{0: int, 1: int}, subtree?: int, moves?: int}
      *
      * @throws SeasonReleaseRefused
      */
@@ -620,18 +640,17 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
             }
         }
 
-        foreach (['shares' => $this->shares, 'daily' => $this->daily] as $name => $values) {
-            foreach ($values as $game => $value) {
-                $before = $name === 'shares' ? $current->shares[$game] ?? null : $current->daily[$game] ?? null;
+        // The shares are fixed at Block 0 (`season-chain-v2`): the form offers none.
+        foreach ($this->daily as $game => $value) {
+            $before = $current->daily[$game] ?? null;
 
-                // Empty where nothing is set: a game that does not mine needs neither.
-                if (trim($value) === '' && $before === null) {
-                    continue;
-                }
+            // Empty where nothing is set: a game that does not mine needs none.
+            if (trim($value) === '' && $before === null) {
+                continue;
+            }
 
-                if ($int($value) !== $before) {
-                    $changes[$name][$game] = $int($value);
-                }
+            if ($int($value) !== $before) {
+                $changes['daily'][$game] = $int($value);
             }
         }
 
@@ -751,7 +770,6 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
 
         // Every game and mode of the registry, so a change can add one that does not mine yet.
         $this->weights = [];
-        $this->shares = [];
         $this->daily = [];
 
         foreach (ChainDraft::table(['groups' => $current->groups]) as $shareKey => $keys) {
@@ -759,7 +777,6 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
                 $this->weights[$key] = isset($current->weights[$key]) ? SeasonRelease::factor($current->weights[$key]) : '';
             }
 
-            $this->shares[$shareKey] = isset($current->shares[$shareKey]) ? (string) $current->shares[$shareKey] : '';
             $this->daily[$shareKey] = isset($current->daily[$shareKey]) ? (string) $current->daily[$shareKey] : '';
         }
         $this->pairDay = (string) $current->pairLimitPerDay;
@@ -768,10 +785,14 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
         $this->moves = (string) $current->moves;
     }
 
-    /** The saved chain draft (or config), the planned Block 0 in the viewer's time zone. */
-    private function fillDraftForm(): void
+    /**
+     * The saved chain draft (or config), the planned Block 0 in the viewer's time zone; resetDraft() passes the defaults.
+     *
+     * @param  array<string, mixed>|null  $chain  a chain as ChainDraft::current() returns it
+     */
+    private function fillDraftForm(?array $chain = null): void
     {
-        $chain = ChainDraft::current();
+        $chain ??= ChainDraft::current();
         $block0 = $chain['block0_at'] === null ? null : CarbonImmutable::createFromTimestamp($chain['block0_at']);
 
         $this->draft = [
@@ -779,7 +800,7 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
             'weeks' => (string) $chain['weeks'],
             'supply' => (string) $chain['supply'],
             'subsidy' => (string) $chain['subsidy'],
-            'halving_days' => (string) $chain['halving_days'],
+            'eras' => (string) $chain['eras'],
             'claim_days' => (string) $chain['claim_days'],
             'trust_minimum' => (string) $chain['trust_minimum'],
             'message' => (string) $chain['message'],
@@ -823,16 +844,16 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
     $genesisAt = $live ? CarbonImmutable::instance($season->genesis_at) : $chain['now'];
     $milestoneDate = fn (float|int $weeks): CarbonImmutable => $genesisAt->addSeconds((int) round($weeks * 604800));
     $games = array_keys($chain['in_force']->shares + $chain['in_force']->daily);
-    $input = 'h-11 w-full rounded-md border border-edge bg-ground px-3 text-[13px] text-ink';
+    $input = 'rv-in';
     $draftChain = ChainDraft::current();
     $plannedBlock0 = ChainDraft::block0At($draftChain);
 @endphp
 
 <x-admin.page active="seasons" :title="__('Seasons')" :lead="__('Every season is its own chain. Tournament prize pools stay separate and pay out when their tournament ends.')" :notice="$notice" notice-test="season-notice" data-test="admin-season" data-state="{{ Seasons::state() }}">
     {{-- Chain status --}}
-    <section aria-labelledby="status-h" class="flex flex-col gap-4 rounded-lg bg-card px-4 py-5 lg:px-6" data-test="season-status">
+    <section aria-labelledby="status-h" class="flex flex-col gap-4 rounded border border-hairline bg-card p-4 lg:p-6" data-test="season-status">
         <span class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <h2 id="status-h" class="m-0 text-[15px] font-bold">{{ __('Pre-Season chain') }}</h2>
+            <h2 id="status-h" class="rv-h3">{{ __('Pre-Season chain') }}</h2>
             <span @class(['inline-flex h-7 items-center rounded-sm px-2.5 text-xs font-bold', 'bg-win-tint text-win' => $live, 'bg-btc-chip text-btc-hi' => ! $live])>{{ $live ? __('live') : __('draft, not released') }}</span>
         </span>
         <div class="grid grid-cols-2 gap-3 lg:grid-cols-5">
@@ -840,13 +861,13 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
                 [__('Tip'), $chain['tip']['height'] === null ? __('Block 0') : __('Block :height', ['height' => $chain['tip']['height']]), $chain['last_block_at'] ? __('last block :when', ['when' => $date($chain['last_block_at'], 'D H:i')]) : __('no block yet')],
                 [__('Supply issued'), $sats($chain['mined']), __('of :supply sats', ['supply' => $sats($chain['supply'])])],
                 [__('Left to mine'), $sats($chain['remaining']), __('sats')],
-                [__('Era'), (string) ($chain['era'] ?? '–'), $chain['next_halving'] ? __('next halving :when', ['when' => $date($chain['next_halving'], 'D j M, H:i')]) : __('last era')],
+                [__('Eras'), (string) $season->eras, __('each game halves by what it mined')],
                 [__('Wins that did not mine'), (string) array_sum($chain['rejected']), trans_choice(':count block|:count blocks', $chain['blocks'])],
             ] : [
                 [__('Tip'), __('none'), __('waiting for Block 0')],
                 [__('Supply'), $sats($chain['supply']), __('the most it pays out, after the season')],
                 [__('Base subsidy'), $sats($chain['parameters']->subsidy), __('per winning player at weight 1')],
-                [__('Eras'), (string) $chain['parameters']->eras(), __(':days days each', ['days' => intdiv($chain['parameters']->halvingSeconds, 86400)])],
+                [__('Eras'), (string) $chain['parameters']->eras(), __('each game halves by what it mined')],
                 [__('Planned Block 0'), $plannedBlock0 ? $date($plannedBlock0, 'D j M, H:i') : __('not set'), __('the countdown on the home page')],
             ] as [$label, $value, $sub])
                 <div @class(['flex min-w-0 flex-col gap-1 rounded-md bg-ground px-3.5 py-3 shadow-ring', 'col-span-2 lg:col-span-1' => $loop->last])>
@@ -896,11 +917,11 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
                     </label>
                     <label class="flex min-w-0 flex-col gap-1 text-xs text-ink-2">{{ __('Base subsidy in sats') }}
                         <input type="text" inputmode="numeric" wire:model="draft.subsidy" class="{{ $input }}" data-test="draft-subsidy">
-                        <span class="text-ink-3">{{ __(':range; per winning player at weight 1 in era 1, halved every era', ['range' => $range('subsidy')]) }}</span>
+                        <span class="text-ink-3">{{ __(':range; per winning player at weight 1 in era 1, halved with every halving of the game', ['range' => $range('subsidy')]) }}</span>
                     </label>
-                    <label class="flex min-w-0 flex-col gap-1 text-xs text-ink-2">{{ __('Days per era') }}
-                        <input type="text" inputmode="numeric" wire:model="draft.halving_days" class="{{ $input }}" data-test="draft-halving">
-                        <span class="text-ink-3">{{ __(':range; the halving: rewards and era budget halve after each era, no longer than the season', ['range' => $range('halving_days')]) }}</span>
+                    <label class="flex min-w-0 flex-col gap-1 text-xs text-ink-2">{{ __('Eras') }}
+                        <input type="text" inputmode="numeric" wire:model="draft.eras" class="{{ $input }}" data-test="draft-eras">
+                        <span class="text-ink-3">{{ __(':range; the halving: a game\'s reward halves each time it has mined half of what its share still holds', ['range' => $range('eras')]) }}</span>
                     </label>
                     <label class="flex min-w-0 flex-col gap-1 text-xs text-ink-2">{{ __('Claim window in days') }}
                         <input type="text" inputmode="numeric" wire:model="draft.claim_days" class="{{ $input }}" data-test="draft-claim">
@@ -917,7 +938,7 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
                 </label>
                 <fieldset class="m-0 flex min-w-0 flex-col gap-2 border-0 p-0" data-test="draft-fields-games" @disabled($draftLocked)>
                     <legend class="mb-2 text-xs font-bold text-ink">{{ __('Games and modes') }}</legend>
-                    <p class="m-0 text-xs text-ink-2">{{ __('Weight per winning player, :min to 10 with at most three decimals; empty = does not mine. Share: the part of each era budget the game can mine, 1 to 100 %, together at most 100 %. A day: blocks per player a day, 1 to 100. A game that mines needs both. Both EA Sports FC editions share one share and one daily limit, and so do the board games.', ['min' => '0.001']) }}</p>
+                    <p class="m-0 text-xs text-ink-2">{{ __('Weight per winning player, :min to 10 with at most three decimals; empty = does not mine. Share: the part of the supply the game can mine in the season, 1 to 100 %, together at most 100 %; Block 0 fixes it. A day: blocks per player a day, 1 to 100. A game that mines needs both. Both EA Sports FC editions share one share and one daily limit, and so do the board games.', ['min' => '0.001']) }}</p>
                     <div class="overflow-x-auto">
                         <table class="w-full min-w-[520px] border-collapse text-left text-xs" data-test="draft-table">
                             <thead class="text-ink-2">
@@ -971,6 +992,35 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
                             <span><button type="button" wire:click="fillProposal('age-of-empires-2')" class="inline-flex min-h-11 cursor-pointer items-center rounded-md border border-line bg-well px-4 text-[13px] font-bold text-ink hover:border-btc" data-test="fill-age-of-empires-2-proposal">{{ __('Fill in the proposal') }}</button></span>
                         </div>
                     @endif
+                    {{-- Rocket League and EA Sports FC (user, 2026-11-18): not at Block 0 by default; the values they had, as a proposal. --}}
+                    @foreach (['rocket-league', 'ea-sports-fc'] as $seriesGame)
+                        @if (! $draftLocked && ($proposal = ChainDraft::proposal($seriesGame, $draftChain)) !== null)
+                            <div class="flex flex-col gap-2 rounded-md bg-ground p-3 shadow-ring" data-test="{{ $seriesGame }}-proposal" wire:key="series-proposal-{{ $seriesGame }}">
+                                <p class="m-0 text-xs text-ink-2">{{ __(':game does not mine in this draft. Proposal: weight :weight per mode, :share % share and :daily a day; the other shares shrink in proportion to make room: :others. Nothing changes until you save the draft.', [
+                                    'game' => ChainDraft::shareLabel($seriesGame),
+                                    'weight' => SeasonRelease::factor((int) collect($proposal['weights'])->first()),
+                                    'share' => (int) collect($proposal['shares'])->only(array_keys($proposal['daily']))->first(),
+                                    'daily' => (int) collect($proposal['daily'])->first(),
+                                    'others' => collect($proposal['shares'])->except(array_keys($proposal['daily']))->map(fn (int $share, string $key): string => ChainDraft::shareLabel($key).' '.$share.' %')->implode(', '),
+                                ]) }}</p>
+                                <span><button type="button" wire:click="fillProposal('{{ $seriesGame }}')" class="inline-flex min-h-11 cursor-pointer items-center rounded-md border border-line bg-well px-4 text-[13px] font-bold text-ink hover:border-btc" data-test="fill-{{ $seriesGame }}-proposal">{{ __('Fill in the proposal') }}</button></span>
+                            </div>
+                        @endif
+                    @endforeach
+                    {{-- Hyperbitcoinization (NIP rev. 9.26, draft; user, 2026-11-18): draft values, mined only once the board saves them. --}}
+                    @if (! $draftLocked && ($proposal = ChainDraft::proposal(HyperMining::GAME, $draftChain)) !== null)
+                        <div class="flex flex-col gap-2 rounded-md bg-ground p-3 shadow-ring" data-test="hyperbitcoinization-proposal">
+                            <p class="m-0 text-xs text-ink-2">{{ __(':game does not mine in this draft. Draft proposal, not decided yet: weight :weight per mode, :share % share and :daily a day; the other shares shrink in proportion to make room: :others. Nothing changes until you save the draft.', [
+                                'game' => ChainDraft::shareLabel(HyperMining::GAME),
+                                'weight' => SeasonRelease::factor((int) collect($proposal['weights'])->first()),
+                                'share' => (int) collect($proposal['shares'])->only(array_keys($proposal['daily']))->first(),
+                                'daily' => (int) collect($proposal['daily'])->first(),
+                                'others' => collect($proposal['shares'])->except(array_keys($proposal['daily']))->map(fn (int $share, string $key): string => ChainDraft::shareLabel($key).' '.$share.' %')->implode(', '),
+                            ]) }}</p>
+                            <p class="m-0 text-xs text-ink-3">{{ __('A rated match mines one block, for its winner alone: a free-for-all or a 1v1 in which every seat is a trusted player, played to the end by every seat, and the winner conquered at least one territory. Team matches, tournament matches, matches with a bot and matches with a forfeit do not mine.') }}</p>
+                            <span><button type="button" wire:click="fillProposal('hyperbitcoinization')" class="inline-flex min-h-11 cursor-pointer items-center rounded-md border border-line bg-well px-4 text-[13px] font-bold text-ink hover:border-btc" data-test="fill-hyperbitcoinization-proposal">{{ __('Fill in the proposal') }}</button></span>
+                        </div>
+                    @endif
                     {{-- Chess rapid (plan "Schach Rapid und Clan", P1): the user's weight of 2026-10-05, filled in only by the board. --}}
                     @if (! $draftLocked && ($proposal = ChainDraft::proposal('chess-rapid', $draftChain)) !== null)
                         <div class="flex flex-col gap-2 rounded-md bg-ground p-3 shadow-ring" data-test="chess-rapid-proposal">
@@ -1012,6 +1062,8 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
                 @unless ($draftLocked)
                     <span class="flex flex-wrap items-center gap-3">
                         <button type="submit" class="btn-p inline-flex h-11 cursor-pointer items-center rounded-md border-0 bg-btc px-5 text-sm font-bold text-on-btc" data-test="save-draft">{{ __('Save the draft') }}</button>
+                        <button type="button" wire:click="resetDraft" class="inline-flex min-h-11 cursor-pointer items-center rounded-md border border-line bg-well px-4 text-[13px] font-bold text-ink hover:border-btc" data-test="reset-draft">{{ __('Reset draft to the league defaults') }}</button>
+                        <span class="text-xs text-ink-3">{{ __('The reset keeps the genesis message and the planned Block 0, and only fills the form: nothing is saved until you save the draft.') }}</span>
                     </span>
                 @endunless
                 @if ($draftError)
@@ -1023,7 +1075,7 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
         {{-- What Block 0 signs (P43): the tags from the functions that sign them --}}
         @php($preview = $this->preview)
         <x-admin.panel :title="__('What Block 0 signs')" :meta="__('the saved draft, as the release signs it')" data-test="season-preview">
-            <h3 class="m-0 text-[13px] font-bold">{{ __('Rewarded wins per era') }} <span class="font-normal text-ink-3">{{ __('what the share cap of an era pays for each game and mode alone, over :weeks weeks; a team win pays every winner', ['weeks' => ChainDraft::weeks($draftChain)]) }}</span></h3>
+            <h3 class="m-0 text-[13px] font-bold">{{ __('Rewarded wins per era') }} <span class="font-normal text-ink-3">{{ __('how many wins each era of a game pays if that game and mode alone mined it; a team win pays every winner') }}</span></h3>
             <div class="overflow-x-auto">
                 <table class="w-full min-w-[480px] border-collapse text-left text-xs" data-test="preview-wins">
                     <thead class="text-ink-2">
@@ -1069,18 +1121,23 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
         </x-admin.panel>
     @endunless
 
+    {{-- Every game in its own halving (`season-chain-v2`): the era of its key, what a win mines now, how far the next halving is. --}}
+    <section aria-labelledby="keys-h" class="flex flex-col gap-1 rounded border border-hairline bg-card p-4 lg:p-6" data-test="season-keys">
+        <h2 id="keys-h" class="rv-h3">{{ __('Halving per game') }} <span class="font-normal text-ink-3">{{ __('a game halves once it mined half of what its share still holds') }}</span></h2>
+        <x-key-halvings :keys="$chain['keys']" :live="$live" />
+    </section>
+
     {{-- Halving schedule --}}
-    <section aria-labelledby="schedule-h" class="flex flex-col gap-3 rounded-lg bg-card px-4 py-5 lg:px-6" data-test="season-schedule">
-        <h2 id="schedule-h" class="m-0 text-[15px] font-bold">{{ __('Halving schedule') }} <span class="font-normal text-ink-3">{{ __('rewards in sats per winning player') }}</span></h2>
+    <section aria-labelledby="schedule-h" class="flex flex-col gap-3 rounded border border-hairline bg-card p-4 lg:p-6" data-test="season-schedule">
+        <h2 id="schedule-h" class="rv-h3">{{ __('Halving schedule') }} <span class="font-normal text-ink-3">{{ __('rewards in sats per winning player; an era ends for a game once it mined that era') }}</span></h2>
         <div class="overflow-x-auto">
             <table class="w-full min-w-[640px] border-collapse text-left text-xs">
                 <thead class="text-ink-2">
                     <tr class="border-b border-hairline">
                         <th scope="col" class="py-2 pr-3 font-normal">{{ __('Era') }}</th>
-                        <th scope="col" class="py-2 pr-3 font-normal">{{ __('From') }}</th>
                         <th scope="col" class="py-2 pr-3 text-right font-normal">{{ __('Budget') }}</th>
                         @foreach ($games as $game)
-                            <th scope="col" class="py-2 pr-3 text-right font-normal">{{ __(':game cap', ['game' => ChainOverview::gameLabel($game)]) }}</th>
+                            <th scope="col" class="py-2 pr-3 text-right font-normal">{{ __(':game era size', ['game' => ChainOverview::gameLabel($game)]) }}</th>
                         @endforeach
                         @foreach (array_keys($chain['rewards_now']) as $key)
                             <th scope="col" class="py-2 pr-3 text-right font-normal" @unless (ChainOverview::mines($key)) data-test="reward-not-open" @endunless>{{ ChainOverview::keyLabel($key) }}@unless (ChainOverview::mines($key)) <span class="text-ink-3">· {{ __('not open') }}</span>@endunless</th>
@@ -1089,12 +1146,12 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
                 </thead>
                 <tbody>
                     @foreach ($chain['schedule'] as $row)
-                        <tr @class(['border-b border-hairline last:border-0', 'text-btc-hi' => $row['current']])>
+                        <tr class="border-b border-hairline last:border-0">
                             <td class="py-2 pr-3 font-bold">{{ $row['era'] }}</td>
-                            <td class="py-2 pr-3 whitespace-nowrap">{{ $date($row['from'], 'D j M') }}</td>
                             <td class="py-2 pr-3 text-right">{{ $sats($row['budget']) }}</td>
                             @foreach ($games as $game)
-                                <td class="py-2 pr-3 text-right">{{ $sats($row['caps'][$game] ?? 0) }}</td>
+                                {{-- A game's own era, marked per cell: no era holds for the whole season. --}}
+                                <td @class(['py-2 pr-3 text-right', 'font-bold text-btc-hi' => $live && in_array($game, $row['keys'], true)])>{{ $sats($row['caps'][$game] ?? 0) }}</td>
                             @endforeach
                             @foreach ($row['rewards'] as $key => $reward)
                                 <td class="py-2 pr-3 text-right">{{ ChainOverview::mines((string) $key) ? $sats($reward) : '–' }}</td>
@@ -1114,9 +1171,9 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
     </section>
 
     {{-- Estimator --}}
-    <section aria-labelledby="estimator-h" class="flex flex-col gap-4 rounded-lg bg-card px-4 py-5 lg:px-6" data-test="season-estimator">
+    <section aria-labelledby="estimator-h" class="flex flex-col gap-4 rounded border border-hairline bg-card p-4 lg:p-6" data-test="season-estimator">
         <span class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <h2 id="estimator-h" class="m-0 text-[15px] font-bold">{{ __('Estimator') }} <span class="font-normal text-ink-3">{{ __('milestones = share of the supply mined') }}</span></h2>
+            <h2 id="estimator-h" class="rv-h3">{{ __('Estimator') }} <span class="font-normal text-ink-3">{{ __('milestones = share of the supply mined') }}</span></h2>
             <span class="text-xs text-ink-3">{{ $live ? __('forecast from the blocks of the last 4 weeks') : __('forecast from the finished wins of the last 4 weeks, casual included: nothing is rated before Block 0') }}</span>
         </span>
         <div class="grid grid-cols-2 gap-3 lg:grid-cols-6">
@@ -1158,10 +1215,10 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
 
     @unless ($live)
         {{-- Release Block 0 --}}
-        <section aria-labelledby="release-h" class="flex flex-col gap-4 rounded-lg bg-card px-4 py-5 shadow-[inset_0_0_0_1px_#3A2A12] lg:px-6"
+        <section aria-labelledby="release-h" class="flex flex-col gap-4 rounded border border-hairline bg-card px-4 py-5 shadow-[inset_0_0_0_1px_#3A2A12] lg:px-6"
                  x-data="nostrAction({ pubkey: @js($viewer->pubkey), messages: @js(SignerMessages::labels()) })" data-test="release-block0">
             <span class="flex flex-col gap-1">
-                <h2 id="release-h" class="m-0 text-[15px] font-bold">{{ __('Release Block 0') }}</h2>
+                <h2 id="release-h" class="rv-h3">{{ __('Release Block 0') }}</h2>
                 <span class="text-xs text-ink-2">{{ __('Any one board member on the public admin list can release it. Rated play and mining start with it; nothing can be undone.') }}</span>
             </span>
             <ol class="m-0 grid list-none grid-cols-1 gap-4 p-0 lg:grid-cols-3">
@@ -1171,7 +1228,7 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
                         @foreach ([
                             [__('Supply, the most it pays out'), $sats($chain['supply']).' sats'],
                             [__('Base subsidy'), $sats($chain['parameters']->subsidy).' sats'],
-                            [__('Eras'), __(':eras × :days days', ['eras' => $chain['parameters']->eras(), 'days' => intdiv($chain['parameters']->halvingSeconds, 86400)])],
+                            [__('Eras'), (string) $chain['parameters']->eras()],
                             [__('Season end'), $date(CarbonImmutable::createFromTimestamp($this->endsAt))],
                             [__('Mined at the season end'), $sats($estimate['end_mined']).' ('.$estimate['end_mined_percent'].' %)'],
                         ] as [$term, $value])
@@ -1192,6 +1249,8 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
             </ol>
             @if ($this->releaseRefusal)
                 <p class="m-0 text-[13px] text-ink-2" data-test="release-refusal">{{ $this->releaseRefusal }}</p>
+            @else
+                <a href="{{ route('admin.season.stage') }}" class="rv-lk self-start text-[13px]" data-test="release-stage-link">{{ __('Release it on stage: one big button for a projected screen') }}</a>
             @endif
             <p class="m-0 text-[13px] text-loss" role="alert" x-show="error" x-text="error"></p>
             @if ($releaseError)
@@ -1200,9 +1259,9 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
         </section>
     @else
         {{-- Rule changes during the season (2158) --}}
-        <section aria-labelledby="change-h" class="flex flex-col gap-4 rounded-lg bg-card px-4 py-5 lg:px-6" data-test="season-change">
+        <section aria-labelledby="change-h" class="flex flex-col gap-4 rounded border border-hairline bg-card p-4 lg:p-6" data-test="season-change">
             <span class="flex flex-col gap-1">
-                <h2 id="change-h" class="m-0 text-[15px] font-bold">{{ __('Change the chain rules') }}</h2>
+                <h2 id="change-h" class="rv-h3">{{ __('Change the chain rules') }}</h2>
                 <span class="text-xs text-ink-2">{{ __('A change counts only for blocks saved after it, never back. Supply, subsidy, eras and the season end stay as released.') }}</span>
             </span>
             <form wire:submit="saveChange" class="flex flex-col gap-4">
@@ -1223,14 +1282,13 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
                     </div>
                 @endif
                 <fieldset class="m-0 grid grid-cols-2 gap-3 border-0 p-0 lg:grid-cols-4" @disabled(! $this->isBoard)>
-                    <legend class="mb-2 text-xs text-ink-2">{{ __('Share cap per era (1 to 100 %) and blocks per player a day (1 to 100)') }}</legend>
-                    @foreach ($shares as $game => $value)
-                        <label class="flex flex-col gap-1 text-xs text-ink-2">{{ __(':game share %', ['game' => ChainOverview::gameLabel($game)]) }}<input type="text" inputmode="numeric" wire:model="shares.{{ $game }}" class="{{ $input }}" data-test="change-share-{{ $game }}"></label>
-                    @endforeach
+                    <legend class="mb-2 text-xs text-ink-2">{{ __('Blocks per player a day (1 to 100)') }}</legend>
                     @foreach ($daily as $game => $value)
                         <label class="flex flex-col gap-1 text-xs text-ink-2">{{ __(':game a day', ['game' => ChainOverview::gameLabel($game)]) }}<input type="text" inputmode="numeric" wire:model="daily.{{ $game }}" class="{{ $input }}" data-test="change-daily-{{ $game }}"></label>
                     @endforeach
                 </fieldset>
+                {{-- The shares are signed with Block 0 and never change in a season (`season-chain-v2`): shown, not offered. --}}
+                <p class="m-0 text-xs text-ink-2" data-test="shares-fixed">{{ __('Shares of the supply, fixed at Block 0: :shares. A game without a share can mine from the next season on.', ['shares' => ChainOverview::sharesLine($chain['in_force']->shares)]) }}</p>
                 <fieldset class="m-0 grid grid-cols-2 gap-3 border-0 p-0 lg:grid-cols-4" @disabled(! $this->isBoard)>
                     <legend class="mb-2 text-xs text-ink-2">{{ __('Consensus rules 4, 8, 7 and 2') }}</legend>
                     <label class="flex flex-col gap-1 text-xs text-ink-2">{{ __('Blocks per pairing a day') }}<input type="text" inputmode="numeric" wire:model="pairDay" class="{{ $input }}"></label>
@@ -1251,8 +1309,8 @@ new #[Title('Seasons')] #[Layout('layouts::app', ['section' => 'admin'])] class 
             </form>
         </section>
 
-        <section aria-labelledby="log-h" class="flex flex-col gap-3 rounded-lg bg-card px-4 py-5 lg:px-6" data-test="season-log">
-            <h2 id="log-h" class="m-0 text-[15px] font-bold">{{ __('Change log') }} <span class="font-normal text-ink-3">{{ __('public, also on the mining page') }}</span></h2>
+        <section aria-labelledby="log-h" class="flex flex-col gap-3 rounded border border-hairline bg-card p-4 lg:p-6" data-test="season-log">
+            <h2 id="log-h" class="rv-h3">{{ __('Change log') }} <span class="font-normal text-ink-3">{{ __('public, also on the mining page') }}</span></h2>
             @forelse ($chain['changes'] as $change)
                 <div class="flex flex-col gap-1 border-b border-hairline py-2.5 text-[13px] last:border-0">
                     <span class="flex flex-wrap gap-x-3"><b>{{ $date($change->effective_at) }}</b><span class="text-ink-2">{{ __('by :name', ['name' => $change->changedBy?->displayName() ?? substr($change->changed_by_pubkey, 0, 8)]) }}</span></span>

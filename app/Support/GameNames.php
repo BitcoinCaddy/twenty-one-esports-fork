@@ -3,6 +3,8 @@
 namespace App\Support;
 
 use App\Games\Blockfill;
+use App\Games\BoardGame;
+use App\Games\BoardSide;
 use App\Games\GameRegistry;
 use App\Games\Hyperbitcoinization;
 use App\Games\ProofOfPong;
@@ -16,10 +18,26 @@ use Illuminate\Support\Facades\Route;
  */
 final class GameNames
 {
+    /**
+     * Soft hyphens in the game names that are one long word, for a big headline (plan "Canvas and live alignment",
+     * P1): "Hyperbitcoinization" broke mid-word without a hyphen ("Hyperbitcoiniz|ation") beside the cover at 390 px;
+     * now it breaks as "Hyper-|bitcoinization" only where it must. Plain text in, plain text out (escaped by Blade).
+     */
+    public static function breakable(string $text): string
+    {
+        return str_replace('Hyperbitcoinization', "Hyper\u{00AD}bitcoin\u{00AD}ization", $text);
+    }
+
     /** "Chess" (translated), "Rocket League", "EA Sports FC 27"; the slug of an unregistered game. */
     public static function game(string $game): string
     {
         return __(app(GameRegistry::class)->name($game));
+    }
+
+    /** The name of a game's entry in a list of games: its group's ("Go" for every size), else game(). */
+    public static function listed(string $game): string
+    {
+        return __(app(GameRegistry::class)->listedName($game));
     }
 
     /** The longest name a mempool cube's first line holds (96 px at 11 px mono, 88 px on phones). */
@@ -63,6 +81,31 @@ final class GameNames
         return $credit === null ? self::game($game) : self::game($game).' '.$credit;
     }
 
+    /**
+     * The two sides of a game as its registry entry names them (BoardGame::sides()), the side that moves first (`w`)
+     * first; White and Black for chess and for a game no longer registered.
+     *
+     * @return array{w: BoardSide, b: BoardSide}
+     */
+    public static function boardSides(string $game): array
+    {
+        $definition = app(GameRegistry::class)->find($game);
+
+        return $definition instanceof BoardGame ? $definition->sides() : ['w' => BoardSide::white(), 'b' => BoardSide::black()];
+    }
+
+    /**
+     * The colour each side's pieces are drawn in, the side that moves first (`w`) first: white and black, Go's black first.
+     *
+     * @return array{w: 'white'|'black', b: 'white'|'black'}
+     */
+    public static function sideColours(string $game): array
+    {
+        $sides = self::boardSides($game);
+
+        return ['w' => $sides['w']->stone, 'b' => $sides['b']->stone];
+    }
+
     /** "Blitz 5+3", "Daily" (translated), "1v1"; the slug of an unregistered mode. */
     public static function mode(string $game, string $mode): string
     {
@@ -80,6 +123,32 @@ final class GameNames
     public static function full(string $game, string $mode): string
     {
         return self::game($game).' '.self::mode($game, $mode);
+    }
+
+    /**
+     * What the two sides of a board game are called, the side that moves first (`w`) first: White and Black, in
+     * Blockspace the colours of its stones, in Go Black and White, as Black moves first there (DerCaddy, 2026-10-27).
+     *
+     * @return array{w: string, b: string}
+     */
+    public static function sides(string $game, ?string $locale = null): array
+    {
+        $sides = self::boardSides($game);
+
+        return ['w' => __($sides['w']->name, [], $locale), 'b' => __($sides['b']->name, [], $locale)];
+    }
+
+    /**
+     * The sides as a note after a player's name: "(white)", "(Weiß)", "(Orange)"; Go's first side "(black)".
+     *
+     * @return array{w: string, b: string}
+     */
+    public static function sideNotes(string $game): array
+    {
+        $note = fn (BoardSide $side): string => $side->note === null ? '('.__($side->name).')' : __($side->note);
+        $sides = self::boardSides($game);
+
+        return ['w' => $note($sides['w']), 'b' => $note($sides['b'])];
     }
 
     /** full() with the credit after it, for text without markup: "Blockli Blitz 5+3 by DerCaddy". */

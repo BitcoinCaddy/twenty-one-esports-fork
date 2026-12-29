@@ -25,19 +25,24 @@ use App\Models\User;
 use App\Support\Badges\BadgeCopy;
 use App\Support\Chess\ChessModes;
 use App\Support\Chess\ChessTeamMatches;
+use App\Support\GameNames;
 use App\Support\Hyper\HyperMoments;
 use App\Support\Invites\InviteLinkRefused;
 use App\Support\Invites\InviteLinks;
+use App\Support\Memes\MemeShares;
 use App\Support\Nostr\NostrKeys;
 use App\Support\Nostr\RejectedEvent;
 use App\Support\Nostr\SignedEventGate;
 use App\Support\Rating\RankTiers;
+use App\Support\SeasonChain\OpponentLists;
+use App\Support\SeasonChain\Seasons;
 use App\Support\Stacker\BlockfillMoments;
 use App\Support\Stacker\BlockfillWeeks;
 use App\Support\Tmnf\TmnfMoments;
 use App\Support\Tmnf\TmnfWeeks;
 use App\Support\Tournaments\TournamentChampion;
 use App\Support\Tournaments\TournamentSignups;
+use App\Support\Voice\BotVoice;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -73,9 +78,20 @@ use Illuminate\Support\Facades\Route;
  * - an invite to the player's own open Hyperbitcoinization correspondence table (user 2026-10-09; a live
  *   table fills within minutes, a note would come too late), with the lobby's card and the table's link;
  * - a won live Proof of Pong match (plan "Proof of Pong", P4), with the match's page card and the match as the
- *   link; it mentions nobody.
+ *   link; it mentions nobody;
+ * - an opponent invite (plan "Season 1 matchmaking wizard", P5): "add me as an opponent, then we mine the season
+ *   together", with the wizard's page card and the invite landing (/mining/invite/<npub>) as the link; it mentions
+ *   nobody. Its nudge names the one player the viewer lists who does not list the viewer back (`nostr:npub…`
+ *   and `p`). Neither carries a hashtag or a `t` tag;
+ * - the meme of such a win (plan "KI-Stimme der Liga", P5, {@see MemeShares}): an upset, a comeback, a deuce, a
+ *   first or a close win, with its meme card; it mentions nobody.
  *
  * At most `esports.badges.shares_per_hour` per player: the league relays carry them.
+ *
+ * The sentence is the player's own, in the player's language. With its
+ * switch on, the league voice writes it from the same facts (BotVoice,
+ * `share_post`, plan "KI-Stimme der Liga", P2); the wording it chose is kept
+ * for an hour, so the note the page shows is the note the gate checks.
  */
 final class SharePosts
 {
@@ -84,12 +100,12 @@ final class SharePosts
     public const FORMAT = 'wide';
 
     /** The moments a share post can be about. */
-    public const TYPES = ['rank-up', 'block', 'tournament', 'wrapped', 'game', 'series', 'signup', 'blockfill', 'tmnf', 'hyper', 'hyper-table', 'pong'];
+    public const TYPES = ['rank-up', 'block', 'tournament', 'wrapped', 'game', 'series', 'signup', 'blockfill', 'tmnf', 'hyper', 'hyper-table', 'pong', 'meme', 'opponent-invite', ...PrideShares::TYPES];
 
     /** Opponents one post mentions at most: a team of five, never a whole bracket. */
     public const MAX_MENTIONS = 5;
 
-    public function __construct(private SignedEventGate $gate, private TournamentChampion $champions, private TournamentSignups $signups) {}
+    public function __construct(private SignedEventGate $gate, private TournamentChampion $champions, private TournamentSignups $signups, private BotVoice $voice) {}
 
     /**
      * The player's own post of a moment, or a refusal.
@@ -108,10 +124,20 @@ final class SharePosts
             'hyper' => $this->hyper($user, $id),
             'hyper-table' => $this->hyperTable($user, $id),
             'pong' => $this->pong($user, $id),
+            'opponent-invite' => $this->opponentInvite($user, $id),
+            'meme' => app(MemeShares::class)->post($user, $id),
+            // The pride pictures (plan "KI-Stimme der Liga", P4): the player card and the tale of the tape.
+            'player-card', 'tape' => app(PrideShares::class)->post($user, $type, $id),
             default => null,
         };
 
-        return $post ?? throw new ShareRefused(__('There is nothing of yours to share here.'));
+        if ($post === null) {
+            throw new ShareRefused(__('There is nothing of yours to share here.'));
+        }
+
+        $language = app()->getLocale() === 'de' ? 'de' : 'en';
+
+        return $post->withSentence($this->voice->sentence($type, $post->sentence, $language, $user->id.':'.$type.':'.$id));
     }
 
     /**
@@ -180,7 +206,7 @@ final class SharePosts
         $head = $post->linkInSentence ? $post->sentence."\n".$post->link : $post->sentence;
 
         if ($post->mentions !== []) {
-            $head .= "\n".'GG '.implode(' ', array_map(fn (array $mention): string => 'nostr:'.NostrKeys::hexToNpub($mention['pubkey']), $post->mentions));
+            $head .= "\n".($post->mentionLead === null ? '' : $post->mentionLead.' ').implode(' ', array_map(fn (array $mention): string => 'nostr:'.NostrKeys::hexToNpub($mention['pubkey']), $post->mentions));
         }
 
         $content = $head."\n\n".$post->cardUrl.($post->linkInSentence ? '' : "\n".$post->link);
@@ -369,6 +395,38 @@ final class SharePosts
         );
     }
 
+    /* ---------- An opponent invite ------------------------------------------------------------------------------ */
+
+    /**
+     * "Add me as an opponent, then we mine :season together" (plan "Season 1 matchmaking wizard", P5): while a season
+     * is live and opponent lists are open; the moment is always `season`.
+     */
+    private function opponentInvite(User $user, string $id): ?SharePost
+    {
+        $season = Seasons::live();
+
+        if ($id !== 'season' || $season === null || OpponentLists::forLeague() === null || blank($user->npub)) {
+            return null;
+        }
+
+        return $this->opponentPost('opponent-invite', $user, __('Add me as an opponent on TWENTY ONE Esports, then we mine :season together.', ['season' => BadgeCopy::season($season->slug)]));
+    }
+
+    /** @param  list<array{pubkey: string, name: string}>  $mentions */
+    private function opponentPost(string $type, User $user, string $sentence, array $mentions = []): SharePost
+    {
+        return new SharePost(
+            type: $type,
+            sentence: $sentence,
+            cardUrl: PageCard::page('mining')->url(),
+            dimensions: [PageCard::WIDTH, PageCard::HEIGHT],
+            storyPath: null,
+            link: self::absolute(route('mining.invite', $user->npub, false)),
+            mentions: $mentions,
+            mentionLead: null,
+        );
+    }
+
     /* ---------- A Proof of Pong moment ------------------------------------------------------------------------- */
 
     /**
@@ -531,7 +589,10 @@ final class SharePosts
         return new SharePost(
             type: 'series',
             sentence: $team
-                ? __('Won the chess team match :score against :side on TWENTY ONE Esports.', ['score' => $score[$won].'–'.$score[$lost], 'side' => $match->sideName($lost)])
+                // A Blockli team match (NIP rev. 9.25) names its game.
+                ? ($match->playsBoardGames()
+                    ? __('Won the :game team match :score against :side on TWENTY ONE Esports.', ['game' => GameNames::game($match->game), 'score' => $score[$won].'–'.$score[$lost], 'side' => $match->sideName($lost)])
+                    : __('Won the chess team match :score against :side on TWENTY ONE Esports.', ['score' => $score[$won].'–'.$score[$lost], 'side' => $match->sideName($lost)]))
                 : __('Won :score against :side in :ladder on TWENTY ONE Esports.', [
                     'score' => $score[$won].'–'.$score[$lost],
                     'side' => $match->sideName($lost),

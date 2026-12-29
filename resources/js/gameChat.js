@@ -22,15 +22,33 @@
  *   recipient's DM relays too, and shows the opponent's reply without the
  *   `match` tag when it belongs to this game (dmReplies() in nostrChat.js),
  *   marked "via Nostr DM".
+ * - A wrap the signer could not open just now (a remote signer timed out or
+ *   was busy, an extension's prompt was closed) is tried again and never
+ *   cached, as in the match room (roomChat.js, TRANSIENT_UNWRAP). Until
+ *   2026-11-07 the game chat cached it as null and never opened it again:
+ *   "Your chats" showed StackingJones' message (opened by the tournament
+ *   desk), the game's chat stayed empty (DerCaddy, 2026-11-07).
+ * - Reads the rumors the match room and the desk opened on this device too,
+ *   as "Your chats" does (chatInbox.js): what the list shows, the chat shows.
  */
 import { SimplePool } from 'nostr-tools/pool';
 import { entryFor, loadCache, saveCache } from './chatCache.js';
+import { followEnd } from './chatFollow.js';
+import { readMarkers, saveReadMarker } from './chatRead.js';
+import { chatDay, chatTime } from './chatTime.js';
 import { isExpired } from './lobbyCards.js';
 import { extraInboxRelays, lookupInboxes, relaysFor } from './dmInbox.js';
-import { canEncrypt, chatSince, gameMessages, isUntagged, unwrapMessage, wrapMessage } from './nostrChat.js';
+import { UnwrapError, canEncrypt, chatSince, gameMessages, isUntagged, unwrapMessage, wrapMessage } from './nostrChat.js';
 import { awaitSigner, ensureSigner } from './nostrSign.js';
 
 const MUTES_KEY = 'esports.chat.mutes';
+
+/** The signer failed, not the wrap (roomChat.js): tried again after these delays (ms), never cached. */
+const TRANSIENT_UNWRAP = new Set(['wrap_decrypt', 'seal_decrypt']);
+export const UNWRAP_RETRIES = [2000, 8000, 30000];
+
+/** The other chats' caches on this device (chatCache.js): read, never written from here. */
+const OTHER_CACHES = ['room', 'desk'];
 
 function writeJson(key, value) {
     try {
@@ -56,11 +74,22 @@ export function gameChat(config) {
         // Both players' DM relays (10050), looked up once per start: Promise<Map<pubkey, relays>>.
         inboxes: null,
         closed: false,
+        timers: new Set(),
+        // The message lists that keep to their newest line (chatFollow.js): the desktop panel's and the mobile sheet's.
+        followers: [],
         t: config.labels,
+        // The newest message read on this device (ms), and whether the desktop panel (lg and up) is the chat on screen.
+        readAt: 0,
+        wide: false,
 
         init() {
             this.muted = [...new Set(config.muted ?? [])];
             writeJson(MUTES_KEY, this.muted);
+            this.readAt = Number(readMarkers()[this.readKey]) || 0;
+            this.wideQuery = window.matchMedia?.('(min-width: 64rem)') ?? null;
+            this.wide = this.wideQuery?.matches ?? false;
+            this.onWide = (event) => (this.wide = event.matches);
+            this.wideQuery?.addEventListener?.('change', this.onWide);
 
             this.onNotice = (event) => this.notices.push(event.detail);
             window.addEventListener('chess-chat-notice', this.onNotice);
@@ -94,10 +123,26 @@ export function gameChat(config) {
 
         destroy() {
             window.removeEventListener('chess-chat-notice', this.onNotice);
+            this.wideQuery?.removeEventListener?.('change', this.onWide);
             this.closed = true;
+            this.timers.forEach(clearTimeout);
+            this.timers.clear();
+            this.followers.forEach((follower) => follower.disconnect());
+            this.followers = [];
             this.sub?.close();
             this.inboxSub?.close();
             this.pool?.destroy();
+        },
+
+        /**
+         * Keeps a message list (chat-body, x-init) at its newest line while the reader is at the end (chatFollow.js);
+         * a message of one's own brings it there.
+         */
+        follow(list) {
+            const follower = followEnd(list);
+            this.followers.push(follower);
+            this.$watch('messages.length', () => this.$nextTick(() => follower.update(this.messages.at(-1)?.from === 'me')));
+            this.$nextTick(() => follower.update());
         },
 
         /** The relay pool (a seam for tests/js/dmReplies.test.mjs). */
@@ -130,6 +175,8 @@ export function gameChat(config) {
             const { cache, rumors } = loadCache('game', config.me);
             this.cache = cache;
             this.rumors.push(...rumors);
+            // What the match room or the desk opened here already: the same message, without asking the signer again.
+            for (const other of OTHER_CACHES) loadCache(other, config.me).rumors.forEach((rumor) => this.add(rumor));
 
             this.pool = this.makePool();
             const filter = { kinds: [1059], '#p': [config.me], since: chatSince(config.since) };
@@ -149,7 +196,7 @@ export function gameChat(config) {
             });
         },
 
-        async receive(wrap) {
+        async receive(wrap, attempt = 0) {
             if (Object.hasOwn(this.cache, wrap.id)) return;
 
             let rumor = null;
@@ -157,7 +204,14 @@ export function gameChat(config) {
             if (!isExpired(wrap)) {
                 try {
                     rumor = await unwrapMessage(window.nostr, wrap, config.me);
-                } catch {
+                } catch (error) {
+                    // The signer failed, not the wrap: again later, and not in the cache (TRANSIENT_UNWRAP).
+                    if (error instanceof UnwrapError && TRANSIENT_UNWRAP.has(error.code)) {
+                        this.retryUnwrap(wrap, attempt);
+
+                        return;
+                    }
+
                     // Not for us, not valid, or a forged sender: never shown.
                     rumor = null;
                 }
@@ -167,6 +221,16 @@ export function gameChat(config) {
             this.cache[wrap.id] = entryFor('game', rumor);
             if (this.cache[wrap.id] !== null) this.add(this.cache[wrap.id]);
             saveCache('game', config.me, this.cache);
+        },
+
+        retryUnwrap(wrap, attempt) {
+            if (this.closed || attempt >= UNWRAP_RETRIES.length) return;
+
+            const timer = setTimeout(() => {
+                this.timers.delete(timer);
+                if (!this.closed) this.receive(wrap, attempt + 1);
+            }, UNWRAP_RETRIES[attempt]);
+            this.timers.add(timer);
         },
 
         add(rumor) {
@@ -190,10 +254,39 @@ export function gameChat(config) {
             return [...own, ...notices].sort((a, b) => a.at - b.at);
         },
 
-        time(ms) {
-            const d = new Date(ms);
+        get readKey() {
+            return `${config.me}:${config.match}`;
+        },
 
-            return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        /**
+         * The opponent's messages since the chat was last read on this device. A message of one's own reads
+         * everything before it, also one sent from another device: whoever answers has read.
+         */
+        get unread() {
+            const messages = this.messages;
+            const mine = Math.max(0, ...messages.filter((m) => m.from === 'me').map((m) => m.at));
+            const read = Math.max(this.readAt, mine);
+
+            return messages.filter((m) => m.from === 'them' && m.at > read).length;
+        },
+
+        /**
+         * Everything in the chat is read: while the sheet is open, or while the desktop panel shows in the front
+         * tab (`visibleOnly`: a panel in a tab in the background reads nothing).
+         */
+        markRead(visibleOnly = false) {
+            if (visibleOnly && document.visibilityState === 'hidden') return;
+            const newest = Math.max(0, ...this.messages.map((m) => m.at));
+            if (newest <= this.readAt) return;
+            this.readAt = newest;
+            saveReadMarker(this.readKey, newest);
+        },
+
+        /** "20:24" today, "Fr 20:24" this week, "12.10., 20:24" before (chatTime.js). */
+        time(ms) {
+            chatDay();
+
+            return chatTime(ms, { hourCycle: 'h23' });
         },
 
         async send() {

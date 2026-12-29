@@ -13,9 +13,14 @@ use App\Enums\InviteLinkType;
 use App\Enums\TournamentFormat;
 use App\Enums\TournamentResultsMode;
 use App\Games\Blockfill;
+use App\Games\Blockli;
+use App\Games\Blockspace;
 use App\Games\GameRegistry;
+use App\Games\Go;
 use App\Models\ChessGame;
 use App\Models\Clan;
+use App\Models\Rating;
+use App\Models\Season;
 use App\Models\SeriesMatch;
 use App\Models\StackerRun;
 use App\Models\Tournament;
@@ -29,6 +34,7 @@ use Illuminate\Routing\Route as RouteDefinition;
 use Illuminate\Support\Facades\Route;
 use Tests\Support\BlockfillOn;
 use Tests\Support\CheckersGame;
+use Tests\Support\GoOn;
 use Tests\Support\NineMensMorrisOn;
 use Tests\Support\ScoreDemoOn;
 
@@ -40,6 +46,8 @@ function seoEverySwitchOn(): void
     ScoreDemoOn::play();
     BlockfillOn::play();
     leagueWeeksApproved(Blockfill::SLUG);
+    // Go (DerCaddy, 2026-10-27): its three sizes and their practice pages crawled like every board game's.
+    GoOn::play();
 }
 
 /**
@@ -68,6 +76,7 @@ function seoSkipReason(RouteDefinition $route): ?string
         $name === 'tournaments.bracket-data' => 'JSON for the 3D bracket view, not a page',
         $name === 'players.card' => 'HTML fragment of the player popover, not a page',
         $name === 'invites.create' => 'the invite picker: an action page; what gets shared is the invite link with its own card',
+        $name === 'mining.invite' => 'the Nostr opponent invite landing: noindex and per inviter; the note that links it carries the mining card',
         $name === 'stacker.replay' => 'a replay is access-checked per run (its player, admins, a finished week\'s first ten): noindex',
         $name === 'stacker.moment' => 'a player\'s Blockfill moment: its og:image is its share card (BlockfillShareTest)',
         $name === 'search' => 'search results per query: noindex by design (SearchController), no preview',
@@ -93,6 +102,7 @@ function seoRouteFixtures(): array
         'protocol' => fn () => [route('protocol')],
         'live' => fn () => [route('live')],
         'mining' => fn () => [route('mining')],
+        'mining.chain' => fn () => [route('mining.chain')],
         'clans.index' => fn () => [route('clans.index')],
         'clans.show' => fn () => [route('clans.show', Clan::factory()->create(['name' => 'Hodl Squad']))],
         'games.index' => fn () => [route('games.index')],
@@ -120,7 +130,17 @@ function seoRouteFixtures(): array
             return $urls;
         },
         'players.show' => fn () => [route('players.show', User::factory()->create(['name' => 'satoshi'])->npub)],
+        // A player's Season Wrapped story (plan "KI-Stimme der Liga", P4): its card is the season card of that player.
+        'season.wrapped' => function (): array {
+            $season = Season::factory()->ended()->create(['slug' => 'seo-season']);
+            $player = User::factory()->create(['name' => 'hodlwrapped']);
+            Rating::query()->create(['pool' => Rating::RATED, 'season' => $season->slug, 'game' => 'chess', 'mode' => 'blitz',
+                'subject' => 'user:'.$player->id, 'user_id' => $player->id, 'rating' => 1040, 'results' => 4, 'wins' => 3, 'losses' => 1]);
+
+            return [route('season.wrapped', [$season->slug, $player->npub])];
+        },
         'tournaments.index' => fn () => [route('tournaments.index')],
+        'tournaments.archive' => fn () => [route('tournaments.archive')],
         'tournaments.show' => fn () => [
             route('tournaments.show', openTournament(['name' => 'Halving Cup'])),
             route('tournaments.show', seoLobbyTournament()),
@@ -129,8 +149,13 @@ function seoRouteFixtures(): array
         'tournaments.tv' => fn () => [route('tournaments.tv', openTournament(['name' => 'TV Cup']))],
         'invites.link' => fn () => [app(InviteLinks::class)->create(User::factory()->create(), InviteLinkType::Blitz)->url()],
         'board.lobby' => fn () => array_map(fn (string $slug): string => route('board.lobby', $slug), array_keys($registry()->boards())),
+        'board.blockspace-practice' => fn () => array_key_exists(Blockspace::SLUG, $registry()->boards()) ? [route('board.blockspace-practice')] : [],
         'board.correspondence' => fn () => array_map(fn (string $slug): string => route('board.correspondence', $slug), array_keys($registry()->boards())),
         'board.show' => fn () => array_map(fn (string $slug): string => route('board.show', mempoolBoard($slug, ['status' => BoardGameStatus::Active])), array_keys($registry()->boards())),
+        // Practice against bots (DerCaddy, 2026-10-23): only Blockli has bots, every other board game's practice is a 404.
+        'board.practice' => fn () => array_key_exists(Blockli::SLUG, $registry()->boards()) ? [route('board.practice', Blockli::SLUG)] : [],
+        // Go practice (DerCaddy, 2026-10-27): one page for all sizes, while one is switched on.
+        'board.go-practice' => fn () => Go::home() !== null ? [route('board.go-practice')] : [],
         'stacker.play' => fn () => [route('stacker.play')],
         // The replays page with last week's first place on it: a verified run of an ended week, on its board.
         'stacker.replays' => function (): array {

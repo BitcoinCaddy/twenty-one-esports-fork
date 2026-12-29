@@ -14,6 +14,10 @@ namespace App\Support\Tournaments\Engine;
  * Median Buchholz: the sum of the opponents' points without the best and the
  * worst of them (with fewer than three opponents, the plain sum). A bye is
  * no opponent and adds nothing.
+ *
+ * `$perLeg` (FormatOptions::$legPoints): the games of a two-leg pairing count
+ * one by one, as results of their own ({@see perLeg()}); `$legs` of them, the
+ * length of a combined tournament's sequence (FormatOptions::legCount()).
  */
 final class Standings
 {
@@ -24,8 +28,12 @@ final class Standings
      * @param  list<string>  $tieBreaks
      * @return list<StandingRow> first place first
      */
-    public static function table(array $entrants, array $games, float $win = 1.0, float $tie = 0.5, float $bye = 1.0, string $rankBy = 'points', array $tieBreaks = []): array
+    public static function table(array $entrants, array $games, float $win = 1.0, float $tie = 0.5, float $bye = 1.0, string $rankBy = 'points', array $tieBreaks = [], bool $perLeg = false, int $legs = 2): array
     {
+        if ($perLeg) {
+            $games = self::perLeg($games, $legs);
+        }
+
         /** @var array<int, StandingRow> $rows */
         $rows = [];
 
@@ -92,6 +100,64 @@ final class Standings
     }
 
     /**
+     * The table with the entries in `$out` (disqualified) below all others, each part in its order, ranks renumbered
+     * (user 2026-10-25: a disqualified entry stood above players who kept playing).
+     *
+     * @param  list<StandingRow>  $rows
+     * @param  list<int>  $out
+     * @return list<StandingRow>
+     */
+    public static function outLast(array $rows, array $out): array
+    {
+        $ordered = [...array_filter($rows, fn (StandingRow $row): bool => ! in_array($row->entrant, $out, true)), ...array_filter($rows, fn (StandingRow $row): bool => in_array($row->entrant, $out, true))];
+
+        foreach ($ordered as $index => $row) {
+            $row->rank = $index + 1;
+        }
+
+        return $ordered;
+    }
+
+    /**
+     * Each game of a two-leg pairing as a result of its own (DerCaddy, 2026-10-18: "Wenn man zwei Spiele
+     * gegeneinander spielt, sollte man dann auch zwei Punkte bekommen können"): a win 1 and a draw ½ per game, so
+     * up to two points per pairing; wins, draws, losses, head-to-head and Buchholz count games. A pairing decided
+     * without its games (a no-show, a forfeit, a result the directors entered) counts for all `$legs` of them (a
+     * combined tournament's sequence plays more than two, FormatOptions::legCount()); a bye stays a bye.
+     *
+     * @param  list<array{0: int, 1: int|null, 2: MatchResult}>  $games
+     * @return list<array{0: int, 1: int|null, 2: MatchResult}>
+     */
+    public static function perLeg(array $games, int $legs = 2): array
+    {
+        $out = [];
+
+        foreach ($games as [$a, $b, $result]) {
+            if ($b === null) {
+                $out[] = [$a, $b, $result];
+
+                continue;
+            }
+
+            if ($result->legs === []) {
+                array_push($out, ...array_fill(0, max(1, $legs), [$a, $b, $result]));
+
+                continue;
+            }
+
+            foreach ($result->legs as [$first, $second]) {
+                $out[] = [$a, $b, match (true) {
+                    $first > $second => MatchResult::win(0, [$first, $second]),
+                    $second > $first => MatchResult::win(1, [$first, $second]),
+                    default => MatchResult::draw([$first, $second]),
+                }];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * Sort by the first criterion, split the ties, and sort each tie by the
      * next criterion. Head-to-head only counts games among the tied entrants.
      *
@@ -104,6 +170,15 @@ final class Standings
     {
         if (count($rows) <= 1 || $criteria === []) {
             usort($rows, fn (StandingRow $a, StandingRow $b): int => $a->seed <=> $b->seed);
+
+            // Nothing split them: the seed order stands in, and each row knows who it is level with (FirstPlaceTie).
+            if (count($rows) > 1) {
+                $tied = array_map(fn (StandingRow $row): int => $row->entrant, $rows);
+
+                foreach ($rows as $row) {
+                    $row->tiedWith = array_values(array_diff($tied, [$row->entrant]));
+                }
+            }
 
             return $rows;
         }

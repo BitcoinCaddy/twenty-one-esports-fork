@@ -16,6 +16,7 @@ use App\Support\Chess\ChessGameService;
 use App\Support\Chess\ChessTeamMatches;
 use App\Support\Clans\ClanStats;
 use App\Support\Dock\OpenMatches;
+use App\Support\Engagement\HomeHub;
 use App\Support\Pages\RulesPage;
 use App\Support\Players\RecentResults;
 use App\Support\Series\ChallengeDraft;
@@ -115,8 +116,9 @@ test('the clan page shows the public rapid lineup, the next team match and a tea
         ->assertSeeHtml('data-test="clan-team-matches"')
         ->assertSeeHtml('data-test="rapid-lineup"')
         ->assertSee($a->seats->first()->user->name)
-        ->assertSeeInOrder(['data-test="team-match-row"', $match->label(), $b->clan->name, 'rapid · 2 boards'], false)
-        ->assertSeeHtml('href="'.route('challenges.create', ['to' => $a->id]).'" class="inline-flex h-11 items-center rounded-md border border-line px-4');
+        ->assertSeeInOrder(['data-test="team-match-row"', $match->label(), $b->clan->name, 'Chess · 2 boards'], false)
+        // One lineup: one field under "Challenge:", across both phone columns.
+        ->assertSeeInOrder(['data-test="team-challenges-label">Challenge:</span>', 'href="'.route('challenges.create', ['to' => $a->id]).'"', 'class="rv-b2 min-w-0 px-3 max-sm:col-span-2"', '<span class="truncate">Chess</span>'], false);
 
     // A member sees no challenge against the own clan.
     $this->actingAs($a->clan->owner)->get(route('clans.show', $a->clan))->assertOk()->assertDontSeeHtml('data-test="challenge-team-match"');
@@ -161,20 +163,19 @@ test('the Team filter on /matches lists the team matches only, and the table nam
         ->call('pickGame', 'team')->assertSet('game', 'team')->assertSee($match->label())->assertDontSeeHtml('data-test="chess-row"');
 });
 
-test('home shows a live team match with its score, and its result among the latest results', function () {
+test('a live team match is among the hub\'s live ones, and its result among the latest results', function () {
     ['match' => $match] = surfaceTeamMatch(start: true);
+    $hub = fn () => new HomeHub(null);
 
-    $this->get(route('home'))->assertOk()
-        ->assertSeeHtml('data-test="live-team-match"')
-        ->assertSeeInOrder([$match->sideName('challenger'), '0 : 0', $match->sideName('challenged')]);
+    // Home no longer lists them (board Main); the mempool carries the match (MempoolStrip), HomeHub keeps the lists.
+    expect($hub()->liveTeamMatches()->modelKeys())->toBe([$match->id]);
 
     $boards = surfaceBoards($match);
     surfaceWhiteWins($boards[1]);
     surfaceWhiteWins($boards[2]);
 
-    $this->get(route('home'))->assertOk()
-        ->assertDontSeeHtml('data-test="live-team-match"')
-        ->assertSee(__(':a drew with :b', ['a' => $match->sideName('challenger'), 'b' => $match->sideName('challenged')]));
+    expect($hub()->liveTeamMatches()->modelKeys())->toBe([])
+        ->and(collect($hub()->results())->contains(fn (array $result): bool => $result['draw'] && $result['winner'] === $match->sideName('challenger')))->toBeTrue();
 });
 
 test('the profile names a board game as a board of its team match, and the team result with its board points', function () {
@@ -298,7 +299,7 @@ test('the stream bot posts a live team match with its boards, never as a best-of
     $messages = app(StreamBotBuilders::class)->build('live_series', CarbonImmutable::now());
 
     expect($messages)->toHaveCount(1)
-        ->and($messages[0]->content)->toContain($match->challenger_name.' vs '.$match->challenged_name)->toContain('2 boards')->not->toContain('best of');
+        ->and($messages[0]->content)->toContain($match->challenger_name)->toContain($match->challenged_name)->toContain('2 Bretter')->not->toContain('Best of');
 });
 
 test('the online list carries the rapid Elo, labelled', function () {

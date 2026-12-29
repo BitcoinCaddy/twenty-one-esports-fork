@@ -27,27 +27,27 @@ beforeEach(function () {
     $this->travelTo(CarbonImmutable::parse('2026-10-05 10:00:00', 'UTC'));
 });
 
-test('home shows one line per game with its cover and both regions, and no board', function () {
+test('home lists every open cup as one row with its cover and seats in this week\'s list, and no board', function () {
     cupTick();
 
-    $html = $this->get(route('home'))->assertOk()->getContent();
+    $week = str($this->get(route('home'))->assertOk()->getContent())->after('data-test="home-week"')->before('</section>')->toString();
 
-    expect(substr_count($html, 'data-test="cup-line"'))->toBe(2)
-        ->and(substr_count($html, 'data-test="cup-line-cover"'))->toBe(2)
-        ->and(substr_count($html, 'data-test="cup-mention"'))->toBe(4)
-        ->and($html)->toContain('data-test="cup-compact"', 'data-test="cup-board-all"')
-        ->not->toContain('data-test="cup-group-cover"', 'data-test="cup-filters"');
+    // Two games, two regions each (Main.dc.html "Läuft diese Woche").
+    expect(substr_count($week, 'data-test="week-row"'))->toBe(4)
+        ->and(substr_count($week, 'data-game-cover='))->toBe(4)
+        ->and(substr_count($week, 'data-test="seats"'))->toBe(4)
+        ->and($week)->not->toContain('data-test="cup-filters"');
 });
 
-test('the tournaments page shows the states as one bar with icon, count and word each', function () {
+test('the tournaments page shows what is open and what runs as two tables, each with its count', function () {
     openTournament(['name' => 'Autumn Blitz']);
-    runningChess(TournamentFormat::SingleElimination, 4);
+    runningChess(TournamentFormat::SingleElimination, 4)->forceFill(['published_at' => now()])->save();
 
     $html = $this->get(route('tournaments.index'))->assertOk()->getContent();
 
-    expect($html)->toContain('data-test="state-segment-signup"', 'data-test="state-segment-running"', 'data-test="state-count-finished"')
-        // A state with nothing in it has its legend entry, no segment.
-        ->not->toContain('data-test="state-segment-finished"');
+    expect($html)->toContain('data-test="open-tournaments"', 'data-test="running-tournaments"')
+        ->and(substr_count($html, 'data-test="open-row"'))->toBe(1)
+        ->and(substr_count($html, 'data-test="running-row"'))->toBe(1);
 });
 
 test('off air, /live shows the next tournament with its cover and its places', function () {
@@ -59,8 +59,14 @@ test('off air, /live shows the next tournament with its cover and its places', f
         ->assertSee('0 of 12 spots taken');
 });
 
-test('the season page splits the share cap per era as a bar', function () {
-    $this->get(route('mining'))->assertOk()->assertSeeHtml('data-test="share-cap-bar"');
+test('the season page shows the shares of the supply as one bar and what a win pays as a bar per era', function () {
+    // The pay bars follow the first game that mines: so rated chess is open here.
+    config(['esports.chess.rated_queue' => true]);
+    $html = (string) $this->get(route('mining.chain'))->assertOk()->assertSeeHtml('data-test="share-cap-bar"')->getContent();
+
+    // One bar per era of a game (6 by default) and the split of the supply: the 7 pictures tests/Browser/VisualPassTest.php waits for.
+    expect(substr_count($html, 'data-test="era-pay-bar"'))->toBe(6)
+        ->and(substr_count($html, 'data-test="share-cap-bar"'))->toBe(1);
 });
 
 test('the clans page folds its numbers into one line above the clan cards, and shows the map only with a meetup pin', function () {
@@ -96,10 +102,11 @@ test('empty tournament and clan states show the real next tournament and clans w
     $visitor = $this->get(route('players.show', $player->npub))->assertOk()->getContent();
     expect($visitor)->toContain('data-test="open-picture"')->not->toContain('data-test="open-picture-cta"', 'data-test="join-picture-cta"');
 
-    // /me: the clan state has one button now.
+    // /me: the clan state has one button, "Find a clan" (Profile.dc.html, P7: no picture beside it).
     $me = $this->actingAs($player)->get(route('dashboard'))->assertOk()->getContent();
-    expect(substr_count(str($me)->after('data-test="me-clan"')->before('data-test="me-looking"')->toString(), 'href="'.route('clans.index').'"'))->toBe(2)
-        ->and(str($me)->after('data-test="me-clan"')->before('data-test="me-looking"')->toString())->not->toContain(route('clans.create'));
+    $clanPart = str($me)->after('data-test="me-clan"')->before('data-test="me-settings"')->toString();
+    expect(substr_count($clanPart, 'href="'.route('clans.index').'"'))->toBe(1)
+        ->and($clanPart)->not->toContain(route('clans.create'));
 });
 
 test('the casual challenge picks the game by its cover, one radio per game', function () {

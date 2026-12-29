@@ -34,6 +34,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $lud16
  * @property PayoutStatus $status
  * @property string|null $reason
+ * @property array<string, mixed>|null $debug what the last failed attempt saw (LNURL, invoice, failed checks, wallet error)
  * @property string|null $bolt11
  * @property string|null $payment_hash
  * @property Carbon|null $invoice_expires_at
@@ -62,6 +63,7 @@ class TournamentPayout extends Model
             'amount_sats' => 'integer',
             'status' => PayoutStatus::class,
             'invoice_expires_at' => 'datetime',
+            'debug' => 'array',
             'fees_msats' => 'integer',
             'attempts' => 'integer',
             'lease_until' => 'datetime',
@@ -95,6 +97,23 @@ class TournamentPayout extends Model
             ['preimage', $preimage],
             ['alt', 'Esports payout: '.$tournament->name.', place '.$this->place.', '.$this->amount_sats.' sats'],
         ];
+    }
+
+    /**
+     * The name a public page shows for this payout: the entry's name as the bracket shows it, never the account name
+     * stored beside it (plan "Refactor und Design-Revamp", P6: /tournaments/2 showed "Industrie_KPI" in the bracket
+     * and "UWE" in the payouts for the same player). A team's share names the team and the player of the share.
+     * Without an entry (deleted) the stored name.
+     */
+    public function publicName(): string
+    {
+        $participant = $this->participant;
+
+        if ($participant === null) {
+            return $this->name;
+        }
+
+        return count($participant->memberIds()) > 1 ? $participant->name.': '.$this->name : $participant->name;
     }
 
     /**

@@ -26,8 +26,10 @@ use App\Support\StreamBot\StreamBotCopy;
 use App\Support\StreamBot\StreamBotPublisher;
 use App\Support\StreamBot\TournamentNotes;
 use App\Support\TwentyOne\PublishResult;
+use App\Support\Voice\VoiceAgent;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
+use Laravel\Ai\Prompts\AgentPrompt;
 use Tests\Support\BlockfillOn;
 use Tests\Support\FakeStackerVerifier;
 use Tests\Support\TestSigner;
@@ -36,7 +38,8 @@ beforeEach(function () {
     Cache::flush();
     $this->app->instance(Verifier::class, new FakeStackerVerifier);
     $this->relays = topNoteRelays();
-    config(['esports.league.nsec' => (new TestSigner)->secret]);
+    // The spam gate's repetition rules (BotVoiceTest, TournamentNotesTest) are not what this file tests: its weeks link the same page.
+    config(['esports.league.nsec' => (new TestSigner)->secret, 'esports.voice.spam.enabled' => false]);
     BlockfillOn::play();
 
     // Monday morning: week 41 (from Monday 2026-10-05 00:00 Berlin) opens with its 31923, and its week note goes out.
@@ -242,7 +245,7 @@ test('the note tags the player (nostr:npub1… and p), names the time, the gap t
     // The week's second first-place note takes the type's second wording (ProfileNotes).
     expect($note->kind)->toBe(1)
         ->and($note->content)->toBe(
-            'New name on top of Blockfill Week 41, 2026: '.topNoteNpub('Ben').".\n"
+            '🥇 New name on top of Blockfill Week 41, 2026: '.topNoteNpub('Ben').".\n"
             ."⏱️ 0:50.000, 1.666 s faster than the first place before\n"
             .'👉 '.route('stacker.play')."\n\nnostr:".$naddr)
         ->and(route('stacker.play'))->toEndWith('/blockfill')
@@ -345,3 +348,25 @@ test('a player without a valid Nostr key is named plainly, with no p tag', funct
         ->and($note->tagsNamed('p'))->toBe([])
         ->and(StreamBotCopy::violations($text, $note->tags))->toBe([]);
 });
+
+test('with its switches on, the league voice writes the first-place note in English, the player tagged, the link and naddr kept; off, the template', function (bool $on) {
+    config(['esports.voice.functions.note_weekly' => $on, 'esports.voice.channels.profile_note.enabled' => true]);
+    VoiceAgent::fake([['text' => 'Wow. {@player} leads the week now.', 'canon_id' => null, 'mood' => 'hype']]);
+    topNoteRun('Ada', 3100);
+    topNoteTick('2026-10-07 12:00:00');
+
+    $note = topNotes($this->relays)[0];
+    [$text] = explode("\n\nnostr:", $note->content, 2);
+
+    expect($note->tagsNamed('p'))->toHaveCount(1)
+        ->and($note->content)->toContain("\n\nnostr:naddr1")
+        ->and(StreamBotCopy::violations($text, $note->tags))->toBe([]);
+
+    if ($on) {
+        expect($text)->toBe('Wow. '.topNoteNpub('Ada')." leads the week now.\n👉 ".route('stacker.play'));
+        VoiceAgent::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Sprache: Englisch'));
+    } else {
+        expect($text)->toStartWith('🥇');
+        VoiceAgent::assertNeverPrompted();
+    }
+})->with(['on' => true, 'off' => false]);

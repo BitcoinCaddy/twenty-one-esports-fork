@@ -24,6 +24,7 @@ use App\Models\Tournament;
 use App\Models\TournamentMatch;
 use App\Models\TournamentParticipant;
 use App\Models\TournamentRound;
+use App\Models\TournamentStage;
 use App\Models\User;
 use App\Support\Board\BoardGameService;
 use App\Support\Board\BoardRuleViolation;
@@ -111,8 +112,9 @@ final class TournamentMatchMaker
      */
     public function startReady(Tournament $tournament): void
     {
-        // Paused (P18): nothing new starts until it is resumed. A game switched off since (its profile is a stand-in) starts nothing.
-        if ($tournament->status !== TournamentStatus::Running || $tournament->isPaused() || $tournament->profile()->isUnknown()) {
+        // Paused (P18) or in its night pause (NightPause): nothing new starts until it goes on. A game switched off since (its
+        // profile is a stand-in) starts nothing.
+        if ($tournament->status !== TournamentStatus::Running || $tournament->isPaused() || $tournament->profile()->isUnknown() || NightPause::activeFor($tournament) !== null) {
             return;
         }
 
@@ -131,6 +133,11 @@ final class TournamentMatchMaker
 
         foreach ($matches as $match) {
             if ($tournament->isDirectorMode() && $match->tournament_round_id !== $current?->id) {
+                continue;
+            }
+
+            // A side that is out (disqualified, withdrawn): no game starts, TournamentRunner::forfeitWithdrawn() decides it.
+            if ($match->slots->contains(fn ($slot): bool => TournamentRunner::isOut($tournament, $slot->participant))) {
                 continue;
             }
 
@@ -206,7 +213,7 @@ final class TournamentMatchMaker
 
     /**
      * Start one match inside startReady()'s transaction. Null when the
-     * tournament is paused or no longer running, false when the match
+     * tournament is paused (by hand or in its night pause) or no longer running, false when the match
      * cannot start now, true when it started.
      *
      * @throws TournamentRuleViolation
@@ -215,7 +222,7 @@ final class TournamentMatchMaker
     {
         $locked = Tournament::query()->lockForUpdate()->find($tournament->id);
 
-        if ($locked === null || $locked->status !== TournamentStatus::Running || $locked->isPaused()) {
+        if ($locked === null || $locked->status !== TournamentStatus::Running || $locked->isPaused() || NightPause::activeFor($locked) !== null) {
             return null;
         }
 
@@ -273,6 +280,12 @@ final class TournamentMatchMaker
             return true;
         }
 
+        // A combined tournament (FormatOptions::$games, DerCaddy 2026-11-11): leg by leg in the game it is due in,
+        // chess or a board game, in the organizer's order; directors enter its results as for its own game.
+        if ($tournament->formatOptions()->sequence() && ! $tournament->isDirectorMode()) {
+            return ! self::needsCombinedGame($match, $tournament) || $this->startCombined($tournament, $match, $a, $b, $acceptedBy) !== null;
+        }
+
         if ($tournament->profile()->isChess()) {
             if ($tournament->isDirectorMode()) {
                 $this->pinPairing($tournament, $match, $a, $b);
@@ -286,7 +299,7 @@ final class TournamentMatchMaker
         // A board game other than chess (plan "Mühle und Dame", P5): one game on the board game core,
         // started as a chess game is; in director mode played elsewhere, with the result entered.
         if ($tournament->profile()->isBoard()) {
-            if (! $tournament->isDirectorMode() && self::needsBoardGame($match)) {
+            if (! $tournament->isDirectorMode() && self::needsBoardGame($match, $tournament)) {
                 return $this->startBoardGame($tournament, $match, $a, $b, $acceptedBy) !== null;
             }
 
@@ -317,13 +330,15 @@ final class TournamentMatchMaker
      * A round-robin match of a one-day players tournament (the format, or
      * the groups of Two Stage) whose sides still have a match of an earlier
      * round of the same stage to finish: it waits for them, so nobody plays
-     * two series at once, and nobody waits for an unrelated match. Daily
-     * chess starts every round-robin game at once (the estimator plans it
-     * so), and directors open one round at a time themselves.
+     * two series at once, and nobody waits for an unrelated match.
+     * Correspondence play starts every round-robin game at once unless the
+     * organizer chose one round after another (FormatOptions::$atOnce; the
+     * estimator plans it so), and directors open one round at a time
+     * themselves.
      */
     public static function waitsForEarlierRound(Tournament $tournament, TournamentMatch $match): bool
     {
-        if ($tournament->isDirectorMode() || $tournament->profile()->isDaily() || $match->round->stage->format !== TournamentFormat::RoundRobin) {
+        if (! self::queuesRounds($tournament, $match->round->stage)) {
             return false;
         }
 
@@ -334,6 +349,18 @@ final class TournamentMatchMaker
             ->whereHas('round', fn ($round) => $round->where('tournament_stage_id', $match->round->tournament_stage_id)->where('number', '<', $match->round->number))
             ->whereHas('slots', fn ($slot) => $slot->whereIn('tournament_participant_id', $sides))
             ->exists();
+    }
+
+    /**
+     * Whether a stage starts its round-robin matches one after another per
+     * player ({@see waitsForEarlierRound()}): not in correspondence play
+     * that starts them all at once (FormatOptions::roundsAtOnce()), nor for
+     * directors, who open the rounds themselves.
+     */
+    public static function queuesRounds(Tournament $tournament, TournamentStage $stage): bool
+    {
+        return ! $tournament->isDirectorMode() && $stage->format === TournamentFormat::RoundRobin
+            && ! $tournament->formatOptions()->roundsAtOnce($tournament->profile());
     }
 
     /**
@@ -356,21 +383,110 @@ final class TournamentMatchMaker
     }
 
     /**
+     * The latest game of a combined pairing, chess or board game, that the league has not set aside (`replaced_through`,
+     * read per kind of game as the match does): the one of the highest leg (`tournament_leg`), the latest try within
+     * it. What decides whether the next one is due, and whether a restart keeps its colours.
+     */
+    public static function lastLeg(TournamentMatch $match, Tournament $tournament): BoardGame|ChessGame|null
+    {
+        $latest = fn (BoardGame|ChessGame $model): BoardGame|ChessGame|null => $model->newQuery()->where('tournament_match_id', $match->id)
+            ->where('id', '>', $model instanceof ChessGame ? (int) $match->replaced_through : $match->boardReplacedThrough())->orderByDesc('tournament_leg')->orderByDesc('id')->first();
+        $chess = $latest(new ChessGame);
+        $board = $latest(new BoardGame);
+
+        if ($chess === null || $board === null) {
+            return $chess ?? $board;
+        }
+
+        // A leg is played on one table: the two never share a leg.
+        return (int) $chess->tournament_leg > (int) $board->tournament_leg ? $chess : $board;
+    }
+
+    /**
+     * A combined pairing needs its next game ({@see TournamentRunner::legGame()}): none yet; the last one ended and the
+     * match is still open (the next leg or a decider); or it was aborted because White missed the first move, restarted
+     * `first_move_restarts` times as any tournament game.
+     */
+    public static function needsCombinedGame(TournamentMatch $match, Tournament $tournament): bool
+    {
+        $last = self::lastLeg($match, $tournament);
+
+        // Each leg restarts on its own (TournamentRunner::abortedInLeg()): a repeated game does not share its restarts.
+        return match (true) {
+            $last === null => true,
+            $last instanceof ChessGame && $last->status === ChessGameStatus::Aborted => TournamentRunner::abortedInLeg($match, $last) <= TournamentRunner::firstMoveRestarts(),
+            $last instanceof BoardGame && $last->status === BoardGameStatus::Aborted => TournamentRunner::abortedInLeg($match, $last) <= TournamentRunner::firstMoveRestarts(),
+            $last instanceof ChessGame ? $last->status === ChessGameStatus::Finished : $last->status === BoardGameStatus::Finished => $match->result === null,
+            default => false,
+        };
+    }
+
+    /**
+     * The next game of a combined pairing, in the game its leg is due in (TournamentRunner::legGame()), its leg kept on
+     * the game (`tournament_leg`: 1..N for the sequence, N+1… for the deciders). The colours go per game: each game's
+     * first leg draws them by lot, every later leg of that game, a decider included, swaps them against its previous
+     * leg ([chess, Blockli, chess]: the second chess leg swaps the first), and a restart after a missed first move
+     * keeps them. Rated as any tournament game, each game on its own ladder (Tournament::openLadderFor()).
+     */
+    private function startCombined(Tournament $tournament, TournamentMatch $match, TournamentParticipant $a, TournamentParticipant $b, ?User $acceptedBy = null): ChessGame|BoardGame|null
+    {
+        $first = User::query()->find($a->memberIds()[0] ?? 0);
+        $second = User::query()->find($b->memberIds()[0] ?? 0);
+
+        if ($first === null || $second === null) {
+            return null;
+        }
+
+        $last = self::lastLeg($match, $tournament);
+        $legs = TournamentRunner::finishedLegs($match, $tournament);
+        $leg = $legs->count() + 1;
+        $slug = TournamentRunner::legGame($tournament, $legs->count());
+        $aborted = $last !== null && $last->tournament_leg === $leg
+            && ($last instanceof ChessGame ? $last->status === ChessGameStatus::Aborted : $last->status === BoardGameStatus::Aborted);
+        $previous = $legs->last(fn (BoardGame|ChessGame $game): bool => ($game instanceof ChessGame ? 'chess' : $game->game) === $slug);
+        $swap = match (true) {
+            $aborted => (int) $last->white_id !== $first->id,
+            $previous !== null => (int) $previous->white_id === $first->id,
+            default => Lottery::odds(1, 2)->winner(fn (): bool => true)->loser(fn (): bool => false)->choose(),
+        };
+        [$white, $black] = $swap ? [$second, $first] : [$first, $second];
+
+        try {
+            $game = $slug === 'chess'
+                ? $this->chess->start($white, $black, $tournament->mode, null, $this->chessPin($tournament, $white, $black), $match->id,
+                    ChessGame::query()->where('tournament_match_id', $match->id)->count() + 1)
+                : $this->boards->start($slug, $white, $black, $tournament->mode, $match->id,
+                    BoardGame::query()->where('tournament_match_id', $match->id)->count() + 1, TournamentDeadlines::checkinSeconds($tournament),
+                    $this->chessPin($tournament, $white, $black));
+        } catch (ChessRuleViolation|BoardRuleViolation) {
+            // Busy in another live game, or the game is switched off: the next run tries again.
+            return null;
+        }
+
+        $game->forceFill(['tournament_leg' => $leg])->save();
+        $this->cupNotices->gameStarted($tournament, $game, $acceptedBy);
+
+        return $game;
+    }
+
+    /**
      * A board game match needs a (new) game as a chess match does
      * ({@see needsGame()}): none yet, a knockout draw (replayed with the
      * colours swapped, at most `drawn_replays` times), or a game aborted
      * because White missed the first move (restarted `first_move_restarts` times).
+     * Every app caller passes the tournament it holds; the match's own relation
+     * is read only for a caller without one (tests), once a finished game asks.
      */
-    public static function needsBoardGame(TournamentMatch $match): bool
+    public static function needsBoardGame(TournamentMatch $match, ?Tournament $tournament = null): bool
     {
         $game = $match->boardGame;
 
         return match (true) {
-            $game === null, $match->isReplaced($game->id) => true,
+            $game === null, $match->isBoardReplaced($game->id) => true,
             $game->status === BoardGameStatus::Aborted => TournamentRunner::abortedBoardGames($match) <= TournamentRunner::firstMoveRestarts(),
             // Two legs (plan "Blockli", P4): a finished game of an undecided match calls the next leg or the decider.
-            $game->status === BoardGameStatus::Finished && TournamentRunner::playsTwoLegs($game->game) => $match->result === null,
-            $game->status === BoardGameStatus::Finished && $game->result === '1/2-1/2' && ! TournamentRunner::allowsDraw($match) => TournamentRunner::drawnBoardGames($match) <= TournamentRunner::drawnReplays($match->tournament),
+            $game->status === BoardGameStatus::Finished && TournamentRunner::twoLegs($match, $tournament ?? $match->tournament) => $match->result === null,
+            $game->status === BoardGameStatus::Finished && $game->result === '1/2-1/2' && ! TournamentRunner::allowsDraw($match) => TournamentRunner::drawnBoardGames($match) <= TournamentRunner::drawnReplays($tournament ?? $match->tournament),
             default => false,
         };
     }
@@ -502,11 +618,14 @@ final class TournamentMatchMaker
         // Slot 0 has White; a knockout replay after a draw swaps the colours, a restart keeps them. Two legs
         // (plan "Blockli", P4): the second leg swaps them too; the first decider after 1:1 draws them by lot, in the
         // tournament's own mode (user, 2026-10-07: the board games are correspondence only, so no blitz decider).
-        $last = $match->boardGame !== null && ! $match->isReplaced($match->boardGame->id) ? $match->boardGame : null;
+        $last = $match->boardGame !== null && ! $match->isBoardReplaced($match->boardGame->id) ? $match->boardGame : null;
         $swap = $last !== null && ($last->status === BoardGameStatus::Aborted ? $last->white_id !== $first->id : $last->white_id === $first->id);
         $mode = $tournament->mode;
 
-        $finished = TournamentRunner::playsTwoLegs($tournament->game) ? TournamentRunner::finishedBoardGames($match)->count() : 0;
+        $twoLegs = TournamentRunner::twoLegs($match, $tournament);
+        $finished = $twoLegs ? TournamentRunner::finishedBoardGames($match)->count() : 0;
+        // A combined tournament (FormatOptions::$games) never comes here: startCombined() plays its legs.
+        $slug = (string) $tournament->game;
 
         if ($finished >= 2) {
             $swap = $last?->status === BoardGameStatus::Finished && $finished === 2
@@ -518,7 +637,7 @@ final class TournamentMatchMaker
 
         try {
             // Rated as a tournament chess game is (P6): the frozen ladder still open and the trust gate passing at the pairing.
-            $game = $this->boards->start($tournament->game, $white, $black, $mode, $match->id,
+            $game = $this->boards->start($slug, $white, $black, $mode, $match->id,
                 BoardGame::query()->where('tournament_match_id', $match->id)->count() + 1, TournamentDeadlines::checkinSeconds($tournament),
                 $this->chessPin($tournament, $white, $black));
         } catch (BoardRuleViolation) {
@@ -623,10 +742,13 @@ final class TournamentMatchMaker
             ?? throw new TournamentRuleViolation('no_players', "Tournament match {$match->id} has no player with an account left.");
         $start = CasualCups::seriesStartsAt($match);
         $pinned = CasualMatches::pinned();
+        $night = NightPause::pin($tournament);
         $now = now();
 
+        $number = MatchNumber::query()->create(['user_id' => $numberOwner, 'used_at' => $now])->id;
+
         $series = SeriesMatch::query()->create([
-            'number' => MatchNumber::query()->create(['user_id' => $numberOwner, 'used_at' => $now])->id,
+            'number' => $number,
             'game' => $tournament->game,
             'mode' => $tournament->mode,
             'best_of' => $this->bestOf($tournament, $match, $mode === null ? [1, 3] : $mode->bestOf),
@@ -644,13 +766,16 @@ final class TournamentMatchMaker
             'respond_by' => $now,
             'start_at' => $start,
             'answered_at' => $now,
-            'ready_by' => $start->addMinutes($pinned['checkin_after_minutes'] ?? 10),
-            'casual' => [...$pinned, 'scheduled_at' => $start->getTimestamp()],
+            // The night pause (NightPause): the check-in close, like every casual clock of the cup's series, stops in it.
+            'ready_by' => NightPause::addSeconds($night === false ? null : $night, $start, (int) ($pinned['checkin_after_minutes'] ?? 10) * 60),
+            'casual' => [...$pinned, 'scheduled_at' => $start->getTimestamp(), 'night_pause' => $night],
             'origin' => SeriesMatch::ORIGIN_CUP,
             'host_side' => SeriesMatch::SIDES[random_int(0, 1)],
             'sides' => ['challenger' => $a->memberIds(), 'challenged' => $b->memberIds()],
             'tournament_match_id' => $match->id,
             'tournament_attempt' => 1,
+            // The league's lobby, the higher seed hosting it (P5, user 2026-10-10); a game without one keeps the drawn host.
+            ...LeagueLobby::forSeries($tournament->game, $number, $a, $b),
         ]);
 
         app(CasualMatches::class)->announce($series);
@@ -690,8 +815,10 @@ final class TournamentMatchMaker
             }
         }
 
+        $number = MatchNumber::query()->create(['user_id' => $numberOwner, 'used_at' => $now])->id;
+
         $series = SeriesMatch::query()->create([
-            'number' => MatchNumber::query()->create(['user_id' => $numberOwner, 'used_at' => $now])->id,
+            'number' => $number,
             'game' => $tournament->game,
             'mode' => $tournament->mode,
             'best_of' => $bestOf,
@@ -722,6 +849,8 @@ final class TournamentMatchMaker
             'sides' => $sides === [] ? null : $sides,
             // The league runs the deadlines where the players report; pinned now, so a later edit reaches only later pairings (P18).
             'deadlines' => $tournament->isDirectorMode() ? null : TournamentDeadlines::forSeries($tournament, $bestOf),
+            // The league's lobby for every tournament match (P5, user 2026-10-10), so the directors can always watch.
+            ...LeagueLobby::forSeries($tournament->game, $number, $a, $b),
         ]);
 
         if ($league !== null && $pin !== null) {

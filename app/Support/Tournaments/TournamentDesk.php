@@ -10,15 +10,20 @@ use App\Models\TournamentSignup;
 use App\Models\User;
 use App\Support\Board;
 use App\Support\Notifications\DmRelays;
+use App\Support\SeasonChain\LeagueKey;
 use App\Support\TwentyOne\Stream\TournamentLiveSlides;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * The tournament desk (user, 2026-10-03: "pro Turnier einen Turnierleiter-Chat
  * auch als ephemeral Chat Nostr-Gruppe, damit alle Spieler mit der
  * Turnierleitung chatten können"): one private NIP-17 group per tournament,
  * run in the browser by resources/js/deskChat.js like the match room chat,
- * never through the league server, which cannot read it and stores nothing.
+ * never through the league server, which stores nothing. Each desk message is
+ * also sealed to the desk key (deskKey(), 2026-10-23), which is derived from
+ * the league key: whoever holds the league key could open those copies, though
+ * nothing on the server reads them.
  *
  * Members, read on every page load (NIP-17 sends to the `p` list of the
  * moment):
@@ -124,6 +129,8 @@ final class TournamentDesk
         return [
             'me' => $viewer->pubkey,
             'desk' => $tournament->id,
+            // The tournament's own recipient in every desk message (LeagueKey::desk()): the conversation names the tournament.
+            'deskKey' => self::deskKey($tournament),
             'url' => route('tournaments.show', $tournament).'#desk',
             'members' => array_map(fn (array $member): array => ['pubkey' => $member['pubkey'], 'name' => $member['name'], 'manager' => $member['manager']], $members),
             'manager' => in_array($viewer->pubkey, $managers, true),
@@ -136,6 +143,9 @@ final class TournamentDesk
             'labels' => [
                 'you' => __('you'),
                 'direction' => __('Tournament direction'),
+                'otherRoom' => __('from another group'),
+                'hiddenOne' => __('1 message from someone outside this tournament was hidden.'),
+                'hiddenMany' => __(':count messages from people outside this tournament were hidden.'),
                 'noSigner' => __('No Nostr signer found. Install a Nostr browser extension or use a remote signer.'),
                 'notSent' => __('The message did not reach any relay. Please try again.'),
                 'failed' => __('That did not work. Please try again.'),
@@ -180,5 +190,37 @@ final class TournamentDesk
             ->flatMap(fn (TournamentParticipant $entry): array => $entry->memberIds())->all();
 
         return array_values(array_unique(array_map(intval(...), [...$signedUp, ...$drawn])));
+    }
+
+    /** The desk key's pubkey (LeagueKey::desk()), null without a league key. Never signs or publishes here: it runs per render. */
+    public static function deskKey(Tournament $tournament): ?string
+    {
+        return LeagueKey::desk($tournament->id)?->pubkey();
+    }
+
+    /**
+     * Publish the desk key's profile ("Tournament desk: <name>", the group's extra member in other clients) and its DM
+     * relay list (10050: where other clients send its copy), once per name (`esports:desk-profiles`). The desk works
+     * without them: the key in the recipients names the tournament. Returns whether it published.
+     */
+    public static function publishProfile(Tournament $tournament): bool
+    {
+        $key = LeagueKey::desk($tournament->id);
+        $flag = 'desk-profile:'.$tournament->id.':'.md5($tournament->name);
+
+        if ($key === null || Cache::has($flag)) {
+            return false;
+        }
+
+        $now = now()->getTimestamp();
+        $key->publish(0, [], (string) json_encode([
+            // English, as everything the league publishes: other players' clients show it.
+            'name' => mb_substr('Tournament desk: '.$tournament->name, 0, 80),
+            'about' => 'The private desk of this tournament: messages here go to its players and its tournament direction. '.route('tournaments.show', $tournament),
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $now);
+        $key->publish(10050, array_map(fn (string $relay): array => ['relay', $relay], array_values(config('esports.chat.relays', []))), '', $now);
+        Cache::forever($flag, true);
+
+        return true;
     }
 }

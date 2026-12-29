@@ -20,12 +20,14 @@ use App\Support\Chess\ChessGameService;
 use App\Support\Chess\ChessSettings;
 use App\Support\Chess\ChessTeamMatches;
 use App\Support\Engagement\WeeklySlots;
+use App\Support\FairPlay\Impersonation;
 use App\Support\Hyper\HyperLobby;
 use App\Support\Hyper\HyperMatches;
 use App\Support\Moderation\LeagueMuteList;
 use App\Support\Moderation\MuteListUnreadable;
 use App\Support\Nostr\NostrKeys;
 use App\Support\Nostr\RelayPublisher;
+use App\Support\Nostr\RelayRetries;
 use App\Support\Nostr\SignedEvent;
 use App\Support\Notifications\BlockZeroNotifications;
 use App\Support\Notifications\BoardNotifications;
@@ -236,6 +238,9 @@ Artisan::command('board:daily-reminders', function (BoardNotifications $notifica
 
 Schedule::command('board:daily-reminders')->everyFiveMinutes()->withoutOverlapping();
 
+// The tournament desks' keys get their profile and DM relays (TournamentDesk::publishProfile(), user 2026-10-23).
+Schedule::command('esports:desk-profiles')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
+
 /*
  * Daily chess deadline reminders (ChessSettings "Remind me when … are left").
  * Each turn gets at most one: the game's `reminded_ply` is claimed with a
@@ -364,6 +369,11 @@ Artisan::command('esports:notification-profile', function (RelayPublisher $publi
  * list (kind 10000) is left alone while ESPORTS_PUBLISH_MUTE_LIST=false: the
  * kill switch stops every send of it, and once it is back on, the writer
  * reads the relays and queues its versions itself (LeagueMuteList).
+ *
+ * Bounded (RelayRetries): a relay gets another try only after its backoff and
+ * at most RelayRetries::MAX_ATTEMPTS in all; the game page then says the copy
+ * stays with the league instead of "retrying" for good. A regular event the
+ * relays never saw past the window is sent by `nostr:heal-unsent`.
  */
 Artisan::command('nostr:republish', function (RelayPublisher $publisher) {
     $relays = config('esports.relays', []);
@@ -384,7 +394,9 @@ Artisan::command('nostr:republish', function (RelayPublisher $publisher) {
         ->where(fn ($query) => $query->whereNotNull('queued_at')->orWhereHas('deliveries'))
         ->whereNotIn('kind', [1059, TournamentSignups::CONSENT])
         ->when($muteListOff, $withoutMuteList)
-        ->whereBetween('created_at', [now()->subDay(), now()->subMinute()])
+        ->whereBetween('created_at', [now()->subHours(RelayRetries::WINDOW_HOURS), now()->subMinute()])
+        // Not settled yet: some configured relay neither accepted it nor ran out of attempts (keeps the limit for open work).
+        ->whereHas('deliveries', fn ($settled) => $settled->whereIn('relay', $relays)->where(fn ($done) => $done->where('accepted', true)->orWhere('attempts', '>=', RelayRetries::MAX_ATTEMPTS)), '<', count($relays))
         ->with('deliveries')
         ->oldest('id')
         ->limit(100)
@@ -407,10 +419,11 @@ Artisan::command('nostr:republish', function (RelayPublisher $publisher) {
         ->get()
         ->unique(fn (NostrEvent $event): string => $event->kind.':'.$event->pubkey.':'.($event->kind >= 30000 ? (string) $event->d : ''))
         ->reverse()
+        ->filter(fn (NostrEvent $event): bool => RelayRetries::dueRelays($event->deliveries, $relays, now()) !== [])
         ->take(100);
 
     foreach ($events->concat($current) as $event) {
-        $missing = array_values(array_filter($relays, fn (string $relay) => $event->deliveries->firstWhere('relay', $relay)?->accepted !== true));
+        $missing = RelayRetries::dueRelays($event->deliveries, $relays, now());
 
         if ($missing !== []) {
             $publisher->publish($event, $missing);
@@ -649,6 +662,13 @@ Artisan::command('esports:trust-run', function (TrustJob $job) {
     try {
         $run = $job->run();
     } catch (TrustJobRefused $refused) {
+        // Another run holds the lock (the one a release dispatched): nothing failed, that run publishes the ranks.
+        if ($refused->alreadyRunning()) {
+            $this->info($refused->getMessage());
+
+            return 0;
+        }
+
         $this->warn($refused->getMessage());
 
         return 1;
@@ -660,6 +680,14 @@ Artisan::command('esports:trust-run', function (TrustJob $job) {
 })->purpose('Compute and publish the trust ranks (anchored-trust-v1)');
 
 Schedule::command('esports:trust-run')->everyFifteenMinutes()->withoutOverlapping();
+
+/*
+ * Account checks (plan "Profile standard and impersonation", P3): the profiles of accounts on members' league
+ * opponent lists for the impersonation check (D13), while that check is switched on, and the received zaps of the
+ * accounts admins look at, for the soft marks. Both read relays, neither ever holds a login.
+ */
+Schedule::command('fair-play:listed-profiles')->hourly()->withoutOverlapping()->onOneServer()->when(fn (): bool => Impersonation::enabled());
+Schedule::command('fair-play:received-zaps')->hourly()->withoutOverlapping()->onOneServer();
 
 /*
  * "Notify me at Block 0": once a planned Block 0 date is set (the chain
@@ -687,6 +715,11 @@ Schedule::command('esports:block0-heads-up')->everyFiveMinutes()->withoutOverlap
  */
 // The last run's output, failing avatar hosts included: prod logs errors only.
 Schedule::command('twentyone:stream:images')->everyTenMinutes()->withoutOverlapping()->sendOutputTo(storage_path('logs/stream-images.log'));
+// New tracks of our Wavlake artists every night (plan "Wavlake-Sync", user 2026-10-17: "jede Nacht einmal ein Sync"):
+// into the overlay music catalog, then a stream restart when something came. In the background: downloads and
+// normalising take minutes.
+Schedule::command('twentyone:music-wavlake-sync')->dailyAt('03:30')->timezone('Europe/Berlin')->withoutOverlapping(180)->onOneServer()->runInBackground()
+    ->sendOutputTo(storage_path('logs/music-wavlake-sync.log'))->when(fn (): bool => config('twentyone.stream.music.wavlake_sync.enabled') === true);
 
 /*
  * Horizon's metrics dashboard stays empty without regular snapshots.
@@ -715,6 +748,8 @@ Schedule::command('twentyone:stream-bot')->everyMinute()->withoutOverlapping()->
  */
 Schedule::command('twentyone:stream-bot:champions')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
 Schedule::command('twentyone:stream-bot:pride')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
+// The tournament recap (TournamentRecapNotes) follows its champion note, off unless esports.recap.notes.enabled.
+Schedule::command('twentyone:stream-bot:recaps')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
 
 /*
  * The same bot posts a note on its own profile for every published tournament
@@ -830,3 +865,58 @@ if (app(GameRegistry::class)->find(TrackmaniaNationsForever::SLUG) !== null) {
     Schedule::command('tmnf:weeks')->hourly()->withoutOverlapping()->onOneServer();
     Schedule::command('twentyone:stream-bot:tmnf')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
 }
+
+/*
+ * TWENTY ONE TV commentary (plan "KI-Stimme der Liga", P6, all off by default):
+ * `caster:script` writes scene scripts ahead and expires stale ones, `caster:chat`
+ * queues reactions to the stream chat and its zaps (reading every 15 s, in the
+ * background so it never holds up the minute's other tasks) and recomputes the
+ * web of trust daily. `caster:news` reads the news segment's headlines from public
+ * feeds every 15 minutes (in the background: a slow feed never holds up the minute),
+ * `caster:followed` the new Nostr notes of the followed profiles every five minutes.
+ * `caster:prune` runs always, so the spool and the chatter cache stay within their
+ * caps whatever the switches say (and are emptied after a switch-off).
+ * `caster:fetch` is not scheduled here: it runs on the workstation that voices.
+ */
+// The overlap lock expires after 30 minutes, not the 24-hour default (live 2026-10-16: a caster:script run
+// killed mid-write - deploy or kill - never released its Redis lock, and the scheduler silently skipped the
+// writer for hours: no bulletins, no shows, the radio fell back to music). A legitimate show write runs
+// minutes, never close to thirty.
+Schedule::command('caster:script')->everyMinute()->withoutOverlapping(30)->onOneServer()->when(fn (): bool => config('tv.commentary.enabled') === true);
+// The music announcements in their own lane (live 2026-10-17): caster:script sat for minutes in its podcast
+// digest four times that day, and the minute ticker behind it never rolled a music announcement. This lane
+// only tries MusicTeasers::fillMusicTeaser(), whose own cooldown, chance and cap keep it from piling up.
+Schedule::command('caster:music-teaser')->everyMinute()->withoutOverlapping(5)->onOneServer()->when(fn (): bool => config('tv.commentary.enabled') === true);
+// The podcast digest on its own lane (live 2026-10-17): its transcript-sized text call over the workstation's
+// gateway can run for many minutes, and while it held the caster:script writer six times that day, the minute
+// ticker behind the writer's overlap lock never wrote the news follow-ups — the 16:00 Sport und Wetter never
+// aired. ensureDigest() keeps its own thirty-minute retry lock; hanging here costs only this lane.
+Schedule::command('caster:podcast-digest')->everyFiveMinutes()->withoutOverlapping(60)->onOneServer()->when(fn (): bool => config('tv.commentary.enabled') === true);
+// The artists' last Nostr notes for those announcements, warmed hourly on their own lane: the answering path
+// reads the cache only (a relay read once hung the minute lane, live 2026-10-17, and the 16:00 Sport und Wetter
+// never aired). This lane may hang on a relay for all it costs: its own overlap lock and nobody else's airtime.
+Schedule::command('caster:music-notes')->hourly()->withoutOverlapping(30)->onOneServer()->when(fn (): bool => config('tv.commentary.enabled') === true);
+// The news in their own lane (live 2026-10-16): a long write inside caster:script - a talk show's acts ran
+// fifty minutes - held the writer past the bulletin window, and the 16:30/17:00 Berlin news never aired.
+// This lane writes nothing but the next bulletin, in parallel; fillBulletin's hash check keeps the lanes
+// from writing one slot twice.
+Schedule::command('caster:bulletin')->everyMinute()->withoutOverlapping(10)->onOneServer()->when(fn (): bool => config('tv.commentary.enabled') === true && config('tv.commentary.news.enabled') === true);
+// Every ten seconds (user 2026-10-15: reactions must reach the air at once): a chat line is seen within seconds, not
+// up to a minute, and the workstation voices it while it is fresh.
+Schedule::command('caster:chat')->everyTenSeconds()->withoutOverlapping()->onOneServer()->runInBackground()->when(fn (): bool => config('tv.commentary.enabled') === true && config('tv.commentary.chat.reactions') === true);
+// The stream chat in real time (live 2026-10-17): a live relay subscription in its own lane — the sockets and
+// their failures live here and nowhere else (the polled reads above stay on as the safety net). A round runs
+// `live_seconds`, the next starts five minutes sharp, so deployed code is picked up within minutes too.
+Schedule::command('caster:chat-live')->everyFiveMinutes()->withoutOverlapping(6)->onOneServer()->runInBackground()->when(fn (): bool => config('tv.commentary.enabled') === true && config('tv.commentary.chat.reactions') === true && config('tv.commentary.chat.live') === true);
+Schedule::command('caster:chat', ['--wot'])->dailyAt('05:11')->withoutOverlapping()->onOneServer()->when(fn (): bool => config('tv.commentary.enabled') === true && config('tv.commentary.chat.reactions') === true);
+Schedule::command('caster:news')->everyFifteenMinutes()->withoutOverlapping()->onOneServer()->runInBackground()->when(fn (): bool => config('tv.commentary.enabled') === true && config('tv.commentary.news.enabled') === true);
+Schedule::command('caster:followed')->everyFiveMinutes()->withoutOverlapping()->onOneServer()->runInBackground()->when(fn (): bool => config('tv.commentary.enabled') === true && config('tv.commentary.followed.enabled') === true);
+// The YouTube restream's live chat (radio P13): read when due (the command keeps the interval and the quota), summarised every 15 minutes.
+Schedule::command('caster:youtube-chat')->everyMinute()->withoutOverlapping()->onOneServer()->runInBackground()->when(fn (): bool => config('tv.commentary.enabled') === true && config('twentyone.stream.youtube.chat.enabled') === true);
+Schedule::command('caster:prune')->everyTenMinutes()->withoutOverlapping()->onOneServer();
+// The podcast replay (plan "TWENTY ONE Radio", P12): a newer episode is stored (download and transcode take minutes, so in
+// the background) and the day's airings go into the spool before their slots.
+Schedule::command('caster:podcasts')->everyFiveMinutes()->withoutOverlapping()->onOneServer()->runInBackground()->when(fn (): bool => config('tv.commentary.enabled') === true && config('tv.commentary.podcast_replay.enabled') === true);
+// The server's stock library (plan "TWENTY ONE Radio", P18): the spool is fed from it when it runs low by day, and the
+// autopilot keeps the programme going from it while the workstation is gone (in the background: it looks every 15 s).
+Schedule::command('caster:stock-feed')->everyMinute()->withoutOverlapping()->onOneServer()->runInBackground()->when(fn (): bool => config('tv.commentary.enabled') === true && config('tv.commentary.blocks.enabled') === true && config('tv.commentary.blocks.stock.enabled') === true);

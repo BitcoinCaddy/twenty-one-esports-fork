@@ -51,6 +51,7 @@ function surfacePage(User $user, string $path, string $locale = 'de'): Page
 {
     $page = visit(BrowserLogin::url($user))->page();
     $page->context()->addInitScript(BrowserConsole::COLLECTOR);
+    $page->context()->addInitScript(SURFACE_TOAST_WATCH);
     $page->context()->addInitScript('window.__opened = []; window.open = (url) => { window.__opened.push(String(url)); return null; };');
     $page->context()->addInitScript('try { localStorage.setItem("hb-settings", '.json_encode((string) json_encode(['scenes' => false, 'music' => false, 'fx' => false, 'board' => false, 'speed' => 20])).'); } catch (e) {}');
     $page->goto(ComputeUrl::from(route('locale.switch', $locale, false)));
@@ -65,6 +66,33 @@ function surfaceGo(Page $page, string $path): void
     $page->goto(ComputeUrl::from($path));
     BrowserWait::until($page, '() => document.querySelector("[data-test=hyper-match]") ? document.body.dataset.ready === "1" : document.readyState === "complete" && !!window.Livewire', 15_000);
 }
+
+/**
+ * Waits until the page's one-off "Muted: Effects, Soundboard, Music …" toast has come and gone. The page greets
+ * the muted settings these tests save (`hb-settings`) with it 2.5 s after its start (game.js, `muted`), in the
+ * instruction line of the top bar, and it stays at least 4 s. On a phone it wraps there and the top bar grows by
+ * 28 px (15 px at 1440), under the roster that sits at a fixed `top`: measured 2026-11-10, the bar's bottom 207 px
+ * against 179 with the toast gone. Whether a measurement lands before, in or after that window depends on how
+ * fast the page and the test are, so a layout measurement waits for the settled page: the sharded push gate
+ * (16 Chromiums at once) landed inside it every time, a run alone never did.
+ *
+ * `window.__muted` (SURFACE_TOAST_WATCH) remembers that the toast was shown, so a test that arrives after it has
+ * already gone does not wait for it in vain; a page that never shows it fails on the first wait, by name.
+ */
+function surfaceSettled(Page $page): void
+{
+    BrowserWait::until($page, '() => window.__muted === true', 10_000);
+    BrowserWait::until($page, '() => !/^(Muted|Stumm):/.test(document.querySelector("#instruct-t").textContent.trim())', 15_000);
+}
+
+/** Registered before the page's scripts: notes in `window.__muted` that the instruction line showed the muted toast. */
+const SURFACE_TOAST_WATCH = <<<'JS'
+    window.__muted = false;
+    document.addEventListener('DOMContentLoaded', () => {
+        const line = document.querySelector('#instruct-t');
+        if (line) new MutationObserver(() => { if (/^(Muted|Stumm):/.test(line.textContent.trim())) window.__muted = true; }).observe(line, { childList: true, characterData: true, subtree: true });
+    });
+    JS;
 
 /**
  * @return list<string>
@@ -95,7 +123,7 @@ function surfaceMeasure(Page $page, string $selector, int $width, int $height): 
     return $page->evaluate(<<<JS
         () => {
             const de = document.documentElement;
-            const el = document.querySelector('{$selector}');
+            const el = [...document.querySelectorAll('{$selector}')].find((x) => x.checkVisibility()) ?? null;
             const r = el ? el.getBoundingClientRect() : null;
             const cut = el ? [...el.querySelectorAll('b, span, a, button, h2, h3, p, dd, dt, small')]
                 .filter((x) => x.offsetParent !== null && !x.classList.contains('sr-only') && x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).textOverflow !== 'ellipsis')
@@ -120,11 +148,11 @@ test('every surface shows the game at 390 and 1440 as an admin in German: no ove
     app(HyperMatches::class)->create([['user' => $anna, 'faction' => 'goldbug'], ['user' => $bert, 'faction' => 'nocoiner']], seed: 9, creator: $anna, mode: HyperMatch::CORRESPONDENCE);
 
     $surfaces = [
-        'home tile' => [route('home', absolute: false), '[data-test=play-tile][data-game=hyperbitcoinization]'],
-        'home ladder' => [route('home', absolute: false), '[data-test=ladder-top][data-game=hyperbitcoinization]'],
+        // The desktop tile, or the phone's list row (Main.dc.html / HomePhone.dc.html): the one that shows.
+        'home tile' => [route('home', absolute: false), '[data-test=home-games] a[data-game=hyperbitcoinization]'],
         'matches row' => [route('matches.index', absolute: false), '[data-test=hyper-row]'],
-        // The cube itself: the column's "casual" tag above it is the strip's, the same for every game.
-        'matches cube' => [route('matches.index', absolute: false), '[data-test=strip-cube][data-game=hyperbitcoinization] a.bs-cube'],
+        // The cube of the Mempool chain (x-ui.mempool-chain, Mempool.dc.html; the old strip-cube strip is gone since P7).
+        'matches cube' => [route('matches.index', absolute: false), '[data-test=mempool-chain] [data-test=chain-cube][data-game=hyperbitcoinization]'],
         'play card' => [route('play', absolute: false), '[data-test=play-game-hyperbitcoinization]'],
         'rules section' => [route('rules', absolute: false), '[data-test=doc-section-hyperbitcoinization]'],
         'profile card' => [route('players.show', $anna->npub, false), '[data-test=player-hyper]'],
@@ -149,7 +177,7 @@ test('every surface shows the game at 390 and 1440 as an admin in German: no ove
 
     // The match list opens every match full-screen in a new tab: rows and cubes alike.
     surfaceGo($page, route('matches.index', absolute: false));
-    $links = $page->evaluate('() => [...document.querySelectorAll("[data-test=hyper-row], [data-test=strip-cube][data-game=hyperbitcoinization] a.bs-cube")].map((a) => [a.target, a.getAttribute("href")])');
+    $links = $page->evaluate('() => [...document.querySelectorAll("[data-test=hyper-row], [data-test=mempool-chain] [data-test=chain-cube][data-game=hyperbitcoinization]")].map((a) => [a.target, a.getAttribute("href")])');
     $german = $page->evaluate('() => document.querySelector("[data-test=hyper-row]").innerText');
 
     fwrite(STDERR, "\nhyper surfaces measured: ".json_encode($rows, JSON_UNESCAPED_UNICODE)."\nlinks: ".json_encode($links)."\n");
@@ -234,12 +262,17 @@ test('a finished match at 390 and 1440, German and English: the Rated/Unrated ch
         BrowserWait::until($page, '() => window.hyperStats?.state().open', 10_000);
         $page->locator('[data-test=hyper-stats-skip]')->click();
         BrowserWait::until($page, '() => document.querySelector("[data-test=hyper-stats]").hidden && !document.querySelector("[data-test=hyper-end]").hidden', 5_000);
+        surfaceSettled($page);
 
         foreach (HYPER_SURFACE_SIZES as [$width, $height]) {
             $row = surfaceMeasure($page, '[data-test=hyper-rated]', $width, $height);
             $row['end'] = surfaceMeasure($page, '[data-test=hyper-end] .panel', $width, $height)['box'];
             // The chip's row must not push the top bar into the roster under it (both fixed).
             $row['bars'] = $page->evaluate('() => [Math.round(document.querySelector("#topbar").getBoundingClientRect().bottom), Math.round(document.querySelector("#roster").getBoundingClientRect().top)]');
+            // And with a long instruction in the bar (the "Muted: …" toast, a card's hint wrap it onto more lines): the
+            // roster moves down with the bar instead of being covered. Written into the line directly, so it does not
+            // depend on when the toast shows; the next render puts the real instruction back.
+            $row['barsLong'] = $page->evaluate('() => new Promise((done) => { document.querySelector("#instruct-t").textContent = "Stumm: Effekte, Soundboard, Musik. Oben rechts wieder einschalten. Stumm: Effekte, Soundboard, Musik."; requestAnimationFrame(() => requestAnimationFrame(() => done([Math.round(document.querySelector("#topbar").getBoundingClientRect().bottom), Math.round(document.querySelector("#roster").getBoundingClientRect().top)]))); })');
             $rows[] = ['locale' => $locale, 'page' => 'match', ...$row];
         }
 
@@ -329,7 +362,9 @@ test('a finished match at 390 and 1440, German and English: the Rated/Unrated ch
         // Below 820 px the roster sits under the wrapped top bar (hyper.css): the chip's row must leave it clear. Wider,
         // the roster is a column of its own beside the top bar's middle (measured 2026-10-09: bar 103, roster 92 at 1440).
         if ($row['page'] === 'match' && str_starts_with($row['size'], '390x')) {
-            expect($row['bars'][0])->toBeLessThanOrEqual($row['bars'][1], $where);
+            expect($row['bars'][0])->toBeLessThanOrEqual($row['bars'][1], $where)
+                ->and($row['barsLong'][0])->toBeGreaterThan($row['bars'][0], $where.' (the long instruction wraps the bar)')
+                ->and($row['barsLong'][0])->toBeLessThanOrEqual($row['barsLong'][1], $where.' (long instruction)');
         }
     }
 

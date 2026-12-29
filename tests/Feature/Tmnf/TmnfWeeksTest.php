@@ -13,6 +13,7 @@ use App\Support\Cards\PageCard;
 use App\Support\Cards\ShareCard;
 use App\Support\Cards\SharePosts;
 use App\Support\Cards\ShareRefused;
+use App\Support\GameNames;
 use App\Support\Matches\ScoreAttempts;
 use App\Support\Nostr\NostrKeys;
 use App\Support\Nostr\SignedEvent;
@@ -387,7 +388,7 @@ test('the stream\'s TMNF set races the top 5 to the author time, calls to join T
     // marker of a time under the author time past the line, the slower ones further from it.
     expect(tmnfSlideWords($race))->toContain('TMNF Week 41, 2026', 'The race to the author time', 'A01-Race by Nadeo: author time 0:24.540', 'Author 0:24.540',
         "Ada\n0:24.420\n-0.120", "Ben\n0:25.100\n+0.560", "Cy\n0:26.900\n+2.360")
-        ->and(array_combine($markers[1], array_map('floatval', $markers[2])))->toBe(['1' => 1092.9, '2' => 924.7, '3' => 400.0])
+        ->and(array_combine($markers[1], array_map('floatval', $markers[2])))->toBe(['1' => 884.9, '2' => 766.1, '3' => 400.0])
         // The call to join: our server, the favourite link and the four steps, the QR code of How to join.
         ->and(tmnfSlideWords($join))->toContain('Join TWENTY ONE', 'Paste tmtp://#addfavourite=twentyone_srv into the Explorer bar', 'Get TrackMania Nations Forever, free on Steam',
             "Link your login: type the code from the site in the\nserver chat", 'Drive A01-Race. Your best time of the week counts.', 'How to join', 'esports.einundzwanzig.space/scores/tmnf')
@@ -451,15 +452,17 @@ test('an admin sees a held finish with its hint instead of a proof link, and app
     expect($run->refresh()->verified_at)->not->toBeNull()->and($run->verified_by_id)->toBe($admin->id);
 });
 
-test('home, the rules and the attempts on /matches carry the week: its card shows the time, a finish links its week', function () {
+test('home, the rules and the attempts on /matches carry the week: its tile and this week\'s list name it, a finish links its week', function () {
     tmnfPlayer('ada_drives', linked: true, attributes: ['name' => 'Ada']);
     $run = tmnfFinish('ada_drives', 25_100);
     $week = app(TmnfWeeks::class)->current();
 
     $home = $this->get(route('home'))->assertOk()->getContent();
-    $card = (string) str($home)->after('data-test="score-top" data-game="tmnf"')->before('</li>');
+    $tile = (string) str($home)->after('data-test="game-tile" data-game="tmnf"')->before('</a>');
+    $number = (int) $week->starts_at->copy()->setTimezone('Europe/Berlin')->format('W');
 
-    expect($card)->toContain('This week')->toContain('Ada')->toContain('0:25.100')
+    expect($tile)->toContain(__('Week :week running', ['week' => $number]))
+        ->and(str($home)->after('data-test="home-week"')->toString())->toContain(__(':game week :week', ['game' => GameNames::cube('tmnf'), 'week' => $number]))
         ->and(ScoreAttempts::links([$run]))->toBe([ScoreAttempts::key($run) => route('tournaments.scores', $week)]);
 
     $this->get(route('rules'))->assertOk()->assertSee('id="tmnf"', false)->assertSee('Only finishes of a linked login count.');

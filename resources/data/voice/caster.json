@@ -1,0 +1,5378 @@
+{
+ "source": "docs/plans/2026-10-11T1114-ki-stimme-der-liga/cast-research (topics.json, patterns.json, promo.json), copied 2026-10-11 without evidence keys",
+ "topics": [
+  {
+   "id": "pbp_move_call",
+   "group": "play_by_play",
+   "name": "Zug ansagen",
+   "what": "Den gerade gespielten Zug knapp benennen und sofort einordnen, nicht nur wiederholen.",
+   "when": [
+    "live_match"
+   ],
+   "example_de": "Springer nach f5, und der steht da wie angenagelt."
+  },
+  {
+   "id": "pbp_material",
+   "group": "play_by_play",
+   "name": "Materialstand",
+   "what": "Wer hat mehr Material, wie groß ist der Abstand, seit wann.",
+   "when": [
+    "live_match",
+    "after_result"
+   ],
+   "example_de": "Weiß hat jetzt eine ganze Figur mehr, und so viel getauscht, dass Schwarz kaum noch angreifen kann."
+  },
+  {
+   "id": "pbp_clock",
+   "group": "play_by_play",
+   "name": "Uhr und Zeitnot",
+   "what": "Uhrabstand, Zeitnot, wer zu schnell spielt.",
+   "when": [
+    "live_match"
+   ],
+   "example_de": "Noch 40 Sekunden auf der Uhr von {player}, und der spielt wie die Feuerwehr."
+  },
+  {
+   "id": "pbp_phase",
+   "group": "play_by_play",
+   "name": "Partiephase",
+   "what": "Eröffnung, Mittelspiel, Endspiel aus Zugnummer und verbliebenem Material; wechselt die Erzähllage.",
+   "when": [
+    "live_match"
+   ],
+   "example_de": "Wir sind bei Zug 34 angekommen, und weil die Damen runter sind, heißt es jetzt willkommen im Endspiel."
+  },
+  {
+   "id": "pbp_board_games",
+   "group": "play_by_play",
+   "name": "Brettspiel-Lage Mühle/Dame/Blockli",
+   "what": "Steine auf dem Brett, geschlossene Mühlen, Damen, Blockli-Fläche — Lage in einem Satz.",
+   "when": [
+    "live_match"
+   ],
+   "example_de": "Bei Mühle sind es nur noch drei Steine für {player}: jetzt darf er springen, und das macht ihn gefährlich."
+  },
+  {
+   "id": "pbp_hyper_territory",
+   "group": "play_by_play",
+   "name": "Hyper: Gebietswechsel",
+   "what": "Welche Region hat gewechselt, welche Zentralbank ist gefallen, wie viele Fraktionen leben noch.",
+   "when": [
+    "live_match",
+    "after_result"
+   ],
+   "example_de": "Die nächste Zentralbank ist gefallen, und jetzt sind nur noch drei Fraktionen auf der Karte übrig."
+  },
+  {
+   "id": "pbp_multi_board",
+   "group": "play_by_play",
+   "name": "Galerie: alle Bretter",
+   "what": "Überblick über alle laufenden Partien: wo es brennt, knappste Uhr.",
+   "when": [
+    "live_match"
+   ],
+   "example_de": "Drei Bretter gleichzeitig live, und am knappsten wird's oben links."
+  },
+  {
+   "id": "pbp_finish_type",
+   "group": "play_by_play",
+   "name": "Wie es endete",
+   "what": "Matt, Zeit, Aufgabe, Remis, 21:19 — die Endart als Pointe.",
+   "when": [
+    "after_result"
+   ],
+   "example_de": "Und das ist Matt, ganz ohne Aufgeben und ohne Zeitverlust, sondern sauber gespielt bis zum Schluss."
+  },
+  {
+   "id": "pbp_score_reset",
+   "group": "play_by_play",
+   "name": "Spielstand-Reset",
+   "what": "Für Neu-Zuschauer regelmäßig sagen, was läuft und wie es steht (Time-and-score-Gewohnheit).",
+   "when": [
+    "live_match",
+    "between_matches"
+   ],
+   "example_de": "Für alle, die gerade erst eingeschaltet haben: {a} gegen {b}, Zug 22, Material ausgeglichen."
+  },
+  {
+   "id": "col_elo_gap",
+   "group": "colour",
+   "name": "Elo-Abstand und Favorit",
+   "what": "Wer ist auf dem Papier Favorit, wie groß ist der Abstand.",
+   "when": [
+    "pre_show",
+    "live_match"
+   ],
+   "example_de": "Auf dem Papier ist das mit 180 Elo Unterschied eigentlich klar, aber Papier spielt nun mal kein Schach."
+  },
+  {
+   "id": "col_head_to_head",
+   "group": "colour",
+   "name": "Direkter Vergleich",
+   "what": "Bisherige Duelle der beiden, letzte Begegnung.",
+   "when": [
+    "pre_show",
+    "live_match"
+   ],
+   "example_de": "Die beiden haben sich schon viermal getroffen, und dreimal ging {a} als Sieger vom Brett."
+  },
+  {
+   "id": "col_form",
+   "group": "colour",
+   "name": "Form und Serie",
+   "what": "Siegesserie, Formkurve der letzten Partien.",
+   "when": [
+    "pre_show",
+    "live_match",
+    "after_result"
+   ],
+   "example_de": "Mit fünf Siegen in Folge ist {player} gerade richtig gut im Lauf."
+  },
+  {
+   "id": "col_losing_streak",
+   "group": "colour",
+   "name": "Negativserie",
+   "what": "Niederlagenserie, die reißen könnte — laut ESL-Guide oft stärker als Siegesserien.",
+   "when": [
+    "pre_show",
+    "after_result"
+   ],
+   "example_de": "Nach drei Niederlagen am Stück wäre heute ein richtig guter Tag, um diese Serie zu beenden."
+  },
+  {
+   "id": "col_rank_tier",
+   "group": "colour",
+   "name": "Rang und Abzeichen",
+   "what": "Rangstufe eines Spielers, Aufstieg, Abzeichen.",
+   "when": [
+    "after_result",
+    "break"
+   ],
+   "example_de": "{player} trägt seit gestern das Abzeichen {tier}, und das muss man erst einmal verteidigen."
+  },
+  {
+   "id": "col_trophies",
+   "group": "colour",
+   "name": "Trophäenschrank",
+   "what": "Gewonnene Turniere, Trophäen, Titel.",
+   "when": [
+    "pre_show",
+    "after_result"
+   ],
+   "example_de": "Zwei Turniersiege stehen schon im Schrank von {player}, und heute könnte der dritte dazukommen."
+  },
+  {
+   "id": "col_clan",
+   "group": "colour",
+   "name": "Clan-Zugehörigkeit",
+   "what": "Für welchen Clan spielt jemand, Clan-Bilanz.",
+   "when": [
+    "pre_show",
+    "live_match"
+   ],
+   "example_de": "{player} spielt für {clan}, und der Clan schaut heute garantiert zu."
+  },
+  {
+   "id": "col_activity",
+   "group": "colour",
+   "name": "Fleißkarte",
+   "what": "Wie viele Partien jemand diese Woche/Season gespielt hat.",
+   "when": [
+    "break",
+    "after_result"
+   ],
+   "example_de": "{player} hat diese Woche schon 38 Partien gespielt und wohnt damit quasi in der Lobby."
+  },
+  {
+   "id": "col_climber",
+   "group": "colour",
+   "name": "Kletterer der Woche",
+   "what": "Größter Elo-Zuwachs der Woche.",
+   "when": [
+    "break",
+    "between_matches"
+   ],
+   "example_de": "Mit einem Plus von 112 Elo in sieben Tagen ist das ganz klar der Kletterer der Woche."
+  },
+  {
+   "id": "col_newcomer",
+   "group": "colour",
+   "name": "Neuling",
+   "what": "Erste Partie, erster Sieg, erster Turnierauftritt.",
+   "when": [
+    "after_result",
+    "pre_show"
+   ],
+   "example_de": "Das war der erste Sieg für {player} in dieser Liga, also merkt euch diesen Namen gut."
+  },
+  {
+   "id": "col_playstyle",
+   "group": "colour",
+   "name": "Spielweise",
+   "what": "Wie jemand spielt, aus messbaren Mustern: schnell/langsam (Zeitverbrauch), Remisquote, Lieblingsspiel.",
+   "when": [
+    "live_match",
+    "pre_show"
+   ],
+   "example_de": "{player} spielt schnell, im Schnitt bleibt die Hälfte der Uhr übrig."
+  },
+  {
+   "id": "col_turning_point",
+   "group": "colour",
+   "name": "Wendepunkt",
+   "what": "Zug mit dem größten Materialausschlag.",
+   "when": [
+    "after_result"
+   ],
+   "example_de": "Zug 27 war der entscheidende Moment, denn bis dahin war es ausgeglichen, und danach lief es nur noch in eine Richtung."
+  },
+  {
+   "id": "col_comeback",
+   "group": "colour",
+   "name": "Comeback",
+   "what": "Sieg nach Materialrückstand oder Rückstand in der Serie.",
+   "when": [
+    "after_result",
+    "breaking"
+   ],
+   "example_de": "Mit zwei Bauern weniger trotzdem zu gewinnen, das nenne ich ein echtes Comeback."
+  },
+  {
+   "id": "col_what_if",
+   "group": "colour",
+   "name": "Was wäre gewesen",
+   "what": "Der eine Moment, in dem es anders hätte kommen können (nur aus Materialkurve/Endstand).",
+   "when": [
+    "after_result"
+   ],
+   "example_de": "Ein Ballwechsel länger, und das hätte 21 zu 21 geheißen."
+  },
+  {
+   "id": "col_psychology",
+   "group": "colour",
+   "name": "Druck und Nerven",
+   "what": "Situativer Druck (Finale, Entscheidungsspiel, Zeitnot), ohne Gedanken zu erfinden.",
+   "when": [
+    "live_match"
+   ],
+   "example_de": "Im Finale mit wenig Zeit kann ein einziger Fehler alles entscheiden, und da braucht es wirklich gute Nerven."
+  },
+  {
+   "id": "stk_bracket",
+   "group": "stakes",
+   "name": "Bracket-Folgen",
+   "what": "Was ein Sieg/eine Niederlage im Turnierbaum bedeutet.",
+   "when": [
+    "live_match",
+    "between_matches",
+    "after_result"
+   ],
+   "example_de": "Wer hier gewinnt, steht im Halbfinale, während der Verlierer leider direkt raus ist."
+  },
+  {
+   "id": "stk_standings",
+   "group": "stakes",
+   "name": "Tabelle/Gruppe",
+   "what": "Gruppenstand, wer schon durch ist, was noch fehlt.",
+   "when": [
+    "between_matches",
+    "after_result"
+   ],
+   "example_de": "Mit diesem Sieg ist {player} sicher weiter, während der Rest der Gruppe noch fleißig rechnet."
+  },
+  {
+   "id": "stk_elimination",
+   "group": "stakes",
+   "name": "Alles-oder-nichts",
+   "what": "Ausscheidungsspiel, letzte Chance.",
+   "when": [
+    "pre_show",
+    "live_match"
+   ],
+   "example_de": "Das ist ein Ausscheidungsspiel, und deshalb gibt es hier für niemanden ein Morgen."
+  },
+  {
+   "id": "stk_final",
+   "group": "stakes",
+   "name": "Finale",
+   "what": "Finale ansagen, was auf dem Spiel steht.",
+   "when": [
+    "pre_show",
+    "live_match"
+   ],
+   "example_de": "Es ist alles angerichtet, denn jetzt steht das Finale beim Turnier {tournament} an."
+  },
+  {
+   "id": "stk_pot",
+   "group": "stakes",
+   "name": "Topf in Sats",
+   "what": "Größe des Topfs, wer was bekommt.",
+   "when": [
+    "pre_show",
+    "between_matches"
+   ],
+   "example_de": "Im Topf liegen {pot} Sats, und die verteilt heute das Brett."
+  },
+  {
+   "id": "stk_pot_growth",
+   "group": "stakes",
+   "name": "Topf wächst",
+   "what": "Zaps haben den Topf vergrößert.",
+   "when": [
+    "between_matches",
+    "break"
+   ],
+   "example_de": "Der Topf ist seit heute Mittag um 5.000 Sats gewachsen."
+  },
+  {
+   "id": "stk_payout",
+   "group": "stakes",
+   "name": "Auszahlung",
+   "what": "Sats sind tatsächlich ausgezahlt worden.",
+   "when": [
+    "after_result",
+    "break"
+   ],
+   "example_de": "Die Sats sind schon raus, und {player} hat den Gewinn bereits sicher bekommen."
+  },
+  {
+   "id": "stk_rating_on_line",
+   "group": "stakes",
+   "name": "Elo im Spiel",
+   "what": "Wie viel Elo ein Sieg/eine Niederlage bringt.",
+   "when": [
+    "pre_show",
+    "live_match"
+   ],
+   "example_de": "Für {a} geht es um 6 Elo, für {b} um 26. Das Risiko ist ungleich verteilt."
+  },
+  {
+   "id": "stk_season_chain",
+   "group": "stakes",
+   "name": "Season-Block im Spiel",
+   "what": "Ein gewerteter Sieg schürft den nächsten Block der Season-Chain.",
+   "when": [
+    "live_match",
+    "after_result"
+   ],
+   "example_de": "Wer diese Partie hier gewinnt, der schürft am Ende den Block {height}."
+  },
+  {
+   "id": "stat_mempool",
+   "group": "stats",
+   "name": "Mempool-Zahl",
+   "what": "Eine Zahl groß: Partien heute, live gerade, wartend.",
+   "when": [
+    "between_matches",
+    "break"
+   ],
+   "example_de": "Heute wurden schon 214 Partien im Mempool gespielt, während es gestern um diese Zeit erst 160 waren."
+  },
+  {
+   "id": "stat_league_totals",
+   "group": "stats",
+   "name": "Liga in Zahlen",
+   "what": "Spieler, Clans, Partien gesamt.",
+   "when": [
+    "break",
+    "night"
+   ],
+   "example_de": "Wir haben {players} Spieler und {clans} Clans mit {games} Partien, und jede einzelne davon war echt."
+  },
+  {
+   "id": "stat_milestone",
+   "group": "stats",
+   "name": "Meilenstein",
+   "what": "Runde Zahl erreicht (1.000. Partie, Block 100).",
+   "when": [
+    "breaking",
+    "after_result"
+   ],
+   "example_de": "Das war die tausendste Partie der Season."
+  },
+  {
+   "id": "stat_record",
+   "group": "stats",
+   "name": "Rekord",
+   "what": "Neue Bestzeit, längste Serie, höchste Elo.",
+   "when": [
+    "breaking",
+    "after_result"
+   ],
+   "example_de": "Wir haben einen neuen Rekord von {time}, und so etwas gab es in dieser Liga noch nie."
+  },
+  {
+   "id": "stat_longest_game",
+   "group": "stats",
+   "name": "Längste Partie",
+   "what": "Meiste Züge/Ballwechsel heute.",
+   "when": [
+    "break",
+    "after_result"
+   ],
+   "example_de": "Die längste Partie heute ging über 87 Züge, und da brauchte jemand richtig viel Sitzfleisch."
+  },
+  {
+   "id": "stat_quickest",
+   "group": "stats",
+   "name": "Kürzester Sieg",
+   "what": "Schnellstes Matt, kürzestes Pong-Match.",
+   "when": [
+    "break",
+    "after_result"
+   ],
+   "example_de": "Das war Matt in 14 Zügen, und das ging schneller, als ich diesen Satz sagen kann."
+  },
+  {
+   "id": "stat_elo_change",
+   "group": "stats",
+   "name": "Elo-Bewegung",
+   "what": "Wie viel Elo nach dem Ergebnis gewandert ist.",
+   "when": [
+    "after_result"
+   ],
+   "example_de": "Plus 18 für {winner}, das ist ein großer Schritt."
+  },
+  {
+   "id": "stat_ladder_top",
+   "group": "stats",
+   "name": "Spitze der Ladder",
+   "what": "Wer steht oben, wie knapp ist es.",
+   "when": [
+    "break",
+    "between_matches"
+   ],
+   "example_de": "Oben auf der Ladder trennen die ersten zwei nur 9 Punkte."
+  },
+  {
+   "id": "stat_pong_rally",
+   "group": "stats",
+   "name": "Pong-Ballwechsel",
+   "what": "Längster Ballwechsel, Trefferzahl.",
+   "when": [
+    "after_result"
+   ],
+   "example_de": "Längster Ballwechsel des Tages: 31 Treffer am Stück."
+  },
+  {
+   "id": "stat_blockfill_gap",
+   "group": "stats",
+   "name": "Blockfill-Abstand",
+   "what": "Abstand zur Spitze in Tausendsteln, Splits.",
+   "when": [
+    "between_matches",
+    "break"
+   ],
+   "example_de": "Platz zwei fehlen 0,312 Sekunden auf die Spitze."
+  },
+  {
+   "id": "stat_tmnf",
+   "group": "stats",
+   "name": "Trackmania-Woche",
+   "what": "Wochenstrecke, Autorenzeit, Podium.",
+   "when": [
+    "between_matches",
+    "break"
+   ],
+   "example_de": "Auf der Strecke der Woche ist die Autorenzeit noch nicht gefallen."
+  },
+  {
+   "id": "nar_rivalry",
+   "group": "narrative",
+   "name": "Rivalität",
+   "what": "Wiederholte Duelle derselben Spieler oder Clans.",
+   "when": [
+    "pre_show"
+   ],
+   "example_de": "Die beiden kennen sich schon gut, denn das ist ihr siebtes Duell, und es steht 3 zu 3."
+  },
+  {
+   "id": "nar_revenge",
+   "group": "narrative",
+   "name": "Revanche",
+   "what": "Letztes Duell verloren, heute die Chance.",
+   "when": [
+    "pre_show",
+    "after_result"
+   ],
+   "example_de": "Letztes Mal hat {b} gewonnen, und deshalb ist heute die große Revanche angesagt."
+  },
+  {
+   "id": "nar_underdog",
+   "group": "narrative",
+   "name": "Außenseiter",
+   "what": "Deutlich niedrigere Elo, trotzdem dabei.",
+   "when": [
+    "pre_show",
+    "live_match"
+   ],
+   "example_de": "Mit 200 Elo weniger geht es in diese Partie, aber Außenseiter haben hier schon öfter gewonnen."
+  },
+  {
+   "id": "nar_upset",
+   "group": "narrative",
+   "name": "Überraschungssieg",
+   "what": "Sieg gegen ≥150 Elo Favorit.",
+   "when": [
+    "breaking",
+    "after_result"
+   ],
+   "example_de": "Das ist eine echte Überraschung, denn {winner} schlägt gerade den Favoriten!"
+  },
+  {
+   "id": "nar_defending_champion",
+   "group": "narrative",
+   "name": "Titelverteidiger",
+   "what": "Sieger des letzten Turniers tritt wieder an.",
+   "when": [
+    "pre_show",
+    "live_match"
+   ],
+   "example_de": "{player} hat das letzte Turnier gewonnen, und heute muss die Krone verteidigt werden."
+  },
+  {
+   "id": "nar_new_clan",
+   "group": "narrative",
+   "name": "Neuer Clan",
+   "what": "Ein Clan ist gegründet worden.",
+   "when": [
+    "break",
+    "after_result"
+   ],
+   "example_de": "Neu in unserer Liga ist der Clan {clan}, und dem sage ich ein herzliches Willkommen."
+  },
+  {
+   "id": "nar_clan_duel",
+   "group": "narrative",
+   "name": "Clan-Duell",
+   "what": "Clan-Herausforderung in Best-of-Serie.",
+   "when": [
+    "pre_show",
+    "live_match",
+    "after_result"
+   ],
+   "example_de": "Clan gegen Clan, Best-of-three, und es steht 1 zu 1."
+  },
+  {
+   "id": "nar_champion",
+   "group": "narrative",
+   "name": "Champion-Moment",
+   "what": "Turniersieger allein im Bild, mit Weg zum Titel.",
+   "when": [
+    "breaking",
+    "after_result"
+   ],
+   "example_de": "Und der Champion, den wir heute feiern dürfen, heißt {winner}."
+  },
+  {
+   "id": "nar_road_to",
+   "group": "narrative",
+   "name": "Weg ins Finale",
+   "what": "Wen jemand auf dem Weg geschlagen hat.",
+   "when": [
+    "pre_show",
+    "after_result"
+   ],
+   "example_de": "Auf dem Weg hierher hat {player} drei Gegner rausgeworfen, einer davon war an Nummer eins gesetzt."
+  },
+  {
+   "id": "nar_season_story",
+   "group": "narrative",
+   "name": "Season-Geschichte",
+   "what": "Wer prägt die Season bisher: meiste Blöcke, Serien.",
+   "when": [
+    "break",
+    "night"
+   ],
+   "example_de": "Die meisten Blöcke dieser Season hat bisher {player} geschürft."
+  },
+  {
+   "id": "prg_coming_up",
+   "group": "program",
+   "name": "Gleich geht's weiter",
+   "what": "Teaser für den nächsten Slot mit Countdown.",
+   "when": [
+    "between_matches",
+    "pre_show"
+   ],
+   "example_de": "Gleich spielen {a} und {b} gegeneinander, also bleibt unbedingt hier dran."
+  },
+  {
+   "id": "prg_tonight",
+   "group": "program",
+   "name": "Heute Abend",
+   "what": "Match des Abends oder Turnierstart ankündigen.",
+   "when": [
+    "between_matches",
+    "break"
+   ],
+   "example_de": "Heute um 20 Uhr steigt die Cup Night, und es sind sogar noch ein paar Plätze frei."
+  },
+  {
+   "id": "prg_recap",
+   "group": "program",
+   "name": "Was bisher geschah",
+   "what": "Rückblick auf die Ergebnisse der letzten Stunden.",
+   "when": [
+    "between_matches",
+    "break"
+   ],
+   "example_de": "Kurz zusammengefasst, was ihr verpasst habt: drei Partien, ein Upset, ein neuer Rekord."
+  },
+  {
+   "id": "prg_weekly",
+   "group": "program",
+   "name": "Wochenrückblick",
+   "what": "Woche in Zahlen und Namen.",
+   "when": [
+    "break",
+    "night"
+   ],
+   "example_de": "Die Woche in einem Satz: 900 Partien, zwei Turniere, ein neuer Blockfill-Rekord."
+  },
+  {
+   "id": "prg_blockfill_week",
+   "group": "program",
+   "name": "Blockfill-Woche läuft",
+   "what": "Countdown bis Montag 00:00, wer führt.",
+   "when": [
+    "between_matches",
+    "break"
+   ],
+   "example_de": "Noch zwei Tage Blockfill-Woche, und Platz eins wackelt."
+  },
+  {
+   "id": "prg_season_countdown",
+   "group": "program",
+   "name": "Season-Countdown",
+   "what": "Zeit bis Block 0 bzw. Season-Ende.",
+   "when": [
+    "break",
+    "night"
+   ],
+   "example_de": "Noch drei Tage bis Block null der neuen Season."
+  },
+  {
+   "id": "prg_time_of_day",
+   "group": "program",
+   "name": "Uhrzeit und Programmlage",
+   "what": "Uhrzeit, Programmphase (Morgen, Abend, Nacht).",
+   "when": [
+    "break",
+    "night"
+   ],
+   "example_de": "Es ist kurz nach Mitternacht bei TWENTY ONE, und jetzt beginnt ganz gemütlich das Nachtprogramm."
+  },
+  {
+   "id": "prg_ident",
+   "group": "program",
+   "name": "Senderbegrüßung",
+   "what": "Kennung, Begrüßung, was dieser Sender ist.",
+   "when": [
+    "break",
+    "between_matches"
+   ],
+   "example_de": "Hier ist TWENTY ONE, der Sender der EINUNDZWANZIG-Liga, und ihr seid live mit dabei."
+  },
+  {
+   "id": "prg_throw",
+   "group": "program",
+   "name": "Übergabe/Throw",
+   "what": "Mit Versprechen zur nächsten Szene überleiten, ohne 'Video' oder 'Übergabe' zu sagen.",
+   "when": [
+    "between_matches"
+   ],
+   "example_de": "Und wo wir gerade bei Rekorden sind: Schaut mal, was in der Blockfill-Woche passiert."
+  },
+  {
+   "id": "exp_game_rules",
+   "group": "explainer",
+   "name": "Spielregel kurz",
+   "what": "Eine Regel des gerade gezeigten Spiels für Neueinsteiger.",
+   "when": [
+    "live_match",
+    "break"
+   ],
+   "example_de": "Für alle Neuen: Pong geht bis 21, aber mit zwei Punkten Vorsprung."
+  },
+  {
+   "id": "exp_elo",
+   "group": "explainer",
+   "name": "Elo erklärt",
+   "what": "Wie Elo und Ränge funktionieren.",
+   "when": [
+    "break"
+   ],
+   "example_de": "Elo heißt: Wer gegen Stärkere gewinnt, steigt schneller."
+  },
+  {
+   "id": "exp_season_mining",
+   "group": "explainer",
+   "name": "Season-Mining erklärt",
+   "what": "Gewertete Siege schürfen Blöcke der Season-Chain.",
+   "when": [
+    "break",
+    "night"
+   ],
+   "example_de": "So funktioniert die Season: Jeder gewertete Sieg schürft einen Block."
+  },
+  {
+   "id": "exp_tournament",
+   "group": "explainer",
+   "name": "Turnierformat erklärt",
+   "what": "Format, Runden, Topf aus Zaps.",
+   "when": [
+    "pre_show",
+    "break"
+   ],
+   "example_de": "Das Format heute: K.-o., jede Runde ein Best-of-three."
+  },
+  {
+   "id": "exp_how_to_join",
+   "group": "explainer",
+   "name": "Einstieg erklärt",
+   "what": "Login mit Nostr oder Google, Lobby, erstes Spiel.",
+   "when": [
+    "break",
+    "night"
+   ],
+   "example_de": "Ihr loggt euch mit Nostr oder Google ein, öffnet die Lobby und nehmt euch ein Brett, und schon seid ihr dabei."
+  },
+  {
+   "id": "exp_daily_chess",
+   "group": "explainer",
+   "name": "Fernmodus erklärt",
+   "what": "Ein Zug am Tag, für Leute ohne Zeit.",
+   "when": [
+    "break",
+    "night"
+   ],
+   "example_de": "Fernschach heißt: ein Zug am Tag, wann es euch passt."
+  },
+  {
+   "id": "exp_game_spotlight",
+   "group": "explainer",
+   "name": "Spiel-Spotlight",
+   "what": "Ein Spiel der Liga vorstellen: worum geht's, wie lange, mit wem.",
+   "when": [
+    "break"
+   ],
+   "example_de": "Spiel des Moments: Hyperbitcoinization, eine Weltkarte für zwei bis sechs."
+  },
+  {
+   "id": "exp_badges",
+   "group": "explainer",
+   "name": "Abzeichen erklärt",
+   "what": "Rangabzeichen fürs Nostr-Profil.",
+   "when": [
+    "break"
+   ],
+   "example_de": "Jeder Rang bringt ein Abzeichen, das ihr auf eurem Nostr-Profil zeigen könnt."
+  },
+  {
+   "id": "exp_series_games",
+   "group": "explainer",
+   "name": "Serien-Spiele erklärt",
+   "what": "RL, EA FC, AoE2: Best-of, Ergebnis eintragen.",
+   "when": [
+    "break"
+   ],
+   "example_de": "Bei EA FC spielt ihr Best-of-one oder Best-of-three, die Tore zählen."
+  },
+  {
+   "id": "com_nostr",
+   "group": "community",
+   "name": "Nostr-Bezug",
+   "what": "Liga postet auf Nostr, Stream-Chat, Profil folgen.",
+   "when": [
+    "break",
+    "night"
+   ],
+   "example_de": "Ergebnisse und Champions gehen hier auch auf Nostr raus."
+  },
+  {
+   "id": "com_chat_question",
+   "group": "community",
+   "name": "Frage an den Chat",
+   "what": "Prognose- oder Meinungsfrage an den Chat stellen.",
+   "when": [
+    "pre_show",
+    "between_matches"
+   ],
+   "example_de": "Ich will von euch wissen, ob {a} den Favoritenstatus halten kann, also schreibt es mir in den Chat."
+  },
+  {
+   "id": "com_chat_shoutout",
+   "group": "community",
+   "name": "Chat-Gruß",
+   "what": "Aktive im Chat grüßen (Anzeigename aus Chat).",
+   "when": [
+    "break"
+   ],
+   "example_de": "Ich schicke Grüße an alle, die gerade im Chat sind, und schön dass ihr da seid."
+  },
+  {
+   "id": "com_zap_thanks",
+   "group": "community",
+   "name": "Zap-Dank",
+   "what": "Dank für eingegangene Zaps in den Ligatopf.",
+   "when": [
+    "break",
+    "between_matches"
+   ],
+   "example_de": "Danke für die Zaps, denn die gehen bei uns direkt in den Topf für die Spieler."
+  },
+  {
+   "id": "com_invite",
+   "group": "community",
+   "name": "Einladung zum Mitspielen",
+   "what": "Werbender Aufruf aus promo.json, an den Moment gebunden.",
+   "when": [
+    "break",
+    "between_matches",
+    "after_result"
+   ],
+   "example_de": "Das nächste Ergebnis auf dieser Tafel könnte schon bald eures sein, wenn ihr euch traut."
+  },
+  {
+   "id": "com_meme",
+   "group": "community",
+   "name": "Meme-Pause",
+   "what": "Ein Kanon-Meme an einen echten Moment knüpfen.",
+   "when": [
+    "break",
+    "after_result"
+   ],
+   "example_de": "(Kanon-Eintrag mit ID, Kontextregel beachten)"
+  },
+  {
+   "id": "com_night",
+   "group": "community",
+   "name": "Nachtschicht-Ton",
+   "what": "Leise, persönliche Nachtsätze ohne Erwähnungen.",
+   "when": [
+    "night"
+   ],
+   "example_de": "Für alle Nachteulen da draußen gilt, dass unsere Lobby niemals schläft."
+  },
+  {
+   "id": "com_prediction",
+   "group": "community",
+   "name": "Prognose",
+   "what": "Vorsichtige Vorhersage aus Elo-Erwartung, nie als Gewissheit.",
+   "when": [
+    "pre_show"
+   ],
+   "example_de": "Nach Elo spricht viel für {a}, ungefähr sieben von zehn Partien, aber eben nicht alle."
+  },
+  {
+   "id": "com_trivia",
+   "group": "community",
+   "name": "Spielwissen",
+   "what": "Kurzes Wissen zum Spiel aus kuratierter Faktenliste (z. B. GameLanding-Texte).",
+   "when": [
+    "break",
+    "night"
+   ],
+   "example_de": "Mühle ist eins der ältesten Brettspiele überhaupt. Und hier spielt man es mit Elo."
+  },
+  {
+   "id": "stk_streak_on_line",
+   "group": "stakes",
+   "name": "Serien auf dem Spiel",
+   "what": "Welche Serien in diesem Match reißen oder weiterlaufen können (Siegesserie, Serie im direkten Duell).",
+   "when": [
+    "pre_show",
+    "live_match"
+   ],
+   "example_de": "{a} hat {b} siebenmal in Folge geschlagen. Diese Serie steht heute auf dem Spiel."
+  },
+  {
+   "id": "col_season_record",
+   "group": "colour",
+   "name": "Season-Bilanz",
+   "what": "Bilanz der laufenden Season (z. B. nur eine Niederlage).",
+   "when": [
+    "pre_show",
+    "after_result"
+   ],
+   "example_de": "In dieser Season hat {player} erst eine Partie verloren."
+  },
+  {
+   "id": "stk_next_event",
+   "group": "stakes",
+   "name": "Was es fürs Nächste heißt",
+   "what": "Folge für das nächste Turnier/den nächsten Wochenstand (Setzliste, Season-Rang).",
+   "when": [
+    "after_result",
+    "pre_show"
+   ],
+   "example_de": "Gewinnt {a} heute, geht er als Nummer eins in den Cup am Samstag."
+  },
+  {
+   "id": "exp_modus",
+   "group": "explainer",
+   "name": "Modus und Motivation",
+   "what": "Turnierformat plus worum es für wen geht, in zwei Sätzen.",
+   "when": [
+    "pre_show",
+    "break"
+   ],
+   "example_de": "Soviel zum Modus: Sechzehn Leute, K.-o., und für die oberen vier gibt es Sats aus dem Topf."
+  },
+  {
+   "id": "col_build_up",
+   "group": "colour",
+   "name": "Vorgeschichte des Matches",
+   "what": "Wie es zu diesem Match kam: Weg durch Gruppen/Ladder, Erwartung vorher.",
+   "when": [
+    "pre_show"
+   ],
+   "example_de": "Das Duell lag die ganze Woche in der Luft: beide ungeschlagen durch die Gruppe."
+  },
+  {
+   "id": "com_tech_pause",
+   "group": "community",
+   "name": "Technikpause überbrücken",
+   "what": "Wenn ein Feed fehlt (Pause, Verbindung): Analyse, Geschichten, Ausblick statt Stille.",
+   "when": [
+    "break"
+   ],
+   "example_de": "Während wir auf das nächste Brett warten: ein kurzer Blick auf die Tabelle."
+  }
+ ],
+ "patterns": [
+  {
+   "id": "pat-001",
+   "kind": "opener",
+   "energy": 3,
+   "length": "mittel",
+   "template": "Es ist alles angerichtet, denn bei {game} spielen jetzt {a} und {b} gegeneinander, und wir sind live dabei.",
+   "fits": [
+    "pre_show",
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-002",
+   "kind": "opener",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Herzlich willkommen bei TWENTY ONE, und wir sind gerade mitten drin, denn {situation}.",
+   "fits": [
+    "break",
+    "between"
+   ]
+  },
+  {
+   "id": "pat-003",
+   "kind": "opener",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Für alle, die gerade erst einschalten: {score_reset}.",
+   "fits": [
+    "live_match",
+    "between"
+   ]
+  },
+  {
+   "id": "pat-004",
+   "kind": "opener",
+   "energy": 3,
+   "length": "mittel",
+   "template": "Die Bretter sind aufgebaut und die Uhren laufen, und {a} hat in dieser Partie die weißen Steine.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-005",
+   "kind": "opener",
+   "energy": 1,
+   "length": "mittel",
+   "template": "Guten Abend aus dem Mempool, wo heute schon {count} Partien gespielt wurden, und es werden noch mehr.",
+   "fits": [
+    "break",
+    "night"
+   ]
+  },
+  {
+   "id": "pat-006",
+   "kind": "opener",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Wir schalten rüber zu {game}, und da ist richtig was los.",
+   "fits": [
+    "between",
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-007",
+   "kind": "opener",
+   "energy": 4,
+   "length": "mittel",
+   "template": "Und los geht es mit {a} gegen {b}, und wir sind live für euch dabei.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-008",
+   "kind": "opener",
+   "energy": 1,
+   "length": "mittel",
+   "template": "Wir atmen kurz durch, und ich erzähl euch jetzt, was in der letzten Stunde alles passiert ist.",
+   "fits": [
+    "break"
+   ]
+  },
+  {
+   "id": "pat-009",
+   "kind": "funnel",
+   "energy": 2,
+   "length": "mittel",
+   "template": "{tournament}, Runde {round}, und auf diesem Brett: {a} gegen {b}.",
+   "fits": [
+    "pre_show",
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-010",
+   "kind": "funnel",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Die Liga hat heute {count} Partien gesehen, das Turnier heißt {tournament}, und alle schauen auf das Match von {a} gegen {b}.",
+   "fits": [
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-011",
+   "kind": "transition",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Und wo wir gerade bei {topic_a} sind: {topic_b}.",
+   "fits": [
+    "between",
+    "break"
+   ]
+  },
+  {
+   "id": "pat-012",
+   "kind": "transition",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Wo wir gerade beim Thema {keyword} sind, passt dazu noch eine Sache, denn {fact}.",
+   "fits": [
+    "between",
+    "break"
+   ]
+  },
+  {
+   "id": "pat-013",
+   "kind": "transition",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Während dort noch gerechnet wird, schauen wir kurz rüber zu {other}.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-014",
+   "kind": "transition",
+   "energy": 1,
+   "length": "mittel",
+   "template": "Bevor es weitergeht, eine Zahl, die man kennen sollte: {stat}.",
+   "fits": [
+    "between"
+   ]
+  },
+  {
+   "id": "pat-015",
+   "kind": "transition",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Wir wechseln jetzt die Szene rüber zu {game}, und da sieht es ganz anders aus.",
+   "fits": [
+    "between"
+   ]
+  },
+  {
+   "id": "pat-016",
+   "kind": "transition",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Aber aufgepasst, auf dem anderen Brett {event}.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-017",
+   "kind": "call",
+   "energy": 4,
+   "length": "kurz",
+   "template": "{piece} zieht nach {square}, und plötzlich {consequence}!",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-018",
+   "kind": "call",
+   "energy": 3,
+   "length": "kurz",
+   "template": "{player} zieht {move}, und das wurde richtig schnell gespielt.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-019",
+   "kind": "call",
+   "energy": 5,
+   "length": "kurz",
+   "template": "Und das ist Matt, denn {winner} macht es tatsächlich und gewinnt die Partie!",
+   "fits": [
+    "after_result",
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-020",
+   "kind": "call",
+   "energy": 4,
+   "length": "kurz",
+   "template": "Einundzwanzig Punkte sind erreicht, und {winner} holt sich den letzten Punkt im Spiel!",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-021",
+   "kind": "call",
+   "energy": 3,
+   "length": "mittel",
+   "template": "Weg damit, denn {player} tauscht ab, und das Brett wird immer leerer.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-022",
+   "kind": "call",
+   "energy": 4,
+   "length": "kurz",
+   "template": "Da fällt die nächste Zentralbank, denn {faction} übernimmt gerade {region}!",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-023",
+   "kind": "call",
+   "energy": 3,
+   "length": "mittel",
+   "template": "Die Mühle ist zu, und {player} nimmt einen Stein, sodass nur noch {left} übrig sind.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-024",
+   "kind": "call",
+   "energy": 4,
+   "length": "kurz",
+   "template": "Wir haben eine neue Bestzeit von {time}, und das bedeutet Platz eins in der Tabelle!",
+   "fits": [
+    "breaking"
+   ]
+  },
+  {
+   "id": "pat-025",
+   "kind": "hype",
+   "energy": 4,
+   "length": "mittel",
+   "template": "Das ist nicht mehr knapp, das ist auf Messers Schneide!",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-026",
+   "kind": "hype",
+   "energy": 5,
+   "length": "kurz",
+   "template": "Was für ein Moment, was für eine Partie!",
+   "fits": [
+    "after_result",
+    "breaking"
+   ]
+  },
+  {
+   "id": "pat-027",
+   "kind": "hype",
+   "energy": 4,
+   "length": "mittel",
+   "template": "Der kommt ja immer näher, immer näher, und jetzt?",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-028",
+   "kind": "hype",
+   "energy": 5,
+   "length": "kurz",
+   "template": "Wer hätte das gedacht, dass {winner} heute ausgerechnet {loser} schlägt!",
+   "fits": [
+    "breaking",
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-029",
+   "kind": "hype",
+   "energy": 4,
+   "length": "mittel",
+   "template": "Das Finale ist sowas von lanciert, und wir sind erst bei {progress}.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-030",
+   "kind": "hype",
+   "energy": 4,
+   "length": "kurz",
+   "template": "Es steht {score}, und in dieser Partie kann noch eine ganze Menge passieren!",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-031",
+   "kind": "hype",
+   "energy": 5,
+   "length": "mittel",
+   "template": "Das ist unglaublich, denn im Ballwechsel gab es {count} Treffer, und keiner gibt nach.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-032",
+   "kind": "hype",
+   "energy": 4,
+   "length": "kurz",
+   "template": "Jetzt wird es auf dem Brett richtig eng, und zwar so eng wie schon lange nicht mehr.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-033",
+   "kind": "hype",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Das, was wir hier gerade sehen, riecht für mich ganz stark nach einer Überraschung.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-034",
+   "kind": "hype",
+   "energy": 5,
+   "length": "kurz",
+   "template": "Und da ist er, der Champion: {winner}!",
+   "fits": [
+    "breaking"
+   ]
+  },
+  {
+   "id": "pat-035",
+   "kind": "understatement",
+   "energy": 1,
+   "length": "kurz",
+   "template": "Ein kleiner Fehler hat hier ganz große Folgen, und das sieht man jetzt auf dem Brett.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-036",
+   "kind": "understatement",
+   "energy": 1,
+   "length": "kurz",
+   "template": "Das war jetzt nicht ganz der Plan.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-037",
+   "kind": "understatement",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Man könnte sagen: Das lief ganz ordentlich für {winner}.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-038",
+   "kind": "understatement",
+   "energy": 1,
+   "length": "kurz",
+   "template": "Das ist ein ruhiger Abend, zumindest wenn man nur auf die Statistik schaut.",
+   "fits": [
+    "night"
+   ]
+  },
+  {
+   "id": "pat-039",
+   "kind": "understatement",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Diese Partie hat schon {count} Züge, und da hat ganz offensichtlich jemand Geduld mitgebracht.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-040",
+   "kind": "understatement",
+   "energy": 1,
+   "length": "mittel",
+   "template": "Das war Matt in {moves} Zügen, und das ging schneller, als ich diesen Satz sagen kann.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-041",
+   "kind": "understatement",
+   "energy": 2,
+   "length": "mittel",
+   "template": "{player} spielt wie die Feuerwehr, und ob das gut geht, sehen wir gleich.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-042",
+   "kind": "rhetorical",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Und jetzt die Frage: Reicht das noch?",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-043",
+   "kind": "rhetorical",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Wie dreht man so eine Partie, frag ich euch, und die Antwort heißt Geduld oder einfach Glück.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-044",
+   "kind": "rhetorical",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Wer stoppt eigentlich {player}, denn im Moment schafft das wirklich niemand.",
+   "fits": [
+    "after_result",
+    "between"
+   ]
+  },
+  {
+   "id": "pat-045",
+   "kind": "rhetorical",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Was macht man mit einer Figur weniger und zwei Minuten auf der Uhr, und die Antwort ist, dass man kämpft.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-046",
+   "kind": "rhetorical",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Wisst ihr eigentlich, dass heute schon {count} Partien bei uns gespielt wurden?",
+   "fits": [
+    "break"
+   ]
+  },
+  {
+   "id": "pat-047",
+   "kind": "rhetorical",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Wie bringt man die Nervosität weg, wenn das Finale wartet?",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-048",
+   "kind": "stat_intro",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Dazu habe ich noch eine Zahl für euch, und zwar lautet die {stat}.",
+   "fits": [
+    "between",
+    "break"
+   ]
+  },
+  {
+   "id": "pat-049",
+   "kind": "stat_intro",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Wir werfen einen kleinen Blick in die Statistik, die {stat} zeigt, und das sagt schon einiges.",
+   "fits": [
+    "between"
+   ]
+  },
+  {
+   "id": "pat-050",
+   "kind": "stat_intro",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Achtung, jetzt kommt eine echte Statistik-Bombe, denn {stat}.",
+   "fits": [
+    "break"
+   ]
+  },
+  {
+   "id": "pat-051",
+   "kind": "stat_intro",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Lasst euch das mal auf der Zunge zergehen, denn {stat}.",
+   "fits": [
+    "break"
+   ]
+  },
+  {
+   "id": "pat-052",
+   "kind": "stat_intro",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Zum Vergleich: gestern um diese Zeit {yesterday}, heute {today}.",
+   "fits": [
+    "break"
+   ]
+  },
+  {
+   "id": "pat-053",
+   "kind": "stat_intro",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Die direkte Bilanz lautet {h2h}, und damit spricht das Papier ganz klar für {a}.",
+   "fits": [
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-054",
+   "kind": "stat_intro",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Interessanter als jede Siegesserie ist, dass {player} {n} Partien in Folge verloren hat, und heute kann das enden.",
+   "fits": [
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-055",
+   "kind": "prediction",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Auf dem Papier ist {a} der Favorit, aber das Papier spielt hier am Brett nicht mit.",
+   "fits": [
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-056",
+   "kind": "prediction",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Nach Elo gewinnt {a} etwa {x} von zehn solcher Partien, aber heute zählt nur diese eine.",
+   "fits": [
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-057",
+   "kind": "prediction",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Ich lehne mich nicht weit aus dem Fenster: Das wird eng.",
+   "fits": [
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-058",
+   "kind": "prediction",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Es könnte durchaus auch ein Remis werden, wenn {b} ordentlich vorbereitet ist.",
+   "fits": [
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-059",
+   "kind": "prediction",
+   "energy": 3,
+   "length": "mittel",
+   "template": "Mein Gefühl tippt auf {a}, während die Statistik auf {b} setzt, und wir werden sehen wer recht hat.",
+   "fits": [
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-060",
+   "kind": "chat",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Ich will von euch wissen, {question}, also schreibt es mir in den Chat.",
+   "fits": [
+    "pre_show",
+    "between"
+   ]
+  },
+  {
+   "id": "pat-061",
+   "kind": "chat",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Wer von euch hätte vorher ehrlich auf {winner} getippt, und jetzt bitte ganz ehrlich sein?",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-062",
+   "kind": "chat",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Ich schicke Grüße an alle im Chat und auch an alle, die hier heimlich mitlesen.",
+   "fits": [
+    "break"
+   ]
+  },
+  {
+   "id": "pat-063",
+   "kind": "chat",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Im Chat ist es gerade ziemlich ruhig, und das ist der perfekte Moment, um eine Partie anzufangen.",
+   "fits": [
+    "night"
+   ]
+  },
+  {
+   "id": "pat-064",
+   "kind": "throw",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Und wer jetzt wissen will, wie {player} das geschafft hat: Schaut euch den Verlauf an.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-065",
+   "kind": "throw",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Gleich geht es weiter mit {next}, und bis dahin werfen wir einen Blick auf {now}.",
+   "fits": [
+    "between"
+   ]
+  },
+  {
+   "id": "pat-066",
+   "kind": "throw",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Bleibt dran, gleich wieder zurück mit {next}.",
+   "fits": [
+    "between"
+   ]
+  },
+  {
+   "id": "pat-067",
+   "kind": "throw",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Und damit rüber zur Tafel, die heute am meisten erzählt: {scene}.",
+   "fits": [
+    "between"
+   ]
+  },
+  {
+   "id": "pat-068",
+   "kind": "recap",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Kurz zusammengefasst hatten wir {item1} und {item2} und dazu noch {item3}.",
+   "fits": [
+    "break",
+    "between"
+   ]
+  },
+  {
+   "id": "pat-069",
+   "kind": "recap",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Falls ihr gerade erst dazugekommen seid: Ihr habt {missed} verpasst.",
+   "fits": [
+    "break"
+   ]
+  },
+  {
+   "id": "pat-070",
+   "kind": "recap",
+   "energy": 1,
+   "length": "kurz",
+   "template": "Der Tag bisher in einem Satz: {summary}.",
+   "fits": [
+    "night",
+    "break"
+   ]
+  },
+  {
+   "id": "pat-071",
+   "kind": "recap",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Das war das Turnier {tournament}, und so ist es gelaufen, denn {path}.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-072",
+   "kind": "suspense",
+   "energy": 3,
+   "length": "mittel",
+   "template": "Es fehlt nur noch ein einziger Zug, und dann ist es hier auf dem Brett vorbei.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-073",
+   "kind": "suspense",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Die Uhr läuft mit noch {seconds} Sekunden, und er denkt und denkt und denkt.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-074",
+   "kind": "suspense",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Alles hängt jetzt an diesem einen Ballwechsel.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-075",
+   "kind": "suspense",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Es wird ruhig auf dem Brett, und ich finde, es ist schon fast ein bisschen zu ruhig.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-076",
+   "kind": "reflect",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Was heißt das jetzt für die Liga, fragt ihr euch, und die Antwort lautet {meaning}.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-077",
+   "kind": "reflect",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Das war mehr als ein gewöhnlicher Sieg, denn das war {meaning}.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-078",
+   "kind": "reflect",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Mit dem Ergebnis rückt {player} auf Platz {rank}.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-079",
+   "kind": "reflect",
+   "energy": 1,
+   "length": "kurz",
+   "template": "Ein Ergebnis, das man sich merken sollte.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-080",
+   "kind": "reflect",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Und schon wieder gibt es einen Block mehr auf der Season-Chain, und diesmal kommt er von {miner}.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-081",
+   "kind": "metaphor",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Der Springer steht da auf seinem Feld, als wäre er dort festgenagelt worden.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-082",
+   "kind": "metaphor",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Jetzt ist es auf dem Brett eigentlich nur noch ein Spiel wie beim Roulette.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-083",
+   "kind": "metaphor",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Türme wollen offene Linien, und {player} gibt ihnen eine.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-084",
+   "kind": "metaphor",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Das ist ein Krimi in {count} Zügen.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-085",
+   "kind": "metaphor",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Das ist ein Ballwechsel wie ein echtes Pingpong-Gewitter, und ich komme kaum noch hinterher.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-086",
+   "kind": "metaphor",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Die Ladder ist ein Aufzug: Heute fährt {player} nach oben.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-087",
+   "kind": "swing",
+   "energy": 3,
+   "length": "mittel",
+   "template": "Und plötzlich kippt es: {player} baut den Vorsprung aus.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-088",
+   "kind": "swing",
+   "energy": 3,
+   "length": "mittel",
+   "template": "{player} rutscht ab, und {other} ist auf einmal vorne.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-089",
+   "kind": "swing",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Ausgerechnet jetzt passiert das, und ausgerechnet {player} ist derjenige, dem es passiert.",
+   "fits": [
+    "live_match",
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-090",
+   "kind": "swing",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Lange sah es in dieser Partie ausgeglichen aus, bis dann der Zug {move} kam.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-091",
+   "kind": "ellipsis",
+   "energy": 4,
+   "length": "kurz",
+   "template": "{a} greift an und gibt Schach, und dann ist es auch schon Matt!",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-092",
+   "kind": "ellipsis",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Es gibt einen neuen Block und einen neuen Miner, und der heißt {miner}.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-093",
+   "kind": "ellipsis",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Gleich im ersten Versuch eine Bestzeit zu fahren, dafür hat man meinen vollen Respekt verdient.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-094",
+   "kind": "humor",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Wenn ich so schnell denken könnte, wie {player} zieht, hätte ich diesen Satz schon fertig.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-095",
+   "kind": "humor",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Der Bot hat übrigens wieder gewonnen, aber er feiert nicht, weil er eben nur ein Bot ist.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-096",
+   "kind": "humor",
+   "energy": 1,
+   "length": "kurz",
+   "template": "Ich hab jetzt Nachtschicht und dafür einen Kaffee, während ihr die Lobby ganz für euch habt.",
+   "fits": [
+    "night"
+   ]
+  },
+  {
+   "id": "pat-097",
+   "kind": "callback",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Erinnert ihr euch noch an {earlier}, denn genau das passiert hier gerade wieder?",
+   "fits": [
+    "live_match",
+    "between"
+   ]
+  },
+  {
+   "id": "pat-098",
+   "kind": "callback",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Vorhin hab ich noch behauptet, {claim}, aber das nehme ich jetzt ganz offiziell zurück.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-099",
+   "kind": "breaking",
+   "energy": 4,
+   "length": "kurz",
+   "template": "Wir unterbrechen hier kurz für eine Meldung aus der Liga, denn {event}.",
+   "fits": [
+    "breaking"
+   ]
+  },
+  {
+   "id": "pat-100",
+   "kind": "breaking",
+   "energy": 5,
+   "length": "kurz",
+   "template": "Wir haben eine echte Eilmeldung aus der Liga für euch, denn {event}!",
+   "fits": [
+    "breaking"
+   ]
+  },
+  {
+   "id": "pat-101",
+   "kind": "sign_off",
+   "energy": 1,
+   "length": "mittel",
+   "template": "Für den Moment war es das mit dieser Partie, aber die Lobby bleibt für euch offen.",
+   "fits": [
+    "break",
+    "night"
+   ]
+  },
+  {
+   "id": "pat-102",
+   "kind": "sign_off",
+   "energy": 1,
+   "length": "mittel",
+   "template": "Die Nacht ist jung bei TWENTY ONE. Die Tafel für morgen ist schon vorbereitet.",
+   "fits": [
+    "night"
+   ]
+  },
+  {
+   "id": "pat-103",
+   "kind": "sign_off",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Bleibt dran, das nächste Ergebnis kommt bestimmt.",
+   "fits": [
+    "between"
+   ]
+  },
+  {
+   "id": "pat-104",
+   "kind": "count_up",
+   "energy": 5,
+   "length": "mittel",
+   "template": "Der erste Treffer, der zweite und dann auch noch der dritte, denn {player} hört einfach nicht auf!",
+   "fits": [
+    "live_match",
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-105",
+   "kind": "question_answer",
+   "energy": 4,
+   "length": "kurz",
+   "template": "Schafft {player} das wirklich, frag ich mich, und tatsächlich schafft er es!",
+   "fits": [
+    "live_match",
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-106",
+   "kind": "question_answer",
+   "energy": 3,
+   "length": "mittel",
+   "template": "Kann {player} das noch drehen, frag ich mich, aber im Moment sieht es nicht danach aus.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-107",
+   "kind": "epic",
+   "energy": 4,
+   "length": "kurz",
+   "template": "Favoriten können fallen, und heute hat es ausgerechnet {loser} erwischt.",
+   "fits": [
+    "breaking",
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-108",
+   "kind": "epic",
+   "energy": 3,
+   "length": "mittel",
+   "template": "Wo wart ihr eigentlich, als {winner} gegen {loser} gewonnen hat, denn hoffentlich wart ihr hier?",
+   "fits": [
+    "breaking"
+   ]
+  },
+  {
+   "id": "pat-109",
+   "kind": "epic",
+   "energy": 3,
+   "length": "mittel",
+   "template": "Form ist vergänglich und Klasse bleibt, und genau das beweist {player} mal wieder.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-110",
+   "kind": "epic",
+   "energy": 4,
+   "length": "kurz",
+   "template": "Kein Turnier ist zu groß für {player}.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-111",
+   "kind": "epic",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Das war eine harte Lektion für den Gegner, und {winner} hat sie erteilt.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-112",
+   "kind": "epic",
+   "energy": 3,
+   "length": "mittel",
+   "template": "Jetzt hängt alles an {player}, und das ist ganz eindeutig der große Moment.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-113",
+   "kind": "epic",
+   "energy": 4,
+   "length": "mittel",
+   "template": "Er macht es schon wieder, und zwar jetzt schon {count} Mal in Folge!",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-114",
+   "kind": "countdown",
+   "energy": 4,
+   "length": "kurz",
+   "template": "Noch fünf, vier, drei, zwei, eins, und vorbei!",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-115",
+   "kind": "point_of_no_return",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Ab hier gibt es kein Zurück mehr.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-116",
+   "kind": "only_one",
+   "energy": 3,
+   "length": "mittel",
+   "template": "Es gibt jetzt genau einen einzigen Zug, der diese Stellung noch halten kann.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-117",
+   "kind": "clock_update",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Hier kommt ein kurzes Uhren-Update, denn {a} hat {clock_a} und {b} hat noch {clock_b}.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-118",
+   "kind": "tour",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Wir schauen mal was sonst noch los ist, und auf Brett zwei steht es gerade so, denn {status}.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-119",
+   "kind": "rarity",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Das hat in dieser Liga noch niemand geschafft.",
+   "fits": [
+    "breaking",
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-120",
+   "kind": "build_up",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Das lag die ganze Woche schon in der Luft, und jetzt ist es endlich so weit mit {a} gegen {b}.",
+   "fits": [
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-121",
+   "kind": "build_up",
+   "energy": 2,
+   "length": "mittel",
+   "template": "{a} hat in dieser Season erst {losses} Partie verloren, und {b} will genau das heute ändern.",
+   "fits": [
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-122",
+   "kind": "build_up",
+   "energy": 3,
+   "length": "mittel",
+   "template": "{a} hat {b} {n} Mal in Folge geschlagen. Diese Serie steht heute auf dem Spiel.",
+   "fits": [
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-123",
+   "kind": "implication",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Gewinnt {a} heute, sieht die Tabelle für {event} ganz anders aus.",
+   "fits": [
+    "pre_show",
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-124",
+   "kind": "explainer",
+   "energy": 2,
+   "length": "mittel",
+   "template": "So viel zum Modus, und für die Motivation liegen {pot} Sats im Topf.",
+   "fits": [
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-125",
+   "kind": "explainer",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Für alle, die {game} noch nicht kennen: {rule}.",
+   "fits": [
+    "live_match",
+    "break"
+   ]
+  },
+  {
+   "id": "pat-126",
+   "kind": "explainer",
+   "energy": 1,
+   "length": "mittel",
+   "template": "Ich erklär's mal so, wie ich's meiner Mutter erklären würde: {simple}.",
+   "fits": [
+    "break"
+   ]
+  },
+  {
+   "id": "pat-127",
+   "kind": "why_it_matters",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Ihr fragt euch warum das wichtig ist, und die Antwort ist ganz einfach, denn {reason}.",
+   "fits": [
+    "pre_show",
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-128",
+   "kind": "celebrate",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Lassen wir diesen Moment einfach mal kurz stehen, denn {winner} hat sich das wirklich verdient.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-129",
+   "kind": "question",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Die Frage, die sich jetzt eigentlich nur noch stellt, lautet {question}",
+   "fits": [
+    "live_match",
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-130",
+   "kind": "other_side",
+   "energy": 2,
+   "length": "mittel",
+   "template": "Auf der anderen Seite {player}, und der sieht das ganz anders.",
+   "fits": [
+    "live_match",
+    "pre_show"
+   ]
+  },
+  {
+   "id": "pat-131",
+   "kind": "tension",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Und jetzt wird es hier bei uns auf dem Brett so richtig spannend.",
+   "fits": [
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-132",
+   "kind": "back",
+   "energy": 2,
+   "length": "kurz",
+   "template": "{player} ist wieder da, und zwar mit einem richtig großen Auftritt.",
+   "fits": [
+    "after_result",
+    "live_match"
+   ]
+  },
+  {
+   "id": "pat-133",
+   "kind": "first_time",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Zum ersten Mal in dieser Season: {event}.",
+   "fits": [
+    "breaking",
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-134",
+   "kind": "who_thought",
+   "energy": 3,
+   "length": "kurz",
+   "template": "Wer hätte das vor einer Woche gedacht?",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-135",
+   "kind": "standings_math",
+   "energy": 2,
+   "length": "kurz",
+   "template": "Jetzt kann man wieder anfangen zu rechnen: {math}.",
+   "fits": [
+    "after_result"
+   ]
+  },
+  {
+   "id": "pat-136",
+   "kind": "tally",
+   "energy": 2,
+   "length": "mittel",
+   "template": "{a} hat zwei Spiele und zwei Siege auf dem Konto, während {b} bei einem Spiel und einer Niederlage steht.",
+   "fits": [
+    "between"
+   ]
+  }
+ ],
+ "promo": [
+  {
+   "id": "promo-001",
+   "category": "play_now",
+   "when": [
+    "break",
+    "between"
+   ],
+   "energy": "warm",
+   "text": "Wer beim Zuschauen kribbelige Finger kriegt: esports punkt einundzwanzig punkt space, einloggen, und das nächste Match gehört euch."
+  },
+  {
+   "id": "promo-002",
+   "category": "play_now",
+   "when": [
+    "break",
+    "night"
+   ],
+   "energy": "ruhig",
+   "text": "Ihr müsst nicht nur zuschauen, denn die Lobby ist rund um die Uhr offen, auch genau jetzt."
+  },
+  {
+   "id": "promo-003",
+   "category": "play_now",
+   "when": [
+    "between"
+   ],
+   "energy": "warm",
+   "text": "Kleiner Tipp vom Sender: Zwischen zwei Sendungen passt locker eine Partie Schnellschach mit zehn plus fünf direkt im Browser."
+  },
+  {
+   "id": "promo-004",
+   "category": "play_now",
+   "when": [
+    "between",
+    "break"
+   ],
+   "energy": "hype",
+   "text": "Blitz mit fünf plus drei ist offen, und die Uhr läuft sobald beide sitzen, also wer von euch traut sich?"
+  },
+  {
+   "id": "promo-005",
+   "category": "play_now",
+   "when": [
+    "break"
+   ],
+   "energy": "trocken",
+   "text": "Ihr braucht keine Installation und keinen Download, sondern einfach den Browser, und dann loggt ihr euch ein und spielt."
+  },
+  {
+   "id": "promo-008",
+   "category": "play_now",
+   "when": [
+    "night"
+   ],
+   "energy": "ruhig",
+   "text": "Nachts ist die Lobby ruhiger, aber nicht leer. Wer noch wach ist, findet hier vielleicht genau den Gegner, der auch nicht schlafen kann."
+  },
+  {
+   "id": "promo-009",
+   "category": "play_now",
+   "when": [
+    "between"
+   ],
+   "energy": "trocken",
+   "text": "Zuschauen ist schön und gut, aber nur wer mitspielt, landet am Ende auch in der Tabelle."
+  },
+  {
+   "id": "promo-010",
+   "category": "play_now",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Alles, was ihr hier im Stream seht, könnt ihr selbst spielen. Jedes Spiel, jeder Modus, auf einer Seite."
+  },
+  {
+   "id": "promo-011",
+   "category": "login",
+   "when": [
+    "break",
+    "between"
+   ],
+   "energy": "trocken",
+   "text": "Einloggen geht mit Nostr oder Google und dauert nur Sekunden, und danach seid ihr Spieler und nicht mehr nur Gast."
+  },
+  {
+   "id": "promo-012",
+   "category": "login",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Ein Nostr-Schlüssel reicht, und ihr seid drin. Wer noch keinen hat: Google geht auch."
+  },
+  {
+   "id": "promo-013",
+   "category": "login",
+   "when": [
+    "night"
+   ],
+   "energy": "ruhig",
+   "text": "Der Einstieg ist so kurz, dass er in eine Werbepause passen würde, wenn wir hier überhaupt Werbepausen hätten."
+  },
+  {
+   "id": "promo-014",
+   "category": "try_game",
+   "when": [
+    "break",
+    "between"
+   ],
+   "energy": "warm",
+   "text": "Proof of Pong: bis einundzwanzig, zwei Punkte Vorsprung. Gegen den Bot zum Warmwerden, oder eins gegen eins, das Elo bewegt."
+  },
+  {
+   "id": "promo-015",
+   "category": "try_game",
+   "when": [
+    "break"
+   ],
+   "energy": "hype",
+   "text": "Wer glaubt, dass Pong ein Spiel für Opas ist, hat noch nie bei einundzwanzig zu zwanzig im Ballwechsel gestanden und sollte es einfach ausprobieren."
+  },
+  {
+   "id": "promo-016",
+   "category": "try_game",
+   "when": [
+    "break",
+    "between"
+   ],
+   "energy": "warm",
+   "text": "Hyperbitcoinization ist offen: eine Weltkarte für zwei bis sechs Leute. Live oder ein Zug am Tag, ganz wie es eure Runde mag."
+  },
+  {
+   "id": "promo-017",
+   "category": "try_game",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Blockfill: Die Blöcke der Woche räumen, die beste Zeit zählt. Und jeder Lauf hat sein eigenes Replay."
+  },
+  {
+   "id": "promo-018",
+   "category": "try_game",
+   "when": [
+    "break"
+   ],
+   "energy": "trocken",
+   "text": "Ein Blockfill-Lauf fängt zwar immer bei null an, aber die Woche läuft weiter und wer jetzt spielt, hat noch alle Versuche vor sich."
+  },
+  {
+   "id": "promo-019",
+   "category": "try_game",
+   "when": [
+    "break",
+    "night"
+   ],
+   "energy": "ruhig",
+   "text": "Bei Mühle, Dame und Blockli spielt ihr Brettspiele ohne Uhr und macht einfach einen Zug, wann immer ihr Zeit habt."
+  },
+  {
+   "id": "promo-021",
+   "category": "try_game",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Fernschach ist perfekt für Leute ohne Zeit, weil ihr nur einen Zug am Tag macht und die Partie geduldig auf euch wartet."
+  },
+  {
+   "id": "promo-022",
+   "category": "try_game",
+   "when": [
+    "break",
+    "between"
+   ],
+   "energy": "warm",
+   "text": "Trackmania Nations Forever hat jede Woche eine neue Strecke. Die Autorenzeit wartet, und die Bestenliste auch."
+  },
+  {
+   "id": "promo-023",
+   "category": "try_game",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Ihr spielt eh EA Sports FC, dann tragt es doch hier im Modus bester aus eins oder drei aus, bei dem die Tore zählen."
+  },
+  {
+   "id": "promo-024",
+   "category": "try_game",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Die großen Titel wie Rocket League, Age of Empires zwei und EA FC laufen hier als Serien, bei denen ihr einfach das Ergebnis eintragt."
+  },
+  {
+   "id": "promo-025",
+   "category": "try_game",
+   "when": [
+    "between"
+   ],
+   "energy": "trocken",
+   "text": "Bei uns gibt es zwölf Spiele in einer einzigen Liga, und irgendetwas davon könnt ihr ganz bestimmt."
+  },
+  {
+   "id": "promo-028",
+   "category": "tournament_signup",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Turniere sind offen: anmelden, spielen, und am Ende geht es um den Topf."
+  },
+  {
+   "id": "promo-029",
+   "category": "tournament_signup",
+   "when": [
+    "between"
+   ],
+   "energy": "warm",
+   "text": "Das Bracket hat noch Lücken, und auf einer davon steht euer Name bisher noch nicht drauf."
+  },
+  {
+   "id": "promo-036",
+   "category": "pot",
+   "when": [
+    "break"
+   ],
+   "energy": "trocken",
+   "text": "Hier stackt man Sats nicht beim Zuschauen, sondern man stackt sie selbst, mit jedem gewerteten Sieg in einem unserer Spiele."
+  },
+  {
+   "id": "promo-037",
+   "category": "pot",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Jeder Zap in den Stream landet im Ligatopf. Und der Ligatopf landet bei den Spielern."
+  },
+  {
+   "id": "promo-038",
+   "category": "zap_stream",
+   "when": [
+    "break",
+    "night"
+   ],
+   "energy": "ruhig",
+   "text": "Der Sender läuft den ganzen Tag, und ein Zap über den QR-Code im Bild ist hier die Art, wie man winkt."
+  },
+  {
+   "id": "promo-039",
+   "category": "zap_stream",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Wenn euch gefällt was hier läuft, dann schickt einen Zap über den QR-Code im Bild, denn jeder Sat sagt danke."
+  },
+  {
+   "id": "promo-040",
+   "category": "zap_stream",
+   "when": [
+    "after_result"
+   ],
+   "energy": "warm",
+   "text": "Danke für die Zaps gerade, denn die gehen direkt in den Topf, und der Topf geht am Ende an die Spieler."
+  },
+  {
+   "id": "promo-042",
+   "category": "clans",
+   "when": [
+    "break"
+   ],
+   "energy": "trocken",
+   "text": "Ein Clan ist eigentlich nur ein Kürzel und ein paar Leute, die immer wieder auftauchen, und mehr braucht es dafür nicht."
+  },
+  {
+   "id": "promo-045",
+   "category": "season",
+   "when": [
+    "between",
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Die Season läuft: Jeder gewertete Sieg schürft einen Block auf der Liga-Chain. Euer Sieg könnte der nächste Block sein."
+  },
+  {
+   "id": "promo-047",
+   "category": "season",
+   "when": [
+    "break"
+   ],
+   "energy": "trocken",
+   "text": "Das ist Proof of Work zum Mitspielen, denn gewertete Siege schürfen hier echte Blöcke, egal ob beim Schach oder in Rocket League."
+  },
+  {
+   "id": "promo-049",
+   "category": "badges",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Jeder Rang hat ein Abzeichen, das ihr auf eurem Nostr-Profil zeigen könnt. Der Aufstieg beginnt mit der ersten Partie."
+  },
+  {
+   "id": "promo-051",
+   "category": "badges",
+   "when": [
+    "break"
+   ],
+   "energy": "trocken",
+   "text": "Ränge gibt es hier nicht geschenkt, aber man kann sie sich innerhalb einer Woche ehrlich verdienen."
+  },
+  {
+   "id": "promo-052",
+   "category": "invite_friend",
+   "when": [
+    "break",
+    "night"
+   ],
+   "energy": "warm",
+   "text": "Ihr habt einen Freund, der immer behauptet, er sei besser? In der Lobby macht ihr einen Einladungslink, und dann klärt ihr das."
+  },
+  {
+   "id": "promo-053",
+   "category": "invite_friend",
+   "when": [
+    "break"
+   ],
+   "energy": "trocken",
+   "text": "Ihr braucht nur einen Freund und einen Link für ein Match, und das ist schon der ganze Weg zu eurem ersten Spiel bei uns."
+  },
+  {
+   "id": "promo-054",
+   "category": "invite_friend",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Die Lobby schreibt den Link für euch, und ihr müsst ihn nur noch verschicken, wohin auch immer ihr wollt."
+  },
+  {
+   "id": "promo-055",
+   "category": "nostr",
+   "when": [
+    "break",
+    "night"
+   ],
+   "energy": "warm",
+   "text": "Die Liga postet auf Nostr: Ergebnisse, Champions, Rekorde. Folgt dem Profil, dann verpasst ihr nichts."
+  },
+  {
+   "id": "promo-056",
+   "category": "nostr",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Schreibt uns im Stream-Chat, denn hier liest jemand mit, und manchmal schafft es eure Frage sogar in die Sendung."
+  },
+  {
+   "id": "promo-057",
+   "category": "nostr",
+   "when": [
+    "after_result"
+   ],
+   "energy": "trocken",
+   "text": "Der Champion-Post geht gleich auf Nostr raus. Wer da drinstehen will, weiß ja jetzt, wie."
+  },
+  {
+   "id": "promo-060",
+   "category": "tmnf_week",
+   "when": [
+    "between"
+   ],
+   "energy": "warm",
+   "text": "Die Strecke der Woche steht, und wer die Autorenzeit knackt, kriegt dafür seinen eigenen Moment hier im Stream."
+  },
+  {
+   "id": "promo-061",
+   "category": "night",
+   "when": [
+    "night"
+   ],
+   "energy": "ruhig",
+   "text": "Bei TWENTY ONE läuft jetzt das Nachtprogramm, aber die Lobby steht trotzdem offen für alle, die nachts besser spielen als tagsüber."
+  },
+  {
+   "id": "promo-062",
+   "category": "night",
+   "when": [
+    "night"
+   ],
+   "energy": "ruhig",
+   "text": "Wer morgen früh als Erster auf der Tafel stehen will, kann heute Nacht schon anfangen."
+  },
+  {
+   "id": "promo-063",
+   "category": "night",
+   "when": [
+    "night"
+   ],
+   "energy": "ruhig",
+   "text": "Fernschach ist das perfekte Nachtspiel: Zug machen, schlafen gehen, morgen schauen, was der Gegner gemacht hat."
+  },
+  {
+   "id": "promo-065",
+   "category": "watch",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Das hier ist euer Sender: Spiele, Turniere, Rekorde, rund um die Uhr. Und jeder Moment hier kommt von echten Spielern."
+  },
+  {
+   "id": "promo-067",
+   "category": "community",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Ihr müsst kein Profi sein, denn die meisten hier haben mit einer Partie angefangen, die sie verloren haben."
+  },
+  {
+   "id": "promo-068",
+   "category": "community",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Wenn ihr neu hier seid, dann seid ihr genau richtig, weil die Ladder bei jedem ganz unten anfängt."
+  },
+  {
+   "id": "promo-069",
+   "category": "community",
+   "when": [
+    "break",
+    "night"
+   ],
+   "energy": "ruhig",
+   "text": "Hier gibt es keinen Haken und keine Hürde, sondern nur Spiele und die Leute, die sie spielen."
+  },
+  {
+   "id": "promo-071",
+   "category": "community",
+   "when": [
+    "break"
+   ],
+   "energy": "trocken",
+   "text": "Die Tabelle ist geduldig, und sie wartet ganz in Ruhe darauf, bis ihr euch selbst eintragt."
+  },
+  {
+   "id": "promo-072",
+   "category": "community",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Wer sich fragt, wie die Leute hier auf die Tafel kommen: Sie haben einfach angefangen."
+  },
+  {
+   "id": "promo-073",
+   "category": "community",
+   "when": [
+    "after_result"
+   ],
+   "energy": "hype",
+   "text": "So fühlt sich ein Sieg in dieser Liga an, und das hier ist kein Profi-Event, sondern das sind Leute wie ihr."
+  },
+  {
+   "id": "promo-074",
+   "category": "community",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Regeln für alle Spiele stehen auf der Seite, kurz und klar. Zwei Minuten lesen, dann seid ihr turnierfähig."
+  },
+  {
+   "id": "promo-075",
+   "category": "community",
+   "when": [
+    "break"
+   ],
+   "energy": "trocken",
+   "text": "Wenn gerade kein Gegner da ist, dann wartet bei Pong der Bot, denn der hat immer Zeit und nie eine Ausrede."
+  },
+  {
+   "id": "promo-076",
+   "category": "community",
+   "when": [
+    "between"
+   ],
+   "energy": "warm",
+   "text": "Ihr habt einen Lieblingsspieler auf dieser Tafel, dann fordert ihn doch heraus, denn so entstehen echte Rivalitäten."
+  },
+  {
+   "id": "promo-077",
+   "category": "community",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Jede Partie hier zählt für irgendetwas, nämlich für die Ladder und die Season und euren Rang, und keine ist verschwendet."
+  },
+  {
+   "id": "promo-078",
+   "category": "community",
+   "when": [
+    "break"
+   ],
+   "energy": "warm",
+   "text": "Auch wer verliert, schürft hier eine Menge Erfahrung und manchmal sogar gleich das nächste Revanche-Match."
+  }
+ ],
+ "pattern_scripts": {
+  "note": "Deterministic scene scripts (App\\Support\\Caster\\PatternScripts), the fallback when the league voice writes nothing. A script carries at most one fact line (two in a result or champion moment); the rest is flavour: a joke from the verified meme canon (`flavour.jokes`, canon ids, quoted word for word; a short saying or fragment is spoken inside one of `canon_carriers` with its {saying} slot, never bare, user 2026-10-12), an invitation (`flavour.invite` and the promo lines of `invite_when`), league pride, a chat call and an emotion line with an OmniVoice marker. Every {slot} is filled only from the scene's facts (SceneFacts::forTopic()); {?slot} requires the fact without saying it. A fact line with a person slot is used only in a result or champion moment, one name at most. Lines carry no claim beyond their slots: no move, no mistake, no favourite, no mood of a player. Every spoken sentence is complete, with subject and verb, and has at least seven words (tv.commentary.scripts.min_words_per_sentence).",
+  "openings": [
+   {
+    "id": "op-live-1",
+    "phases": [
+     "live_match"
+    ],
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Wir sind live bei {sender}, und auf den Brettern ist gerade richtig was los."
+   },
+   {
+    "id": "op-live-2",
+    "phases": [
+     "live_match"
+    ],
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Wir sind live mit dabei, während auf den Brettern die nächsten Züge fallen."
+   },
+   {
+    "id": "op-live-3",
+    "phases": [
+     "live_match"
+    ],
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Die Bretter sind besetzt, und wir schauen jetzt gemeinsam, was dort gerade passiert."
+   },
+   {
+    "id": "op-live-4",
+    "phases": [
+     "live_match"
+    ],
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Wir werfen jetzt einen genauen Blick auf die Partien, die gerade bei uns laufen."
+   },
+   {
+    "id": "op-live-5",
+    "phases": [
+     "live_match"
+    ],
+    "topics": [
+     "live_tournament"
+    ],
+    "text": "Jetzt gibt es ein kleines Turnier-Update bei {sender}, und das will ich euch nicht vorenthalten."
+   },
+   {
+    "id": "op-live-6",
+    "phases": [
+     "live_match"
+    ],
+    "topics": [
+     "live_tournament"
+    ],
+    "text": "Wir werfen jetzt einen Blick auf das Turnier, denn da tut sich gerade etwas."
+   },
+   {
+    "id": "op-live-7",
+    "phases": [
+     "live_match"
+    ],
+    "topics": [
+     "live_tournament"
+    ],
+    "text": "Ich hab das laufende Turnier fest im Blick, und ihr könnt jetzt einfach mitschauen."
+   },
+   {
+    "id": "op-res-1",
+    "phases": [
+     "after_result"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Jetzt schauen wir uns gemeinsam die Ergebnisse an, die gerade reingekommen sind."
+   },
+   {
+    "id": "op-res-2",
+    "phases": [
+     "after_result"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Ein Blick zurück auf die letzten Partien."
+   },
+   {
+    "id": "op-res-3",
+    "phases": [
+     "after_result"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Die Ergebnisse sind da, und ich lese euch gleich vor, was auf den Brettern passiert ist."
+   },
+   {
+    "id": "op-res-4",
+    "phases": [
+     "after_result"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Bei {sender} gibt es frische Ergebnisse, und die schauen wir uns jetzt gemeinsam an."
+   },
+   {
+    "id": "op-pre-1",
+    "phases": [
+     "pre_show"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Bei {sender} ist jetzt Turnierzeit, und ich hab die wichtigsten Infos für euch."
+   },
+   {
+    "id": "op-pre-2",
+    "phases": [
+     "pre_show"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Die Anmeldung ist offen, und ich erzähl euch jetzt, worauf ihr euch freuen könnt."
+   },
+   {
+    "id": "op-pre-3",
+    "phases": [
+     "pre_show"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Wir schauen jetzt auf die nächsten Turniere, weil da bald wieder etwas ansteht."
+   },
+   {
+    "id": "op-pre-4",
+    "phases": [
+     "pre_show"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Wir werfen einen Blick in den Turnierkalender, damit ihr nichts Wichtiges verpasst."
+   },
+   {
+    "id": "op-brk-1",
+    "phases": [
+     "break"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Hier ist {sender}, und ich freu mich, dass ihr gerade eingeschaltet habt."
+   },
+   {
+    "id": "op-brk-2",
+    "phases": [
+     "break"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Ihr schaut {sender}, den Sender, der rund um die Uhr für unsere Liga läuft."
+   },
+   {
+    "id": "op-brk-3",
+    "phases": [
+     "break"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Herzlich willkommen bei {sender}, schön, dass ihr heute wieder dabei seid."
+   },
+   {
+    "id": "op-brk-4",
+    "phases": [
+     "break"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Wir atmen jetzt einmal kurz durch, bevor es mit der Liga gleich weitergeht."
+   },
+   {
+    "id": "op-brk-5",
+    "phases": [
+     "break"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Wir werfen jetzt einen kleinen Blick auf die Liga und schauen, was sich getan hat."
+   },
+   {
+    "id": "op-brk-6",
+    "phases": [
+     "break"
+    ],
+    "topics": [
+     "ladders"
+    ],
+    "text": "Wir werfen jetzt einen Blick auf die Ladder, denn da bewegt sich einiges."
+   },
+   {
+    "id": "op-brk-7",
+    "phases": [
+     "break"
+    ],
+    "topics": [
+     "ladders"
+    ],
+    "text": "Jetzt schauen wir uns die Tabellen der Liga an, weil die immer etwas zu erzählen haben."
+   },
+   {
+    "id": "op-brk-8",
+    "phases": [
+     "break"
+    ],
+    "topics": [
+     "tmnf"
+    ],
+    "text": "Bei Trackmania gibt es wieder eine Strecke der Woche, und die schauen wir uns jetzt an."
+   },
+   {
+    "id": "op-brk-9",
+    "phases": [
+     "break"
+    ],
+    "topics": [
+     "clans"
+    ],
+    "text": "Ich hab jetzt einen Clan ganz besonders im Blick, und den stell ich euch kurz vor."
+   },
+   {
+    "id": "op-brk-10",
+    "phases": [
+     "break"
+    ],
+    "topics": [
+     "blockfill"
+    ],
+    "text": "Bei Blockfill läuft die Woche, und wir schauen jetzt, wie sie bisher gelaufen ist."
+   },
+   {
+    "id": "op-brk-11",
+    "phases": [
+     "break"
+    ],
+    "topics": [
+     "mempool"
+    ],
+    "text": "Ich frag mich, was gerade im Mempool läuft, und genau das schauen wir uns jetzt an."
+   },
+   {
+    "id": "op-ngt-1",
+    "phases": [
+     "night"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Bei {sender} läuft jetzt das Nachtprogramm, und ich leiste euch dabei ganz ruhig Gesellschaft."
+   },
+   {
+    "id": "op-ngt-2",
+    "phases": [
+     "night"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Es ist eine ruhige Nacht bei {sender}, und wir lassen es jetzt ganz gemütlich angehen."
+   },
+   {
+    "id": "op-ngt-3",
+    "phases": [
+     "night"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Hier ist {sender}, auch mitten in der Nacht."
+   },
+   {
+    "id": "op-ngt-4",
+    "phases": [
+     "night"
+    ],
+    "topics": [
+     "*"
+    ],
+    "text": "Bei {sender} ist jetzt die leise Stunde, und ich erzähl euch ganz in Ruhe ein bisschen was."
+   }
+  ],
+  "facts": [
+   {
+    "id": "f-live-1",
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Live auf dem Brett: {white} gegen {black}."
+   },
+   {
+    "id": "f-live-2",
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "{white} spielt gerade mit den weißen Steinen gegen {black}, und wir schauen zu."
+   },
+   {
+    "id": "f-live-3",
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Im Modus {mode} läuft gerade die Partie von {white} gegen {black}."
+   },
+   {
+    "id": "f-live-4",
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Bei {white} gegen {black} steht Zug {move} an."
+   },
+   {
+    "id": "f-live-5",
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Gerade laufen {live_now} Partien in der Liga."
+   },
+   {
+    "id": "f-live-6",
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Bei {game} spielen gerade {a} und {b}."
+   },
+   {
+    "id": "f-res-1",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "{winner} gewinnt die Partie gegen {loser}, und das Ergebnis steht jetzt fest."
+   },
+   {
+    "id": "f-res-2",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "Im Modus {mode} schlägt {winner} gerade {loser}, und damit ist die Partie entschieden."
+   },
+   {
+    "id": "f-res-3",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "{winner} gewinnt nach {moves} Zügen gegen {loser}."
+   },
+   {
+    "id": "f-res-4",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "Für {loser} endet die Partie durch {how}."
+   },
+   {
+    "id": "f-res-5",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "{draw_a} und {draw_b} trennen sich remis, und damit gibt es heute keinen Sieger."
+   },
+   {
+    "id": "f-res-6",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "Bei {game} gewinnt {winner} mit {score} gegen {loser}."
+   },
+   {
+    "id": "f-res-7",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "Heute wurden bei uns schon {games_today} Partien gespielt, und der Tag ist noch nicht vorbei."
+   },
+   {
+    "id": "f-res-8",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "Der Punkt in dieser Partie geht an {winner}, und das Ergebnis ist eingetragen."
+   },
+   {
+    "id": "f-tour-1",
+    "topics": [
+     "tournaments"
+    ],
+    "text": "Das Turnier {tournament} startet {start}, und bis dahin könnt ihr euch noch vorbereiten."
+   },
+   {
+    "id": "f-tour-2",
+    "topics": [
+     "tournaments",
+     "live_tournament"
+    ],
+    "text": "Beim Turnier {tournament} wird {game} gespielt, und dafür könnt ihr euch anmelden."
+   },
+   {
+    "id": "f-tour-3",
+    "topics": [
+     "tournaments"
+    ],
+    "text": "Bei {tournament} sind {taken} von {places} Plätzen vergeben."
+   },
+   {
+    "id": "f-tour-4",
+    "topics": [
+     "tournaments"
+    ],
+    "text": "Beim Turnier {tournament} sind noch {spots_left} Plätze frei, also überlegt nicht zu lange."
+   },
+   {
+    "id": "f-tour-5",
+    "topics": [
+     "tournaments"
+    ],
+    "text": "Nur noch ein Platz frei bei {last_spot}."
+   },
+   {
+    "id": "f-tour-6",
+    "topics": [
+     "tournaments"
+    ],
+    "text": "Im Topf von {tournament} liegen {pot_sats} Sats."
+   },
+   {
+    "id": "f-tour-7",
+    "topics": [
+     "tournaments"
+    ],
+    "text": "Für das Turnier {tournament} hat sich schon {first_entrant} angemeldet und wartet auf Gegner."
+   },
+   {
+    "id": "f-tour-8",
+    "topics": [
+     "tournaments"
+    ],
+    "text": "Beim Turnier {tournament} wird im Modus {mode} gespielt, damit ihr wisst, worauf ihr euch einlasst."
+   },
+   {
+    "id": "f-tour-9",
+    "topics": [
+     "tournaments"
+    ],
+    "text": "Anmelden könnt ihr euch ganz einfach auf {website_spoken}, und das dauert nur einen Moment."
+   },
+   {
+    "id": "f-lt-1",
+    "topics": [
+     "live_tournament"
+    ],
+    "text": "Bei {tournament} sind {played} von {total} Spielen gespielt."
+   },
+   {
+    "id": "f-lt-2",
+    "topics": [
+     "live_tournament"
+    ],
+    "text": "Vorne bei {tournament}: {leader} mit {leader_points} Punkten."
+   },
+   {
+    "id": "f-lt-3",
+    "topics": [
+     "live_tournament"
+    ],
+    "text": "Den zweiten Platz beim Turnier {tournament} holt sich {second}, und das kann sich sehen lassen."
+   },
+   {
+    "id": "f-lt-4",
+    "topics": [
+     "live_tournament"
+    ],
+    "text": "{champion} gewinnt das Turnier {tournament}, und damit steht der Sieger fest."
+   },
+   {
+    "id": "f-lt-5",
+    "topics": [
+     "live_tournament"
+    ],
+    "text": "In Runde {round} schlägt {winner} {loser} mit {score}."
+   },
+   {
+    "id": "f-lt-6",
+    "topics": [
+     "live_tournament"
+    ],
+    "text": "Beim Turnier {tournament} sind {entrants} Teilnehmer dabei, und die geben sich gerade alle Mühe."
+   },
+   {
+    "id": "f-lt-7",
+    "topics": [
+     "live_tournament"
+    ],
+    "text": "Das Turnier {tournament} ist im Moment {state}, und wir behalten es für euch im Blick."
+   },
+   {
+    "id": "f-lad-1",
+    "topics": [
+     "ladders"
+    ],
+    "text": "An der Spitze der Ladder {ladder}: {leader} mit {leader_elo} Elo."
+   },
+   {
+    "id": "f-lad-2",
+    "topics": [
+     "ladders"
+    ],
+    "text": "Bilanz von {leader}: {leader_wins} Siege, {leader_losses} Niederlagen."
+   },
+   {
+    "id": "f-lad-3",
+    "topics": [
+     "ladders"
+    ],
+    "text": "Platz zwei in der Ladder {ladder}: {second} mit {second_elo} Elo."
+   },
+   {
+    "id": "f-lad-4",
+    "topics": [
+     "ladders"
+    ],
+    "text": "Nur {gap} Elo trennen {leader} und {second}."
+   },
+   {
+    "id": "f-lad-5",
+    "topics": [
+     "ladders"
+    ],
+    "text": "{leader} und {second} stehen gleichauf bei {tied_elo} Elo."
+   },
+   {
+    "id": "f-lad-6",
+    "topics": [
+     "ladders"
+    ],
+    "text": "In der Ladder {ladder} führt gerade {leader}, und die anderen müssen jetzt nachziehen."
+   },
+   {
+    "id": "f-clan-1",
+    "topics": [
+     "clans"
+    ],
+    "text": "Ich hab jetzt einen Clan im Blick, und zwar heißt der {clan_name}."
+   },
+   {
+    "id": "f-clan-2",
+    "topics": [
+     "clans"
+    ],
+    "text": "Das Kürzel von {clan_name} ist {clan_tag}, falls ihr den Clan in der Liga sucht."
+   },
+   {
+    "id": "f-clan-3",
+    "topics": [
+     "clans"
+    ],
+    "text": "Der Clan {clan_name} hat inzwischen {clan_members} Mitglieder, die zusammen in der Liga spielen."
+   },
+   {
+    "id": "f-clan-4",
+    "topics": [
+     "clans"
+    ],
+    "text": "Der Clan {clan_name} hat schon {clan_games} Partien gespielt, und es werden immer mehr."
+   },
+   {
+    "id": "f-clan-5",
+    "topics": [
+     "clans"
+    ],
+    "text": "Insgesamt gibt es {clans} Clans in der Liga."
+   },
+   {
+    "id": "f-tm-1",
+    "topics": [
+     "tmnf"
+    ],
+    "text": "Die Strecke der Woche bei Trackmania heißt {track}, und die könnt ihr alle selbst fahren."
+   },
+   {
+    "id": "f-tm-2",
+    "topics": [
+     "tmnf"
+    ],
+    "text": "Die Autorenzeit auf der Strecke der Woche liegt bei {author_time}, und die gilt es zu knacken."
+   },
+   {
+    "id": "f-tm-3",
+    "topics": [
+     "tmnf"
+    ],
+    "text": "{leader} führt auf der Strecke der Woche mit einer Zeit von {leader_time}."
+   },
+   {
+    "id": "f-tm-4",
+    "topics": [
+     "tmnf"
+    ],
+    "text": "Platz zwei in der Wertung: {second} mit {second_time}."
+   },
+   {
+    "id": "f-tm-5",
+    "topics": [
+     "tmnf"
+    ],
+    "text": "{drivers} Fahrer stehen diese Woche schon in der Wertung."
+   },
+   {
+    "id": "f-tm-6",
+    "topics": [
+     "tmnf"
+    ],
+    "text": "{leader_under} ist auf der Strecke der Woche schneller als die Autorenzeit gefahren."
+   },
+   {
+    "id": "f-bf-1",
+    "topics": [
+     "blockfill"
+    ],
+    "text": "{bf_leader} führt die Blockfill-Woche an, mit {bf_leader_time}."
+   },
+   {
+    "id": "f-bf-2",
+    "topics": [
+     "blockfill"
+    ],
+    "text": "Platz zwei in der Blockfill-Woche: {bf_second} mit {bf_second_time}."
+   },
+   {
+    "id": "f-bf-3",
+    "topics": [
+     "blockfill"
+    ],
+    "text": "{bf_players} Leute stehen schon auf der Bestenliste."
+   },
+   {
+    "id": "f-lg-1",
+    "topics": [
+     "league"
+    ],
+    "text": "{players} Spieler sind in der Liga dabei."
+   },
+   {
+    "id": "f-lg-2",
+    "topics": [
+     "league"
+    ],
+    "text": "In der Liga gibt es {clans} Clans."
+   },
+   {
+    "id": "f-lg-3",
+    "topics": [
+     "league"
+    ],
+    "text": "Insgesamt wurden hier schon {games_played} Partien gespielt."
+   },
+   {
+    "id": "f-lg-4",
+    "topics": [
+     "league"
+    ],
+    "text": "Heute stehen schon {games_today} Partien auf der Tafel."
+   },
+   {
+    "id": "f-live-7",
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Live auf dem Brett: eine Partie {mode}.{?white}"
+   },
+   {
+    "id": "f-live-8",
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Bei {game} läuft gerade eine Partie, und die schauen wir uns jetzt gemeinsam an.{?a}"
+   },
+   {
+    "id": "f-live-9",
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Die Partie im {mode} steht bei Zug {move}."
+   },
+   {
+    "id": "f-live-10",
+    "topics": [
+     "live_games",
+     "mempool"
+    ],
+    "text": "Zwei Leute sitzen gerade am Brett und spielen {mode}.{?white}"
+   },
+   {
+    "id": "f-res-9",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "Gerade ist eine Partie {mode} zu Ende gegangen.{?winner}"
+   },
+   {
+    "id": "f-res-10",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "Bei {game} steht jetzt ein Ergebnis fest, und zwar endet die Partie {score}.{?winner}"
+   },
+   {
+    "id": "f-res-11",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "Nach {moves} Zügen ist eine Partie entschieden.{?winner}"
+   },
+   {
+    "id": "f-res-12",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "Eine Partie endet gerade durch {how}, und damit ist sie entschieden.{?winner}"
+   },
+   {
+    "id": "f-res-13",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "Ein Remis im {mode}, der Punkt wird geteilt.{?draw_a}"
+   },
+   {
+    "id": "f-res-14",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "{winner} holt sich den Sieg im {mode}."
+   },
+   {
+    "id": "f-res-15",
+    "topics": [
+     "results",
+     "mempool"
+    ],
+    "text": "{winner} gewinnt bei {game}, und das Ergebnis ist jetzt eingetragen."
+   },
+   {
+    "id": "f-tour-11",
+    "topics": [
+     "tournaments"
+    ],
+    "text": "Für {tournament} hat sich schon jemand angemeldet.{?first_entrant}"
+   },
+   {
+    "id": "f-lt-8",
+    "topics": [
+     "live_tournament"
+    ],
+    "text": "Bei {tournament} führt die Nummer eins mit {leader_points} Punkten.{?leader}"
+   },
+   {
+    "id": "f-lt-9",
+    "topics": [
+     "live_tournament"
+    ],
+    "text": "Die Runde {round} beim Turnier {tournament} ist gespielt, und das Ergebnis lautet {score}.{?winner}"
+   },
+   {
+    "id": "f-lad-7",
+    "topics": [
+     "ladders"
+    ],
+    "text": "In der Ladder {ladder} steht die Nummer eins bei {leader_elo} Elo."
+   },
+   {
+    "id": "f-lad-8",
+    "topics": [
+     "ladders"
+    ],
+    "text": "Platz zwei in der Ladder {ladder} hat {second_elo} Elo."
+   },
+   {
+    "id": "f-lad-9",
+    "topics": [
+     "ladders"
+    ],
+    "text": "Nur {gap} Elo trennen die ersten zwei der Ladder {ladder}."
+   },
+   {
+    "id": "f-lad-10",
+    "topics": [
+     "ladders"
+    ],
+    "text": "Die ersten zwei der Ladder {ladder} stehen gleichauf bei {tied_elo} Elo."
+   },
+   {
+    "id": "f-lad-11",
+    "topics": [
+     "ladders"
+    ],
+    "text": "Die Nummer eins der Ladder {ladder} hat {leader_wins} Siege auf dem Konto."
+   },
+   {
+    "id": "f-tm-7",
+    "topics": [
+     "tmnf"
+    ],
+    "text": "Die schnellste Zeit auf {track} liegt bei {leader_time}."
+   },
+   {
+    "id": "f-tm-8",
+    "topics": [
+     "tmnf"
+    ],
+    "text": "Den zweiten Platz auf {track} belegt gerade jemand mit einer Zeit von {second_time}."
+   },
+   {
+    "id": "f-tm-9",
+    "topics": [
+     "tmnf"
+    ],
+    "text": "Auf {track} ist schon jemand schneller als die Autorenzeit.{?leader_under}"
+   },
+   {
+    "id": "f-bf-4",
+    "topics": [
+     "blockfill"
+    ],
+    "text": "Die beste Zeit der Blockfill-Woche liegt bei {bf_leader_time}."
+   },
+   {
+    "id": "f-bf-5",
+    "topics": [
+     "blockfill"
+    ],
+    "text": "Platz zwei in der Blockfill-Woche hat {bf_second_time}."
+   }
+  ],
+  "use_patterns": [
+   {
+    "id": "pat-001",
+    "topics": [
+     "live_games",
+     "mempool"
+    ]
+   },
+   {
+    "id": "pat-037",
+    "topics": [
+     "results",
+     "mempool"
+    ]
+   },
+   {
+    "id": "pat-111",
+    "topics": [
+     "results",
+     "mempool"
+    ]
+   },
+   {
+    "id": "pat-128",
+    "topics": [
+     "results",
+     "mempool"
+    ]
+   }
+  ],
+  "use_topics": [
+   {
+    "id": "stat_league_totals",
+    "topics": [
+     "league"
+    ]
+   },
+   {
+    "id": "prg_ident",
+    "role": "opening",
+    "phases": [
+     "break"
+    ]
+   },
+   {
+    "id": "com_invite",
+    "role": "invite",
+    "phases": [
+     "break",
+     "after_result",
+     "pre_show",
+     "live_match"
+    ]
+   },
+   {
+    "id": "com_night",
+    "role": "invite",
+    "phases": [
+     "night"
+    ]
+   },
+   {
+    "id": "exp_how_to_join",
+    "role": "invite",
+    "phases": [
+     "break",
+     "night",
+     "pre_show"
+    ]
+   }
+  ],
+  "invite_when": {
+   "live_match": [
+    "between",
+    "break"
+   ],
+   "after_result": [
+    "between",
+    "break"
+   ],
+   "pre_show": [
+    "between",
+    "break"
+   ],
+   "break": [
+    "break"
+   ],
+   "night": [
+    "night"
+   ]
+  },
+  "flavour": {
+   "pride": [
+    {
+     "id": "pr-01",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Das hier ist unsere Liga, gemacht von Bitcoinern für Bitcoiner, und genau das macht sie so besonders."
+    },
+    {
+     "id": "pr-02",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Hier spielen Bitcoiner gegen Bitcoiner, und das wirklich rund um die Uhr."
+    },
+    {
+     "id": "pr-03",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Wir sind eine Community, die einfach Bock auf Spiele hat, und mehr braucht es dafür nicht."
+    },
+    {
+     "id": "pr-04",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Ich sag's, wie's ist: Ich bin stolz auf diese Liga."
+    },
+    {
+     "id": "pr-05",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Jede Partie hier ist echt, denn hier sitzen echte Leute und machen echte Züge."
+    },
+    {
+     "id": "pr-06",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Hier loggt man sich mit Nostr ein, und das finde ich ehrlich gesagt schon ziemlich cool."
+    },
+    {
+     "id": "pr-07",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Wir haben hier echt was Schönes aufgebaut, Leute."
+    },
+    {
+     "id": "pr-08",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Bitcoin, Nostr und Spiele zusammen sind für mich ganz persönlich die perfekte Mischung."
+    },
+    {
+     "id": "pr-09",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Hier zocken keine Profis, sondern ganz normale Leute wie du und ich."
+    },
+    {
+     "id": "pr-10",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Wir haben einen eigenen Sender nur für unsere Liga, und wer hätte das bitte gedacht?"
+    },
+    {
+     "id": "pr-11",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Ganz ehrlich: Ich mag diese Liga einfach."
+    },
+    {
+     "id": "pr-12",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Gewonnen wird hier am Brett und ganz sicher nicht in irgendeiner Marketingabteilung."
+    },
+    {
+     "id": "pr-13",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Gewertete Siege schürfen hier Blöcke, und ich frag euch, wie geil ist das denn bitte?"
+    },
+    {
+     "id": "pr-14",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Die Community macht hier den Unterschied, denn ohne euch wär hier überhaupt nichts los."
+    },
+    {
+     "id": "pr-15",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Wir holen den EINUNDZWANZIG-Kosmos direkt aufs Brett, und das ist einfach unser Ding."
+    },
+    {
+     "id": "pr-16",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Ich find's großartig, dass ihr hier seid."
+    },
+    {
+     "id": "pr-17",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Das ist unsere Liga und unser Sender, und das fühlt sich ehrlich gesagt richtig gut an."
+    },
+    {
+     "id": "pr-18",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Ihr fragt euch, was Bitcoiner in ihrer Freizeit machen, und die Antwort darauf ist ganz einfach genau das hier."
+    }
+   ],
+   "engage": [
+    {
+     "id": "en-01",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Schreibt mal in den Chat, wo ihr gerade zuschaut.",
+     "canon": "e21-schreibt-in-den-chat"
+    },
+    {
+     "id": "en-02",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Ich will wissen, wer von euch heute schon eine Partie gespielt hat, also schreibt es direkt in den Chat."
+    },
+    {
+     "id": "en-03",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Grüße gehen raus an alle, die gerade eingeschaltet haben.",
+     "canon": "e21-gruesse-gehen-raus"
+    },
+    {
+     "id": "en-04",
+     "phases": [
+      "night"
+     ],
+     "text": "Grüße gehen raus an die Nachteulen da draußen.",
+     "canon": "e21-gruesse-gehen-raus"
+    },
+    {
+     "id": "en-05",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Ich will wissen, wer von euch Team Schach und wer Team Pong ist, also schreibt es in den Chat."
+    },
+    {
+     "id": "en-06",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Erzählt mal im Chat: Was war euer bester Zug diese Woche?"
+    },
+    {
+     "id": "en-07",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Wer von euch ist zum ersten Mal hier, denn dann freu ich mich über ein kurzes Hallo im Chat."
+    },
+    {
+     "id": "en-08",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Grüße gehen raus an alle Meetups, die gerade zuschauen.",
+     "canon": "e21-gruesse-gehen-raus"
+    },
+    {
+     "id": "en-09",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Schreibt mir bitte in den Chat, welches Spiel hier bei uns euer absoluter Liebling ist."
+    },
+    {
+     "id": "en-10",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Wer von euch sich ans nächste Turnier traut, der hebt jetzt bitte die Hand im Chat."
+    },
+    {
+     "id": "en-11",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Schreibt in den Chat, wer euer Lieblingsgegner ist."
+    },
+    {
+     "id": "en-12",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Wer mir gerade mit Kopfhörern zuhört, der schreibt mir doch bitte kurz ein Ja in den Chat."
+    },
+    {
+     "id": "en-13",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Grüße gehen raus an alle, die gerade heimlich bei der Arbeit zuschauen.",
+     "canon": "e21-gruesse-gehen-raus"
+    },
+    {
+     "id": "en-14",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Wer von euch hat schon mal gegen den Pong-Bot verloren, und jetzt bitte ganz ehrlich sein."
+    },
+    {
+     "id": "en-15",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Schreibt mir gern in den Chat, ob ihr gerade eher einen Kaffee oder ein Bier trinkt."
+    },
+    {
+     "id": "en-16",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Grüße gehen raus ins Allgäu und überallhin, wo ihr gerade sitzt und zuschaut.",
+     "canon": "e21-gruesse-gehen-raus"
+    },
+    {
+     "id": "en-17",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Wenn ihr Fragen zur Liga habt, dann ab damit in den Chat, denn hier liest jemand mit."
+    },
+    {
+     "id": "en-18",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Ich will wissen, wer von euch lieber Blitz und wer lieber Fernschach spielt, also ab in den Chat."
+    }
+   ],
+   "emotion": [
+    {
+     "id": "em-01",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "[laughter] Ich lieb diesen Sender einfach, und das sag ich euch heute nicht zum letzten Mal."
+    },
+    {
+     "id": "em-02",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "[surprise-wa] Na, da schau einer an, was hier gerade bei uns los ist."
+    },
+    {
+     "id": "em-03",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "[sigh] Das ist herrlich, und ich lehne mich jetzt einfach mal entspannt zurück."
+    },
+    {
+     "id": "em-04",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "[surprise-oh] Oh, das gefällt mir richtig gut, was ich hier gerade sehe."
+    },
+    {
+     "id": "em-05",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "[question-ah] Na, wer hat Lust auf eine Runde?"
+    },
+    {
+     "id": "em-06",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Boah, macht das heute einen Spaß hier bei uns im Stream. [laughter]"
+    },
+    {
+     "id": "em-07",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "[sigh] Was für ein schöner Tag für ein paar Partien."
+    },
+    {
+     "id": "em-08",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "[laughter] Ich krieg mich gleich nicht mehr ein."
+    },
+    {
+     "id": "em-09",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "[question-oh] Seid ihr eigentlich noch mit dabei, so wie ich es auf jeden Fall bin?"
+    },
+    {
+     "id": "em-10",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "[sigh] Ach, ich könnte hier wirklich stundenlang zuschauen, ohne dass es langweilig wird."
+    },
+    {
+     "id": "em-11",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Ganz ehrlich, das hier macht einfach gute Laune. [laughter]"
+    },
+    {
+     "id": "em-12",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "[surprise-yo] Jo, und weiter geht es hier bei uns, als wäre nichts gewesen!"
+    },
+    {
+     "id": "em-13",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "[question-ei] Hey, ihr da draußen, ist bei euch eigentlich alles gut?"
+    },
+    {
+     "id": "em-14",
+     "phases": [
+      "night"
+     ],
+     "text": "[sigh] Nachts ist es hier so schön ruhig."
+    },
+    {
+     "id": "em-15",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Ich freu mich einfach, dass ihr da seid. [laughter]"
+    },
+    {
+     "id": "em-16",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "[surprise-ah] Ah, da kommt jetzt so langsam richtig Stimmung bei uns auf."
+    }
+   ],
+   "invite": [
+    {
+     "id": "in-01",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Mit Nostr einloggen, Brett nehmen und loslegen."
+    },
+    {
+     "id": "in-02",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Bringt eure Freunde einfach mit, denn zu zweit macht es gleich doppelt so viel Spaß."
+    },
+    {
+     "id": "in-03",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Die Lobby ist offen, also schnappt euch einfach einen Gegner und legt direkt los."
+    },
+    {
+     "id": "in-04",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Die Turniere findet ihr auf unserer Seite, und das Anmelden geht wirklich ganz schnell."
+    },
+    {
+     "id": "in-05",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Ihr habt noch kein Nostr, aber das ist schnell erledigt, und dann seid ihr direkt dabei."
+    },
+    {
+     "id": "in-06",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Schickt den Stream an einen Kumpel, der gern zockt."
+    },
+    {
+     "id": "in-07",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break",
+      "night"
+     ],
+     "text": "Wer selbst mitspielen will, findet uns ganz einfach auf {website_spoken}."
+    },
+    {
+     "id": "in-08",
+     "phases": [
+      "live_match",
+      "after_result",
+      "pre_show",
+      "break"
+     ],
+     "text": "Holt eure Leute aus dem Meetup dazu, denn dann wird es erst so richtig lustig."
+    }
+   ],
+   "jokes": [
+    "e21-sats-stapeln",
+    "e21-besseres-geld",
+    "e21-auto-pferd",
+    "e21-schoenes-wetter",
+    "e21-mal-verlierste",
+    "e21-miteinander-bullish",
+    "e21-hol-das-popcorn",
+    "e21-ich-habe-fertig",
+    "btc-tick-tock-next-block",
+    "btc-not-your-keys",
+    "btc-wen-lambo",
+    "btc-number-go-up",
+    "btc-bitcoin-fixes-this",
+    "btc-few-understand",
+    "btc-running-bitcoin",
+    "nostr-keep-the-nostr-weird",
+    "title-meine-coins-sind-aelter-als-deine-freund",
+    "title-wir-drehen-uns-im-kreis",
+    "title-zu-zweit-ist-es-doch-am-schoensten",
+    "title-ab-in-den-keller",
+    "title-mir-verbrennen-die-shrimps",
+    "title-macht-eure-hausaufgaben",
+    "title-lecko-mio",
+    "title-jodeln-hodln",
+    "title-hup-hup",
+    "title-tschill-den-tshit",
+    "title-spieltheorie-in-aktion",
+    "title-ich-bin-bitcoiner",
+    "title-das-unendliche-gulasch",
+    "derweg-das-geilste-sind-die-leute",
+    "derweg-lachen-ist-gesund",
+    "derweg-proof-of-sellerie",
+    "derweg-bitcoin-ist-batman",
+    "title-sternzeichen-bulle",
+    "title-noch-etwas-sahne-oben-drauf",
+    "title-endlich-normale-leute",
+    "title-schmeckt-das-nach-freiheit-hier",
+    "nostr-keys",
+    "e21-live-und-in-farbe",
+    "e21-lets-go",
+    "e21-time-to-be-alive",
+    "e21-bitcoin-nicht-krypto",
+    "e21-komm-in-die-gruppe",
+    "title-alles-andere-gehoert-anderen-nur-die-zei",
+    "e21-ultra-geil",
+    "e21-ohne-witz"
+   ]
+  },
+  "canon_carriers": [
+   "Wie wir im Podcast so gern sagen, und das passt hier wirklich perfekt: {saying}",
+   "Da fällt mir der alte Spruch aus unserer Community ein, der genau hierher passt: {saying}",
+   "Ich muss bei diesem Moment an einen Satz denken, den ihr alle kennt: {saying}",
+   "In der Bitcoin-Szene gibt es dafür einen Spruch, den ich euch nicht vorenthalten will: {saying}",
+   "Wer schon länger bei EINUNDZWANZIG dabei ist, kennt diesen Satz natürlich auswendig: {saying}",
+   "Und wie heißt es bei uns so schön, wenn so etwas passiert: {saying}",
+   "Ich bring es mal mit einem Klassiker aus unserem Kanon auf den Punkt: {saying}",
+   "Dazu passt ein Spruch, den man bei uns immer wieder hört, und zwar: {saying}",
+   "Ihr wisst ja, was wir in solchen Momenten immer wieder gern zitieren: {saying}",
+   "Bei uns ist dieser Satz schon fast Kult und lautet ganz einfach so: {saying}",
+   "Ich zitier an dieser Stelle einfach mal einen echten Klassiker aus dem Podcast: {saying}",
+   "Dafür haben wir in der Community einen Spruch, der seit Jahren hält: {saying}",
+   "Wenn ich das hier so sehe, fällt mir sofort wieder dieser Spruch ein: {saying}",
+   "Ganz nach dem Motto, das wir bei EINUNDZWANZIG so lieben: {saying}",
+   "Ich halte es da ganz mit dem Spruch, den ihr bestimmt schon kennt: {saying}",
+   "Für alle, die neu dabei sind, gibt es jetzt einen Klassiker aus unserem Kanon: {saying}",
+   "Und weil es so schön passt, bringe ich jetzt noch diesen Spruch: {saying}",
+   "Unser Kanon hat für genau so einen Moment den passenden Satz parat: {saying}",
+   "Ich sag dazu nur eines, und das ist ein Spruch, der bei uns Tradition hat: {saying}",
+   "Und hier kommt wieder einer dieser Sprüche, die jeder Plebs im Schlaf aufsagen kann: {saying}",
+   "Der Spruch {saying} passt hier gerade wieder wie die Faust aufs Auge.",
+   "Den Satz {saying} hört man bei uns ständig, und heute passt er besonders gut.",
+   "Ich hab gerade wieder an den alten Spruch {saying} denken müssen, und ihr wisst warum.",
+   "Bei uns im Chat würde jetzt bestimmt jemand {saying} schreiben, und das völlig zu Recht.",
+   "Wer den Spruch {saying} noch nicht kennt, hat ab heute einen neuen Lieblingssatz.",
+   "Ich finde, der Spruch {saying} gehört eigentlich in jedes gute Bitcoin-Wohnzimmer.",
+   "Mein Lieblingssatz für so einen Moment ist und bleibt einfach {saying}",
+   "Da kann ich gar nicht anders, als euch den Spruch {saying} mitzugeben."
+  ]
+ },
+ "moment_lines": [
+  {
+   "id": "ml-chess-check-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{check_by} gibt Schach, jetzt muss {check_to} reagieren."
+  },
+  {
+   "id": "ml-chess-check-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Schach gegen {check_to}, {check_by} macht ordentlich Druck."
+  },
+  {
+   "id": "ml-chess-capture-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{capture_by} schlägt gerade {captured}, und das tut auf dem Brett richtig weh."
+  },
+  {
+   "id": "ml-chess-capture-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Zack, und schon nimmt {capture_by} {captured} vom Brett, als wäre es nichts."
+  },
+  {
+   "id": "ml-chess-exchange-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Was für ein Schlagabtausch: {exchange} hintereinander bei {white} gegen {black}."
+  },
+  {
+   "id": "ml-chess-comeback-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{comeback_by} lag schon {comeback_from} Material zurück und hat das wieder aufgeholt."
+  },
+  {
+   "id": "ml-chess-material-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{ahead_color} hat {edge} mehr auf dem Brett."
+  },
+  {
+   "id": "ml-chess-material-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{ahead} liegt mit {edge} vorne, für {behind} wird es ungemütlich."
+  },
+  {
+   "id": "ml-chess-material-3",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{mood_dominance} hat {edge} mehr, das ist ein dickes Polster."
+  },
+  {
+   "id": "ml-chess-material-4",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Knapp ist es: {mood_close} hat nur {edge} mehr."
+  },
+  {
+   "id": "ml-chess-level-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Schon {level_off} sind vom Brett, und das Material ist trotzdem ausgeglichen."
+  },
+  {
+   "id": "ml-chess-clock-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Bei {clock_low} wird die Zeit auf der Uhr jetzt so langsam richtig knapp."
+  },
+  {
+   "id": "ml-chess-clock-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Die Uhr tickt jetzt gegen {clock_low}, und jede Sekunde zählt auf dem Brett."
+  },
+  {
+   "id": "ml-chess-phase-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Die Partie {white} gegen {black} ist jetzt {phase_in}."
+  },
+  {
+   "id": "ml-chess-losses-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Verloren hat {white} bisher {white_lost}, {black} {black_lost}."
+  },
+  {
+   "id": "ml-race-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Im Rennen liegt gerade {race_leader} vorne, und die anderen müssen sich jetzt beeilen."
+  },
+  {
+   "id": "ml-race-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{race_leader} braucht noch {leader_steps} bis zum Ziel, {race_trailer} noch {trailer_steps}."
+  },
+  {
+   "id": "ml-race-3",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{race_leader} hat noch {leader_blocks_left} in der Hand, {race_trailer} {trailer_blocks_left}."
+  },
+  {
+   "id": "ml-race-4",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{race_leader} hat in diesem Rennen schon {leader_blocks_used} gesetzt, und es geht weiter."
+  },
+  {
+   "id": "ml-race-5",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{mood_dominance} zieht im Rennen gerade richtig davon, und die anderen schauen hinterher.{?race_leader}"
+  },
+  {
+   "id": "ml-race-6",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Kopf an Kopf im Rennen, {mood_close} hat ganz knapp die Nase vorn.{?race_leader}"
+  },
+  {
+   "id": "ml-race-level-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Das Rennen ist offen: {a} braucht noch {level_a_steps}, {b} noch {level_b_steps}."
+  },
+  {
+   "id": "ml-race-goal-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{one_step} steht nur noch einen Schritt vor dem Ziel!"
+  },
+  {
+   "id": "ml-morris-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "In der Mühle hat {men_leader} noch {leader_men}, {men_trailer} nur {trailer_men}."
+  },
+  {
+   "id": "ml-morris-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{men_trailer} hat in dieser Partie schon {trailer_men_lost} verloren, und das sieht man auf dem Brett."
+  },
+  {
+   "id": "ml-morris-level-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Gleichstand in der Mühle: beide haben noch {men_each}."
+  },
+  {
+   "id": "ml-mills-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{mill_owner} hat inzwischen {mills} auf dem Brett, und das macht richtig Druck."
+  },
+  {
+   "id": "ml-flying-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{flying} ist auf drei Steine runter und darf jetzt springen."
+  },
+  {
+   "id": "ml-checkers-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{pieces_leader} hat noch {leader_pieces} auf dem Brett, {pieces_trailer} nur {trailer_pieces}."
+  },
+  {
+   "id": "ml-checkers-level-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Ausgeglichen: beide haben noch {pieces_each} auf dem Brett."
+  },
+  {
+   "id": "ml-kings-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{king_owner} hat schon {kings} auf dem Brett."
+  },
+  {
+   "id": "ml-go-captures-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{captor} hat schon {stones_taken} vom Brett genommen."
+  },
+  {
+   "id": "ml-go-count-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Passen jetzt beide, liegt {count_leader} um {count_margin} vorn."
+  },
+  {
+   "id": "ml-hyper-leader-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Bei Hyperbitcoinization führt gerade {hyper_leader} mit {leader_territories}, und die Karte färbt sich langsam ein."
+  },
+  {
+   "id": "ml-hyper-leader-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{hyper_leader} hält im Moment {leader_banks}, und das ist auf der Karte deutlich zu sehen."
+  },
+  {
+   "id": "ml-hyper-leader-3",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{mood_dominance} dominiert gerade die ganze Karte, und die anderen kommen kaum hinterher.{?hyper_leader}"
+  },
+  {
+   "id": "ml-hyper-duel-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Enges Duell: {duel_a} gegen {duel_b}, da ist alles drin."
+  },
+  {
+   "id": "ml-hyper-bank-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{bank_by} hat gerade eine Zentralbank gestürzt, und darauf haben wir alle gewartet!"
+  },
+  {
+   "id": "ml-hyper-bank-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{bank_by} stürzt gerade die {bank_name}, und das ist für die ganze Runde ein echter Einschnitt."
+  },
+  {
+   "id": "ml-hyper-conquests-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{conqueror} ist im Eroberungsrausch: {conquests} in den letzten Zügen."
+  },
+  {
+   "id": "ml-hyper-field-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Nur noch {still_in} sind in diesem Spiel übrig, und die Karte wird jetzt Zug um Zug leerer."
+  },
+  {
+   "id": "ml-series-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "In der Serie führt {series_leader} mit {series_score}."
+  },
+  {
+   "id": "ml-series-level-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Ausgleich in der Serie: {series_level} zwischen {a} und {b}."
+  },
+  {
+   "id": "ml-series-comeback-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{comeback_by} kommt in der Serie zurück, jetzt steht es {series_score}."
+  },
+  {
+   "id": "ml-series-point-1",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{series_point} fehlt nur noch ein Sieg in dieser Serie."
+  },
+  {
+   "id": "ml-pong-1",
+   "topics": [
+    "results"
+   ],
+   "text": "Endstand bei Proof of Pong: {pong_score} für {pong_winner}."
+  },
+  {
+   "id": "ml-pong-2",
+   "topics": [
+    "results"
+   ],
+   "text": "Was für ein Krimi: {mood_close} gewinnt mit {pong_score}."
+  },
+  {
+   "id": "ml-pong-3",
+   "topics": [
+    "results"
+   ],
+   "text": "Eine klare Sache, {mood_dominance} gewinnt mit {pong_score}."
+  },
+  {
+   "id": "ml-pong-comeback-1",
+   "topics": [
+    "results"
+   ],
+   "text": "{comeback_by} lag schon {deficit} hinten und hat das Spiel noch gedreht."
+  },
+  {
+   "id": "ml-pong-match-points-1",
+   "topics": [
+    "results"
+   ],
+   "text": "{saver} wehrt {match_points_saved} ab und gewinnt trotzdem."
+  },
+  {
+   "id": "ml-pong-lead-changes-1",
+   "topics": [
+    "results"
+   ],
+   "text": "{lead_changes} in einem Spiel, das war ein Hin und Her."
+  },
+  {
+   "id": "ml-pong-rally-1",
+   "topics": [
+    "results"
+   ],
+   "text": "Der längste Ballwechsel in diesem Spiel ging über {rally_hits}, und das muss man erst mal schaffen."
+  },
+  {
+   "id": "ml-tour-field-1",
+   "topics": [
+    "live_tournament"
+   ],
+   "text": "Bei {tournament} sind noch {still_in} im Rennen."
+  },
+  {
+   "id": "ml-tour-final-1",
+   "topics": [
+    "live_tournament"
+   ],
+   "text": "Im Finale beim Turnier {tournament} spielen {finalist_a} und {finalist_b} jetzt gegeneinander."
+  },
+  {
+   "id": "ml-tour-upset-1",
+   "topics": [
+    "live_tournament"
+   ],
+   "text": "Beim Turnier {tournament} schlägt {upset_winner} gerade {upset_loser}, und damit hat wohl kaum jemand gerechnet."
+  },
+  {
+   "id": "ml-tour-upset-2",
+   "topics": [
+    "live_tournament"
+   ],
+   "text": "Nummer {winner_seed} der Setzliste schlägt Nummer {loser_seed}, stark von {upset_winner}."
+  },
+  {
+   "id": "ml-score-1",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "Bei {game} führt {score_leader}, {score_gap} vor {score_second}."
+  },
+  {
+   "id": "ml-score-2",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "Ganz eng bei {game}: nur {score_gap} zwischen {mood_close} und {score_second}."
+  },
+  {
+   "id": "ml-score-3",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "{mood_dominance} ist bei {game} {score_gap} schneller als alle anderen."
+  },
+  {
+   "id": "ml-score-tie-1",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "Gleichstand an der Spitze von {game}: {tied_a} und {tied_b}."
+  },
+  {
+   "id": "ml-score-new-top-1",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "Neue Bestzeit an der Spitze: {new_top} übernimmt bei {game}."
+  },
+  {
+   "id": "ml-score-new-top-2",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "{new_top} verdrängt gerade {dethroned} von Platz eins, und die Tabelle sieht jetzt ganz anders aus."
+  },
+  {
+   "id": "ml-score-bests-1",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "Heute schon {bests_today} bei {game}, zuletzt von {best_by}."
+  },
+  {
+   "id": "ml-score-attempts-1",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "Heute gab es bei {game} schon {attempts_today}, und es werden bestimmt noch mehr."
+  },
+  {
+   "id": "ml-chess-check-3",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{check_color} gibt Schach, jetzt wird es heiß."
+  },
+  {
+   "id": "ml-chess-check-4",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Schach auf dem Brett, da muss jetzt jemand ganz genau hinschauen.{?check_to}"
+  },
+  {
+   "id": "ml-chess-capture-3",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{capture_color} schlägt gerade {captured}, und das tut auf dem Brett richtig weh."
+  },
+  {
+   "id": "ml-chess-exchange-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Was für ein Schlagabtausch auf dem Brett, denn da gab es gerade {exchange} hintereinander."
+  },
+  {
+   "id": "ml-chess-comeback-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{comeback_color} lag schon {comeback_from} Material zurück und hat das wieder aufgeholt."
+  },
+  {
+   "id": "ml-chess-material-5",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Mit {edge} mehr hat {ahead_color} ein dickes Polster.{?mood_dominance}"
+  },
+  {
+   "id": "ml-chess-material-6",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Knapp ist es: {ahead_color} hat nur {edge} mehr.{?mood_close}"
+  },
+  {
+   "id": "ml-chess-clock-3",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "{clock_color} gerät jetzt in Zeitnot, und auf der Uhr wird es richtig ungemütlich."
+  },
+  {
+   "id": "ml-chess-clock-4",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Die Uhr tickt, da wird die Zeit knapp.{?clock_low}"
+  },
+  {
+   "id": "ml-chess-phase-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Wir befinden uns {phase_in}, und auf dem Brett steht gerade der Zug {move} an."
+  },
+  {
+   "id": "ml-chess-losses-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Weiß hat in dieser Partie schon {white_lost} verloren, und das merkt man auf dem Brett."
+  },
+  {
+   "id": "ml-chess-losses-3",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Schwarz hat in dieser Partie schon {black_lost} verloren, und das merkt man auf dem Brett."
+  },
+  {
+   "id": "ml-race-7",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Vorne im Rennen fehlen nur noch {leader_steps} bis zum Ziel.{?race_leader}"
+  },
+  {
+   "id": "ml-race-8",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Dahinter sind es noch {trailer_steps} bis zum Ziel.{?race_trailer}"
+  },
+  {
+   "id": "ml-race-9",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Kopf an Kopf im Rennen, ganz knapp.{?mood_close}{?race_leader}"
+  },
+  {
+   "id": "ml-race-10",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Da zieht jemand im Rennen richtig davon.{?mood_dominance}{?race_leader}"
+  },
+  {
+   "id": "ml-race-goal-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Nur noch ein Schritt bis zum Ziel, jetzt wird es spannend!{?one_step}"
+  },
+  {
+   "id": "ml-race-level-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Das Rennen ist offen: {level_a_steps} gegen {level_b_steps} bis zum Ziel."
+  },
+  {
+   "id": "ml-morris-3",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "In der Mühle steht es {leader_men} gegen {trailer_men}."
+  },
+  {
+   "id": "ml-mills-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Auf dem Brett stehen jetzt schon {mills}, und das verändert die ganze Partie.{?mill_owner}"
+  },
+  {
+   "id": "ml-flying-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Nur noch drei Steine, jetzt darf gesprungen werden!{?flying}"
+  },
+  {
+   "id": "ml-checkers-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Bei der Dame steht es {leader_pieces} gegen {trailer_pieces}."
+  },
+  {
+   "id": "ml-kings-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Auf dem Brett gibt es jetzt schon {kings}, und die ziehen ab sofort in alle Richtungen.{?king_owner}"
+  },
+  {
+   "id": "ml-hyper-leader-4",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Die Spitze bei Hyperbitcoinization hält gerade jemand mit {leader_territories} auf der Karte.{?hyper_leader}"
+  },
+  {
+   "id": "ml-hyper-leader-5",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Die Spitze in dieser Runde hält gerade jemand mit {leader_banks} in der Hand.{?hyper_leader}"
+  },
+  {
+   "id": "ml-hyper-leader-6",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Da dominiert gerade jemand die ganze Karte, und die anderen kommen kaum noch hinterher.{?mood_dominance}{?hyper_leader}"
+  },
+  {
+   "id": "ml-hyper-duel-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Enges Duell auf der Karte, da ist alles drin.{?duel_a}"
+  },
+  {
+   "id": "ml-hyper-bank-3",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Eine Zentralbank ist gerade gefallen, und darauf haben wir alle lange gewartet!{?bank_by}"
+  },
+  {
+   "id": "ml-hyper-bank-4",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Die {bank_name} ist gerade gefallen, und darauf haben wir alle lange gewartet!"
+  },
+  {
+   "id": "ml-hyper-conquests-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Da ist jemand im Eroberungsrausch: {conquests} in den letzten Zügen.{?conqueror}"
+  },
+  {
+   "id": "ml-series-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "In der Serie steht es jetzt {series_score}, und es ist noch nichts entschieden."
+  },
+  {
+   "id": "ml-series-level-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "In der Serie gibt es jetzt den Ausgleich zum {series_level}, und alles ist wieder offen."
+  },
+  {
+   "id": "ml-series-point-2",
+   "topics": [
+    "live_games",
+    "mempool"
+   ],
+   "text": "Da fehlt nur noch ein Sieg in dieser Serie.{?series_point}"
+  },
+  {
+   "id": "ml-pong-4",
+   "topics": [
+    "results"
+   ],
+   "text": "Proof of Pong endet mit {pong_score}, und damit ist dieses Match entschieden."
+  },
+  {
+   "id": "ml-tour-final-2",
+   "topics": [
+    "live_tournament"
+   ],
+   "text": "Das Finale beim Turnier {tournament} steht jetzt fest, und ich bin gespannt, wer es am Ende holt.{?finalist_a}"
+  },
+  {
+   "id": "ml-tour-upset-3",
+   "topics": [
+    "live_tournament"
+   ],
+   "text": "Überraschung bei {tournament}: Nummer {winner_seed} der Setzliste schlägt Nummer {loser_seed}."
+  },
+  {
+   "id": "ml-score-4",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "Bei {game} trennen die Spitze nur {score_gap} von Platz zwei.{?score_leader}"
+  },
+  {
+   "id": "ml-score-5",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "Ganz eng bei {game}: nur {score_gap} zwischen den ersten beiden.{?mood_close}"
+  },
+  {
+   "id": "ml-score-tie-2",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "An der Spitze von {game} herrscht Gleichstand.{?tied_a}"
+  },
+  {
+   "id": "ml-score-new-top-3",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "Neue Bestzeit an der Spitze von {game}!{?new_top}"
+  },
+  {
+   "id": "ml-score-bests-2",
+   "topics": [
+    "blockfill",
+    "tmnf"
+   ],
+   "text": "Heute gab es bei {game} schon {bests_today}, und der Tag ist noch lange nicht vorbei."
+  }
+ ]
+}

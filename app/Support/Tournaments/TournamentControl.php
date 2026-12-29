@@ -31,6 +31,7 @@ use App\Support\Hyper\HyperMatches;
 use App\Support\Hyper\HyperSeason;
 use App\Support\Notifications\Notice;
 use App\Support\Notifications\Notifier;
+use App\Support\Pong\PongMatches;
 use App\Support\Rating\RatingService;
 use App\Support\Series\SeriesService;
 use App\Support\Tournaments\Engine\Advancement;
@@ -106,6 +107,7 @@ final class TournamentControl
         private BoardGameService $boards,
         private HyperMatches $hyper,
         private HyperSeason $hyperSeason,
+        private PongMatches $pongs,
     ) {}
 
     /* ---------- 1. Results ------------------------------------------------------------------------------------ */
@@ -203,6 +205,8 @@ final class TournamentControl
             $this->voidBoard($match);
             // So is a Hyperbitcoinization table still being played (plan "Hyperbitcoinization", P5c).
             $this->voidHyper($match, finishedToo: false);
+            // And a Proof of Pong match still waiting or being played (plan "Proof of Pong", P4): its players are free at once.
+            $this->voidPong($match);
             [$voided, $held] = $this->propagate($locked, $match->id, $before, $actor);
 
             if ($locked->status === TournamentStatus::Finished) {
@@ -502,7 +506,7 @@ final class TournamentControl
             $state = Advancement::resolve($this->brackets->load($tournament), $this->brackets->results($tournament), $tournament->formatOptions());
             $moved = false;
             $matches = TournamentMatch::query()->where('tournament_id', $tournament->id)->where('bracket', '!=', 'bye')
-                ->whereKeyNot($changedId)->with(['seriesMatch', 'chessGame', 'boardGame', 'hyperMatch', 'round'])->orderBy('id')->get();
+                ->whereKeyNot($changedId)->with(['seriesMatch', 'chessGame', 'boardGame', 'hyperMatch', 'pongMatch', 'round'])->orderBy('id')->get();
 
             foreach ($matches as $match) {
                 if (self::ids($before[$match->id] ?? []) === self::ids($state[$match->key]['entrants'] ?? [])) {
@@ -540,7 +544,7 @@ final class TournamentControl
      * Set a played result aside: the match waits until someone sets its
      * result or restarts its round. The old series or game stays as it was
      * (rated, attested) and no longer counts here; a Hyperbitcoinization
-     * table (P5c) as well, so the restart seats a new one.
+     * table (P5c) and a Proof of Pong match as well, so the restart seats a new one.
      */
     private function hold(TournamentMatch $match, User $actor): void
     {
@@ -553,8 +557,67 @@ final class TournamentControl
                 'user_id' => $actor->id,
                 'name' => $actor->displayName(),
             ],
-            'replaced_through' => max((int) $match->replaced_through, (int) ($match->seriesMatch->id ?? $match->chessGame->id ?? $match->boardGame->id ?? $match->hyperMatch?->id)),
+            // A combined pairing plays on two tables: every game of both is set aside (sequenceWatermarks()).
+            ...($this->playsSequence($match) ? $this->sequenceWatermarks($match) : [
+                'replaced_through' => max((int) $match->replaced_through, (int) ($match->seriesMatch->id ?? $match->chessGame->id ?? $match->boardGame->id ?? $match->hyperMatch->id ?? $match->pongMatch?->id)),
+            ]),
         ])->save();
+    }
+
+    /** Whether the match belongs to a combined tournament (FormatOptions::$games), whose pairings play chess and board games. */
+    private function playsSequence(TournamentMatch $match): bool
+    {
+        return $match->loadMissing('tournament')->tournament->formatOptions()->sequence();
+    }
+
+    /**
+     * The watermarks that set aside every game a combined pairing played so far, on both of its tables: the chess
+     * games (`replaced_through`) and the board games (`replaced_board_through`) run on two id sequences, so each table
+     * keeps its own. The whole pairing replays, leg 1 first (user, 2026-11-11), as one game's void always did.
+     *
+     * @return array{replaced_through: int, replaced_board_through: int}
+     */
+    private function sequenceWatermarks(TournamentMatch $match): array
+    {
+        return [
+            'replaced_through' => max((int) $match->replaced_through, (int) ChessGame::query()->where('tournament_match_id', $match->id)->max('id')),
+            'replaced_board_through' => max((int) $match->replaced_board_through, (int) BoardGame::query()->where('tournament_match_id', $match->id)->max('id')),
+        ];
+    }
+
+    /**
+     * Void a combined pairing (FormatOptions::$games): its live leg, chess or board game, ends unrated, and every game
+     * it played so far, the finished legs too, no longer counts ({@see sequenceWatermarks()}); the next run starts the
+     * sequence again. True if a game of the pairing was set aside.
+     */
+    private function voidSequence(TournamentMatch $match): bool
+    {
+        $chess = ChessGame::query()->where('tournament_match_id', $match->id)->where('id', '>', (int) $match->replaced_through)
+            ->where('status', ChessGameStatus::Active)->first();
+        $board = BoardGame::query()->where('tournament_match_id', $match->id)->where('id', '>', (int) $match->replaced_board_through)
+            ->where('status', BoardGameStatus::Active)->first();
+
+        if ($chess !== null) {
+            try {
+                $this->chess->void($chess);
+            } catch (ChessRuleViolation) {
+                // It ended on its own a moment ago: superseded all the same.
+            }
+        }
+
+        if ($board !== null) {
+            try {
+                $this->boards->void($board);
+            } catch (BoardRuleViolation) {
+                // It ended on its own a moment ago: superseded all the same.
+            }
+        }
+
+        $watermarks = $this->sequenceWatermarks($match);
+        $setAside = $watermarks['replaced_through'] > (int) $match->replaced_through || $watermarks['replaced_board_through'] > (int) $match->replaced_board_through;
+        $match->forceFill($watermarks)->save();
+
+        return $setAside;
     }
 
     /**
@@ -564,6 +627,10 @@ final class TournamentControl
      */
     private function voidPlay(TournamentMatch $match, string $reason): bool
     {
+        if ($this->playsSequence($match)) {
+            return $this->voidSequence($match);
+        }
+
         $series = $this->current($match, $match->seriesMatch);
 
         if ($series !== null && $series->status->isRunning()) {
@@ -587,7 +654,7 @@ final class TournamentControl
             return true;
         }
 
-        return $this->voidBoard($match) || $this->voidHyper($match, finishedToo: true);
+        return $this->voidBoard($match) || $this->voidHyper($match, finishedToo: true) || $this->voidPong($match);
     }
 
     /**
@@ -618,6 +685,29 @@ final class TournamentControl
     }
 
     /**
+     * Supersede the live Proof of Pong match of a match (plan "Proof of Pong", P4), as voidHyper() does a table: one
+     * waiting for its players or being played ends called off (PongMatches::void(): no winner, unrated, its pages see
+     * it end), and `replaced_through` covers it, so the match starts a new one once it may start again
+     * (TournamentMatchMaker::needsPongMatch()) and a late end of the old one is ignored
+     * (TournamentRunner::pongMatchFinished()). Its players are free for that new one at once. True if one was live.
+     */
+    private function voidPong(TournamentMatch $match): bool
+    {
+        $played = $match->pongMatch()->first();
+
+        if ($played === null || $match->isReplaced($played->id) || $played->isOver()) {
+            return false;
+        }
+
+        // False when it ended on its own a moment ago: superseded all the same.
+        $this->pongs->void($played);
+        $match->forceFill(['replaced_through' => max((int) $match->replaced_through, $played->id)])->save();
+        $match->unsetRelation('pongMatch');
+
+        return true;
+    }
+
+    /**
      * Void the live board game of a match (plan "Mühle und Dame", P5): it
      * ends unrated and no longer counts here. True if one was under way.
      */
@@ -625,7 +715,7 @@ final class TournamentControl
     {
         $board = $match->boardGame()->first();
 
-        if ($board === null || $match->isReplaced($board->id) || $board->status !== BoardGameStatus::Active) {
+        if ($board === null || $match->isBoardReplaced($board->id) || $board->status !== BoardGameStatus::Active) {
             return false;
         }
 
@@ -651,7 +741,7 @@ final class TournamentControl
      */
     private function current(TournamentMatch $match, SeriesMatch|ChessGame|BoardGame|null $played): SeriesMatch|ChessGame|BoardGame|null
     {
-        return $played === null || $match->isReplaced($played->id) ? null : $played;
+        return $played === null || ($played instanceof BoardGame ? $match->isBoardReplaced($played->id) : $match->isReplaced($played->id)) ? null : $played;
     }
 
     /**
@@ -750,6 +840,39 @@ final class TournamentControl
     }
 
     /**
+     * The league disqualifies an entry on its own (NoShowDisqualifier, user 2026-10-15: repeated no-shows): as an
+     * organizer's disqualification, without an actor, logged as the league's. False when it is out already or the
+     * tournament no longer runs.
+     */
+    public function disqualifyByLeague(Tournament $tournament, int $participantId, string $reason): bool
+    {
+        $done = DB::transaction(function () use ($tournament, $participantId, $reason): ?TournamentParticipant {
+            $locked = Tournament::query()->lockForUpdate()->findOrFail($tournament->id);
+            $participant = TournamentParticipant::query()->where('tournament_id', $locked->id)->lockForUpdate()->find($participantId);
+
+            if ($locked->status !== TournamentStatus::Running || $participant === null || $participant->isDisqualified()) {
+                return null;
+            }
+
+            $participant->forceFill(['disqualified_at' => now(), 'disqualified_by_id' => null, 'disqualification_reason' => $reason])->save();
+            $forfeited = $this->forfeitUnderWay($locked, $participant);
+            $this->moderation->logByLeague($locked, 'disqualified', (string) $participant->name, $reason,
+                $forfeited === [] ? null : ['forfeited' => [null, $forfeited]]);
+
+            return $participant;
+        });
+
+        if ($done === null) {
+            return false;
+        }
+
+        $this->runner->sync($tournament->refresh(), 'disqualified');
+        $this->tell($tournament, $done->memberIds(), NotificationKind::TournamentEntryRemoved, 'You were disqualified from :tournament', $reason, null);
+
+        return true;
+    }
+
+    /**
      * The disqualified entry's series or game under way is forfeited now
      * (a report or a dispute included), unrated.
      *
@@ -765,7 +888,7 @@ final class TournamentControl
         foreach ($matches as $match) {
             $series = $this->current($match, $match->seriesMatch);
             $game = $this->current($match, $match->chessGame);
-            $board = $match->boardGame !== null && ! $match->isReplaced($match->boardGame->id) ? $match->boardGame : null;
+            $board = $match->boardGame !== null && ! $match->isBoardReplaced($match->boardGame->id) ? $match->boardGame : null;
             $hyper = $match->hyperMatch !== null && ! $match->isReplaced($match->hyperMatch->id) && $match->hyperMatch->isActive() ? $match->hyperMatch : null;
             $running = ($series !== null && $series->status->isRunning()) || ($game !== null && $game->status === ChessGameStatus::Active)
                 || ($board !== null && $board->status === BoardGameStatus::Active) || $hyper !== null;
@@ -1108,7 +1231,7 @@ final class TournamentControl
      *
      * @param  list<int>  $userIds
      */
-    private function tell(Tournament $tournament, array $userIds, NotificationKind $kind, string $title, string $body, User $sender): void
+    private function tell(Tournament $tournament, array $userIds, NotificationKind $kind, string $title, string $body, ?User $sender): void
     {
         foreach (User::query()->whereKey($userIds)->get() as $player) {
             $locale = $player->locale ?? (string) config('app.locale');

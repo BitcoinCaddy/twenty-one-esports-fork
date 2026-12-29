@@ -3,6 +3,11 @@
 namespace App\Console\Commands;
 
 use App\Models\ChessGame;
+use App\Support\Caster\ClipSpool;
+use App\Support\Caster\PodcastReplay;
+use App\Support\Caster\SceneDirector;
+use App\Support\Caster\VoiceFeed;
+use App\Support\StreamChat\StreamChat;
 use App\Support\TwentyOne\EventBuilder;
 use App\Support\TwentyOne\RelayPublisher;
 use App\Support\TwentyOne\Stream\Backoff;
@@ -16,13 +21,16 @@ use App\Support\TwentyOne\Stream\HyperScene;
 use App\Support\TwentyOne\Stream\ModeMachine;
 use App\Support\TwentyOne\Stream\MusicPlaylist;
 use App\Support\TwentyOne\Stream\MusicTimeline;
+use App\Support\TwentyOne\Stream\NowPlaying;
 use App\Support\TwentyOne\Stream\PlaylistWriter;
 use App\Support\TwentyOne\Stream\PongScene;
+use App\Support\TwentyOne\Stream\ProgrammeSlides;
 use App\Support\TwentyOne\Stream\PublicPlaylist;
 use App\Support\TwentyOne\Stream\PublishSchedule;
 use App\Support\TwentyOne\Stream\RotationPlanner;
 use App\Support\TwentyOne\Stream\SceneRenderer;
 use App\Support\TwentyOne\Stream\SceneSource;
+use App\Support\TwentyOne\Stream\SeasonSlides;
 use App\Support\TwentyOne\Stream\StreamCover;
 use App\Support\TwentyOne\Stream\StreamSession;
 use App\Support\TwentyOne\Stream\StreamStats;
@@ -31,7 +39,9 @@ use App\Support\TwentyOne\Stream\TournamentLiveSlides;
 use App\Support\TwentyOne\Stream\TournamentSlides;
 use App\Support\TwentyOne\Stream\TvSlides;
 use App\Support\TwentyOne\Stream\ViewerFeed;
+use App\Support\TwentyOne\Stream\YouTubeRelay;
 use App\Support\TwentyOne\TwentyOneSigner;
+use Carbon\CarbonImmutable;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -41,7 +51,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
-use InvalidArgumentException;
+use Random\Randomizer;
 use RuntimeException;
 use Symfony\Component\Process\Exception\ProcessSignaledException;
 use Symfony\Component\Process\ExecutableFinder;
@@ -58,6 +68,10 @@ use Throwable;
  * mode switch is make-before-break (the new encoder runs until it has its
  * first segment, then the old one stops). A crashed encoder restarts with
  * backoff.
+ *
+ * With a YouTube stream key (twentyone.stream.youtube) a separate ffmpeg
+ * copies the run on air to YouTube's RTMP ingest (YouTubeRelay), restarted
+ * with every new run and after its own backoff; it never touches an encoder.
  *
  * The stream is announced as a NIP-53 kind-30311 event beside the encoder,
  * not inside its loop (DetachedPublish): a hung name lookup or connect must
@@ -99,6 +113,14 @@ class TwentyOneStreamCommand extends Command
     /** How many stderr lines of a failed ffmpeg run are logged. */
     private const STDERR_LINES = 10;
 
+    /**
+     * Consecutive segments without the audio track their init declares after which the encoder is restarted
+     * (EncoderRun::segmentsWithoutAudio()): 2026-10-14 the music list ended after 14 h (ffmpeg cannot loop a concat
+     * list with in/outpoints), the audio stopped, and every player showed "Signal lost" for seven hours while the
+     * playlist stayed fresh and the status said live.
+     */
+    private const AUDIO_LOSS_SEGMENTS = 3;
+
     /** A new encoder that has no segment after this long is given up (make before break). */
     private const SWITCH_TIMEOUT_SECONDS = 30;
 
@@ -117,6 +139,21 @@ class TwentyOneStreamCommand extends Command
 
     /** For sizing the music list only: the 32 tracks average ~181 s (96.5 min). */
     private const ASSUMED_TRACK_SECONDS = 180;
+
+    /** Seconds at each end of a music file searched for silence (MusicTimeline, P17). */
+    private const EDGE_WINDOW = 12.0;
+
+    /**
+     * The spoken commentary (plan "KI-Stimme der Liga", P6), only while `tv.commentary.enabled`: it holds each
+     * slot until its clip has been spoken and feeds the voice into every encoder run (VoiceFeed).
+     */
+    private ?SceneDirector $director = null;
+
+    /** The director failed this series of polls (logged once). */
+    private bool $directorFailing = false;
+
+    /** The start of the music break last logged (each planned break is logged once). */
+    private ?float $loggedMusicBreak = null;
 
     private bool $stopping = false;
 
@@ -144,6 +181,9 @@ class TwentyOneStreamCommand extends Command
     private ?EncoderRun $active = null;
 
     private ?EncoderRun $pending = null;
+
+    /** The push of the run on air to YouTube; null without a stream key. */
+    private ?YouTubeRelay $youtube = null;
 
     /** Whether the rotation scene failed on the last frame (logged once per series). */
     private bool $rotationFailing = false;
@@ -261,14 +301,21 @@ class TwentyOneStreamCommand extends Command
     private function supervise(EventBuilder $builder, SceneSource $source, StreamStats $counts, TournamentSlides $slides, PublicPlaylist $public, string $hlsDir, string $prepared): void
     {
         $renderer = SceneRenderer::fromConfig();
+        // The music on air on every slide: its artist, avatar and the code to tip them (user 2026-10-15).
+        $nowPlaying = NowPlaying::fromConfig();
         $boardScene = app(BoardScene::class);
         $hyperScene = app(HyperScene::class);
         $pongScene = app(PongScene::class);
+        $programmeSlides = app(ProgrammeSlides::class);
+        $seasonSlides = app(SeasonSlides::class);
         // Games that ended within this window stay on show with their result.
         $hysteresis = (int) config('twentyone.stream.scene.hysteresis_seconds', 60);
         // The planner decides scene or loop; the machine only keeps a failed scene off.
         $modes = new ModeMachine(0);
         $planner = RotationPlanner::fromConfig($this->promoSeconds($prepared));
+        $this->director = config('tv.commentary.enabled') === true ? SceneDirector::fromConfig(app(ClipSpool::class)) : null;
+        /** @var string|null $caption the text lower third while the workstation is off */
+        $caption = null;
         $backoff = new Backoff(
             (int) config('twentyone.stream.backoff.initial_seconds', 5),
             (int) config('twentyone.stream.backoff.max_seconds', 300),
@@ -301,6 +348,14 @@ class TwentyOneStreamCommand extends Command
         /** @var list<array{id: int}> $pong */
         $pong = [];
         $pongPollFailing = false;
+        // The radio programme slides that have something to show (ProgrammeSlides::entries()); none while the read fails.
+        /** @var array{scenes: list<string>, soon: string|null, soonScene: string|null} $programme */
+        $programme = ['scenes' => [], 'soon' => null, 'soonScene' => null];
+        $programmePollFailing = false;
+        // The season slides (SeasonSlides::entries()); none while the read fails.
+        /** @var array{lead: string|null, games: list<int>, boost: bool} $season */
+        $season = ['lead' => null, 'games' => [], 'boost' => false];
+        $seasonPollFailing = false;
         // Blockfill's week (BlockfillSlides::state()): `off` while the read fails, so no slide of the set shows.
         $blockfillSlides = app(BlockfillSlides::class);
         $blockfill = ['week' => BlockfillSlides::OFF, 'moment' => null];
@@ -319,6 +374,11 @@ class TwentyOneStreamCommand extends Command
         /** @var array{view: view-string, data: array<string, mixed>, fallback: array<string, mixed>|null, label: string, announce: bool}|null $frame */
         $frame = null;
         $this->viewers = ViewerFeed::fromConfig($this->log(...));
+        $this->youtube = YouTubeRelay::fromConfig($this->log(...));
+
+        if ($this->youtube !== null) {
+            $this->log('youtube relay on, to '.$this->youtube->target().', keyframes every '.FfmpegCommands::YOUTUBE_KEYFRAME_SECONDS.' s');
+        }
         $viewerLimit = max(1, (int) config('twentyone.stream.viewers.max_datagrams_per_tick', 2000));
         $stopAt = is_numeric($this->option('stop-after')) ? microtime(true) + (float) $this->option('stop-after') : null;
 
@@ -413,6 +473,40 @@ class TwentyOneStreamCommand extends Command
                     $pong = [];
                 }
 
+                // The radio programme on its own, like Proof of Pong: a failing read only drops its slides. Logged once per series.
+                try {
+                    $programme = $pollFailures === 0 ? $programmeSlides->entries(CarbonImmutable::createFromTimestamp((int) $now)) : ['scenes' => [], 'soon' => null, 'soonScene' => null];
+
+                    if ($programmePollFailing && $pollFailures === 0) {
+                        $this->log('programme poll recovered');
+                        $programmePollFailing = false;
+                    }
+                } catch (Throwable $e) {
+                    if (! $programmePollFailing) {
+                        $this->log('programme poll failed, showing no programme slide: '.$this->describe($e));
+                        $programmePollFailing = true;
+                    }
+
+                    $programme = ['scenes' => [], 'soon' => null, 'soonScene' => null];
+                }
+
+                // The season on its own, like the programme: a failing read only drops its slides. Logged once per series.
+                try {
+                    $season = $pollFailures === 0 ? SeasonSlides::entries($seasonSlides->state(), (int) $now) : ['lead' => null, 'games' => [], 'boost' => false];
+
+                    if ($seasonPollFailing && $pollFailures === 0) {
+                        $this->log('season poll recovered');
+                        $seasonPollFailing = false;
+                    }
+                } catch (Throwable $e) {
+                    if (! $seasonPollFailing) {
+                        $this->log('season poll failed, showing no season slide: '.$this->describe($e));
+                        $seasonPollFailing = true;
+                    }
+
+                    $season = ['lead' => null, 'games' => [], 'boost' => false];
+                }
+
                 // Blockfill's week on its own, like the board games: a failing read only drops its slides. Logged once per series.
                 try {
                     $blockfill = $pollFailures === 0 ? $blockfillSlides->state() : ['week' => BlockfillSlides::OFF, 'moment' => null];
@@ -441,15 +535,46 @@ class TwentyOneStreamCommand extends Command
                     $this->advanceCover($cover, $source, $tournaments, $sceneGames, $sceneMore, $stats, $now);
                 }
 
-                $slot = $planner->at($now, array_map(fn (ChessGame $game): array => ['id' => $game->id, 'blitz' => ! $game->isCorrespondence()], $sceneGames), TournamentSlides::featured($tournaments), $boards, TournamentLiveSlides::entries($liveFrames, $tournaments, (int) ($now * 1000), (int) config('twentyone.stream.rotation.champion_moment_seconds', 120)), $blockfill['week'], $blockfill['moment'], $hyper, $pong);
+                $slot = $planner->at($now, array_map(fn (ChessGame $game): array => ['id' => $game->id, 'blitz' => ! $game->isCorrespondence()], $sceneGames), TournamentSlides::featured($tournaments), $boards, TournamentLiveSlides::entries($liveFrames, $tournaments, (int) ($now * 1000), (int) config('twentyone.stream.rotation.champion_moment_seconds', 120)), $blockfill['week'], $blockfill['moment'], $hyper, $pong, $programme, $season);
                 $modes->tick($slot['kind'] !== RotationPlanner::LOOP, (int) $now);
+
+                // The commentary: its clip for the slot, the hold until it is spoken. A failing director only loses the voice.
+                if ($this->director !== null) {
+                    try {
+                        $caption = $this->director->tick($planner, $slot, $now);
+                        $this->directorFailing = false;
+                        $musicBreak = $this->director->musicBreak();
+
+                        if ($musicBreak !== null && $musicBreak['start'] !== $this->loggedMusicBreak) {
+                            $this->loggedMusicBreak = $musicBreak['start'];
+                            $this->log(sprintf('music break: %s from %s to %s', basename($musicBreak['file']), date('H:i:s', (int) $musicBreak['start']), date('H:i:s', (int) $musicBreak['end'])));
+                        }
+                    } catch (Throwable $e) {
+                        if (! $this->directorFailing) {
+                            $this->log('commentary failed, the stream goes on without it: '.$this->describe($e));
+                            $this->directorFailing = true;
+                        }
+
+                        $caption = null;
+                    }
+                }
 
                 if ($slot['scene'] !== null) {
                     $stats = $this->readStats($counts, $stats, $pollFailures === 0);
                     $frame = $this->frameFor($source, $slot, $sceneGames, $sceneMore, (int) ($now * 1000), $stats, $frame, $tournaments, $viewerCount, $liveFrames);
+
+                    if ($frame !== null && $this->director !== null) {
+                        $frame['data']['voice_caption'] = $caption;
+                        $frame['data']['voice_on_air'] = $this->voiceOnAir($now);
+                    }
+
+                    if ($frame !== null) {
+                        $frame['data']['now_playing'] = $this->nowPlaying($nowPlaying, $now);
+                    }
                 }
 
-                $key = $slot['kind'].':'.$slot['scene'].':'.$slot['gameId'].':'.$slot['tournamentId'].':'.$slot['until'];
+                // A new slot is a new number; its `until` can move while the commentary holds it.
+                $key = $slot['kind'].':'.$slot['scene'].':'.$slot['gameId'].':'.$slot['tournamentId'].':'.$planner->slotNumber();
 
                 if ($key !== $slotKey) {
                     $slotKey = $key;
@@ -483,6 +608,12 @@ class TwentyOneStreamCommand extends Command
                 $this->log(sprintf('scene render failing for %.0f s, back to the loop for %d s', $now - $renderFailingSince, self::SCENE_BLOCK_SECONDS));
                 $modes->forceLoop((int) $now + self::SCENE_BLOCK_SECONDS);
                 $renderFailingSince = null;
+            }
+
+            // The voice runs ahead of the wall clock into every encoder that reads it, every tick.
+            if ($this->director !== null) {
+                $this->active?->voice?->pump($this->director->timeline, $now);
+                $this->pending?->voice?->pump($this->director->timeline, $now);
             }
 
             foreach ([$this->active, $this->pending] as $run) {
@@ -539,11 +670,22 @@ class TwentyOneStreamCommand extends Command
             if ($this->active !== null) {
                 $this->active->collectStderr(self::STDERR_LINES);
                 $silentFor = $now - $this->active->lastOutputAt($hlsDir);
+                $withoutAudio = $this->active->segmentsWithoutAudio($hlsDir);
 
-                if (! $this->active->process->running() || $silentFor > $watchdogSeconds) {
+                if (! $this->active->process->running() || $silentFor > $watchdogSeconds || $withoutAudio >= self::AUDIO_LOSS_SEGMENTS) {
                     $ranSeconds = $now - $this->active->startedAt;
 
-                    if ($this->active->process->running()) {
+                    if ($this->active->process->running() && $withoutAudio >= self::AUDIO_LOSS_SEGMENTS) {
+                        // Audio watchdog: segments without the audio track the init declares (the music input ended,
+                        // or the voice pipe starved amix): players buffer nothing from them, so the run is replaced.
+                        $this->log(sprintf('ffmpeg mode=%s wrote %d segments without the audio track, restarting it', $this->active->mode, $withoutAudio));
+
+                        foreach ($this->active->stderr as $line) {
+                            $this->log('ffmpeg: '.$line);
+                        }
+
+                        $this->stopEncoder($this->active);
+                    } elseif ($this->active->process->running()) {
                         // FD2 watchdog: running, but no segment for three segment lengths.
                         $this->log(sprintf('ffmpeg mode=%s wrote no segment for %.0f s, restarting it', $this->active->mode, $silentFor));
                         $this->stopEncoder($this->active);
@@ -572,6 +714,10 @@ class TwentyOneStreamCommand extends Command
                     $public->update($this->active->mode);
                 }
             }
+
+            // YouTube gets the run on air once it has a segment, and a new relay with every new run.
+            $onAir = $this->active !== null && $this->active->hasSegment($hlsDir) ? $this->active : null;
+            $this->youtube?->follow($onAir === null ? null : $hlsDir.'/'.$onAir->mode.'/'.FfmpegCommands::ENCODER_PLAYLIST, $onAir?->runId, $now);
 
             // The scene's games take turns with the general texts (every game on offer, the weekly chases).
             // A running tournament on show names itself, without taking turns (it holds the stream).
@@ -623,6 +769,14 @@ class TwentyOneStreamCommand extends Command
         }
 
         $this->pending = $this->active = null;
+
+        try {
+            $this->youtube?->stop();
+        } catch (Throwable $e) {
+            $this->log('stopping the youtube relay failed: '.$this->describe($e));
+        }
+
+        $this->youtube = null;
         $this->stopPublish(! $this->signaled);
         $this->viewers?->close();
         $this->viewers = null;
@@ -670,25 +824,34 @@ class TwentyOneStreamCommand extends Command
      */
     private function startEncoder(string $mode, PublicPlaylist $public, string $hlsDir, string $prepared): EncoderRun
     {
-        $ffmpeg = new FfmpegCommands((string) config('twentyone.stream.ffmpeg'));
+        $ffmpeg = FfmpegCommands::fromConfig();
         // New names for every run: segments and init are never reused.
         $runId = FfmpegCommands::newRunId();
         $this->runIds[] = $runId;
         $music = $this->writeMusicList();
         $public->prune($mode);
         $pending = Process::forever()->env(ChildEnvironment::withoutSecrets());
+        // The commentary's voice pipe (VoiceFeed); without one (switch off, no pipe) the encoder runs as before.
+        $voice = $this->director === null ? null : VoiceFeed::create(
+            rtrim((string) config('twentyone.stream.scene.work_dir'), '/').'/voice-'.$runId.'.pcm',
+            (int) config('tv.commentary.mix.sample_rate', 24000),
+            (float) config('tv.commentary.mix.lead_seconds', 1.0),
+        );
 
         if ($mode === ModeMachine::SCENE) {
             $frames = new InputStream;
-            $process = $pending->input($frames)->start($ffmpeg->scene($hlsDir.'/'.$mode, $runId, $music, (int) config('twentyone.stream.scene.crf', 35)));
+            $process = $pending->input($frames)->start($ffmpeg->scene($hlsDir.'/'.$mode, $runId, $music, (int) config('twentyone.stream.scene.crf', 35), $voice?->path));
         } else {
             $frames = null;
-            $process = $pending->start($ffmpeg->hls($prepared, $hlsDir.'/'.$mode, $runId, $music));
+            $process = $pending->start($ffmpeg->hls($prepared, $hlsDir.'/'.$mode, $runId, $music, $voice?->path));
         }
 
-        $this->log('ffmpeg started mode='.$mode.' pid='.$process->id().' run='.$runId);
+        $this->log('ffmpeg started mode='.$mode.' pid='.$process->id().' run='.$runId.($voice !== null ? ' with commentary' : ''));
 
-        return new EncoderRun($mode, $runId, $process, microtime(true), $frames);
+        $run = new EncoderRun($mode, $runId, $process, microtime(true), $frames);
+        $run->voice = $voice;
+
+        return $run;
     }
 
     /**
@@ -929,6 +1092,54 @@ class TwentyOneStreamCommand extends Command
     }
 
     /**
+     * The card of the music on air (NowPlaying), off while a podcast replay airs over the fully ducked music, and never
+     * a reason for the stream to stop: a failure only leaves the card off.
+     *
+     * @return array{artist: string, title: string|null, avatar: string|null, qr: string, kind: string}|null
+     */
+    private function nowPlaying(NowPlaying $nowPlaying, float $now): ?array
+    {
+        try {
+            // One query every PODCAST_CHECK_SECONDS, not one a frame.
+            if ($now - $this->podcastCheckedAt >= self::PODCAST_CHECK_SECONDS) {
+                $this->podcastCheckedAt = $now;
+                $this->podcastOnAir = PodcastReplay::active(CarbonImmutable::createFromTimestamp((int) $now));
+            }
+
+            return $this->podcastOnAir ? null : $nowPlaying->at($now);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /** Whether Markus and Sirius can speak (the column's on-air light), asked every PODCAST_CHECK_SECONDS; off on a failure. */
+    private function voiceOnAir(float $now): bool
+    {
+        if ($now - $this->voiceCheckedAt >= self::PODCAST_CHECK_SECONDS) {
+            $this->voiceCheckedAt = $now;
+
+            try {
+                $this->voiceOnAir = ProgrammeSlides::voiceOnline(CarbonImmutable::createFromTimestamp((int) $now));
+            } catch (Throwable) {
+                $this->voiceOnAir = false;
+            }
+        }
+
+        return $this->voiceOnAir;
+    }
+
+    private float $voiceCheckedAt = 0.0;
+
+    private bool $voiceOnAir = false;
+
+    /** How often the now-playing card asks whether a podcast replay is on air. */
+    private const PODCAST_CHECK_SECONDS = 10;
+
+    private float $podcastCheckedAt = 0.0;
+
+    private bool $podcastOnAir = false;
+
+    /**
      * Render and send one frame: the rotation scene, else the old
      * single/gallery scene while games are on show, else the last good frame
      * again, so the picture holds instead of the encoder starving; only the
@@ -987,22 +1198,103 @@ class TwentyOneStreamCommand extends Command
         $ffprobe = (string) config('twentyone.stream.ffprobe');
         $timeline = new MusicTimeline(
             (string) config('twentyone.stream.music.timeline_file'),
-            fn (string $file): ?float => $this->probeSeconds($ffprobe, $file),
+            fn (string $file): ?array => $this->probeTrack($ffprobe, $file),
             self::ASSUMED_TRACK_SECONDS,
         );
         $music = $timeline->from(
-            $this->musicFiles(),
-            $this->musicFiles((string) config('twentyone.stream.music.instrumental_dir')),
-            max(1, (int) config('twentyone.stream.music.instrumentals_per_vocal', 3)),
+            [],
+            [],
+            1,
             microtime(true),
             (float) config('twentyone.stream.music.list_hours', 12),
+            new Randomizer,
+            [],
+            [3, 5],
+            $this->musicSources(),
         );
         $path = rtrim((string) config('twentyone.stream.scene.work_dir'), '/').'/music.ffconcat';
         File::ensureDirectoryExists(dirname($path));
-        PlaylistWriter::writeAtomically($path, MusicPlaylist::ffconcat($music['files'], $music['inpoint']));
+        PlaylistWriter::writeAtomically($path, MusicPlaylist::ffconcat($music['files'], $music['inpoint'], $music['points'], max(1, (int) config('twentyone.stream.music.list_passes', 6))));
         $this->log(sprintf('music: %s %s at %.0f s', $music['restarted'] ? 'new timeline,' : 'continuing', basename($music['files'][0]), $music['inpoint']));
 
         return $path;
+    }
+
+    /**
+     * A music file's length (ffprobe) and its silent lead and tail (MusicTimeline, P17), null when it cannot be read; a
+     * file whose edges cannot be read comes without them and plays whole.
+     *
+     * @return array{seconds: float, lead?: float, tail?: float}|null
+     */
+    private function probeTrack(string $ffprobe, string $file): ?array
+    {
+        $seconds = $this->probeSeconds($ffprobe, $file);
+
+        if ($seconds === null) {
+            return null;
+        }
+
+        $edges = self::silentEdges((string) config('twentyone.stream.ffmpeg', 'ffmpeg'), $file, $seconds);
+
+        return $edges === null ? ['seconds' => $seconds] : ['seconds' => $seconds, 'lead' => $edges[0], 'tail' => $edges[1]];
+    }
+
+    /**
+     * The digital silence at the start and the end of a music file in seconds (ffmpeg silencedetect over its first and
+     * last EDGE_WINDOW seconds, below -50 dB for at least 0.3 s), a tenth of a second of it kept on each side; null
+     * when ffmpeg fails.
+     *
+     * @return array{0: float, 1: float}|null
+     */
+    public static function silentEdges(string $ffmpeg, string $file, float $seconds): ?array
+    {
+        $window = min(self::EDGE_WINDOW, $seconds);
+        $detect = function (array $input) use ($ffmpeg): ?string {
+            $result = Process::timeout(15)->env(ChildEnvironment::withoutSecrets())
+                ->run([$ffmpeg, '-nostdin', '-hide_banner', ...$input, '-af', 'silencedetect=noise=-50dB:d=0.3', '-f', 'null', '-']);
+
+            return $result->successful() ? $result->errorOutput() : null;
+        };
+
+        $head = $detect(['-t', sprintf('%.3F', $window), '-i', $file]);
+        $tail = $detect(['-sseof', sprintf('-%.3F', $window), '-i', $file]);
+
+        if ($head === null || $tail === null) {
+            return null;
+        }
+
+        return [self::leadSilence($head), self::tailSilence($tail, $window)];
+    }
+
+    /** The silence a silencedetect log of a file's first seconds reports from its very start, less a tenth kept. */
+    public static function leadSilence(string $log): float
+    {
+        if (preg_match('/silence_start: (-?[\d.]+)/', $log, $start) !== 1 || abs((float) $start[1]) > 0.05) {
+            return 0.0;
+        }
+
+        return preg_match('/silence_end: ([\d.]+)/', $log, $end) === 1 ? max(0.0, round((float) $end[1] - 0.1, 3)) : 0.0;
+    }
+
+    /** The silence a silencedetect log of a file's last `$window` seconds reports up to its very end, less a tenth kept. */
+    public static function tailSilence(string $log, float $window): float
+    {
+        preg_match_all('/silence_start: (-?[\d.]+)/', $log, $starts);
+        preg_match_all('/silence_end: ([\d.]+)/', $log, $ends);
+
+        if ($starts[1] === []) {
+            return 0.0;
+        }
+
+        $last = (float) end($starts[1]);
+        $lastEnd = $ends[1] === [] ? null : (float) end($ends[1]);
+
+        // The last silence runs to the end: no end after its start, or an end at the window's end (ffmpeg closes it at EOF).
+        if ($lastEnd !== null && $lastEnd > $last && $lastEnd < $window - 0.05) {
+            return 0.0;
+        }
+
+        return max(0.0, round($window - $last - 0.1, 3));
     }
 
     /**
@@ -1032,9 +1324,30 @@ class TwentyOneStreamCommand extends Command
             return [];
         }
 
-        $files = File::glob(rtrim($dir, '/').'/*__v*.m4a');
+        $files = File::glob(rtrim($dir, '/').'/*__v*.m4a') ?: [];
 
-        return array_values(array_filter($files, fn (string $file): bool => MusicPlaylist::isSafePath($file)));
+        // Artists banned for good from their source (user 2026-10-15: ICT - DJ Lexo brought a 62-minute meditation
+        // drone and other overlong material into the 24/7 bed): a banned name in the file name keeps the track out,
+        // whatever a future import downloads again.
+        $banned = array_values(array_filter(array_map('trim', explode(',', (string) config('twentyone.stream.music.banned_artists', '')))));
+
+        return array_values(array_filter($files, fn (string $file): bool => MusicPlaylist::isSafePath($file)
+            && collect($banned)->every(fn (string $name): bool => ! str_contains(strtolower(basename($file)), strtolower($name)))));
+    }
+
+    /**
+     * The music folders' files (the artist cycle plays them all; the folders decide nothing). An empty folder is left out.
+     *
+     * @return list<list<string>>
+     */
+    private function musicSources(): array
+    {
+        return array_values(array_filter([
+            $this->musicFiles(),
+            $this->musicFiles((string) config('twentyone.stream.music.instrumental_dir')),
+            $this->musicFiles((string) config('twentyone.stream.music.plebrap_dir')),
+            $this->musicFiles((string) config('twentyone.stream.music.wavlake_dir')),
+        ], fn (array $files): bool => $files !== []));
     }
 
     /**
@@ -1062,11 +1375,12 @@ class TwentyOneStreamCommand extends Command
             return 'ffmpeg not found or not executable: '.$ffmpeg.' (TWENTYONE_STREAM_FFMPEG)';
         }
 
-        // Both modes play the music; the scene mode can start at any second.
-        try {
-            MusicPlaylist::order($this->musicFiles(), 1);
-        } catch (InvalidArgumentException) {
-            return 'No usable music in '.config('twentyone.stream.music.dir').' (`<title>__v<n>.m4a`, at least two titles, none with more than half the files).';
+        // Both modes play the music; the scene mode can start at any second. The artist cycle needs two titles at
+        // least, or one would follow itself.
+        $music = array_merge(...$this->musicSources());
+
+        if (count(array_unique(array_map(MusicPlaylist::title(...), $music))) < 2) {
+            return 'No usable music in the music folders (`<title>__v<n>.m4a`, at least two titles).';
         }
 
         $rsvg = (string) config('twentyone.stream.scene.rsvg_convert');
@@ -1147,6 +1461,8 @@ class TwentyOneStreamCommand extends Command
             $this->startedAt,
             null,
             $viewers,
+            // The chat relays the /live page reads (NIP-53 `relays`), so zap.stream and Amethyst post there too.
+            StreamChat::compose($this->relays),
         )->setCreatedAt($createdAt);
         $event = $this->signer->sign($unsigned);
         $this->lastCreatedAt = $createdAt;
@@ -1242,6 +1558,8 @@ class TwentyOneStreamCommand extends Command
         if ($process->running()) {
             $process->signal(SIGKILL);
         }
+
+        $run->voice?->close();
 
         $this->log('ffmpeg stopped mode='.$run->mode.' run='.$run->runId.', '.$this->exitStatus($run));
     }

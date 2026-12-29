@@ -40,9 +40,11 @@
  */
 import { SimplePool } from 'nostr-tools/pool';
 import { entryFor, loadCache, saveCache } from './chatCache.js';
+import { roomReadKey, saveReadMarker } from './chatRead.js';
+import { chatDay, chatTime } from './chatTime.js';
 import { ACCOUNT_CARDS, ACCOUNT_SERVICES, HOST_CARD, accountTags, cardContent, casualExpiration, isExpired, lobbyTags, openCardIds, parseCard, pinnedLobbyCard, randomPassword } from './lobbyCards.js';
 import { extraInboxRelays, lookupInboxes, relaysFor } from './dmInbox.js';
-import { canEncrypt, chatSince, isUntagged, roomMessages, unwrapMessage, wrapGroupMessage } from './nostrChat.js';
+import { UnwrapError, canEncrypt, chatSince, isUntagged, roomMessages, unwrapMessage, wrapGroupMessage } from './nostrChat.js';
 import { awaitSigner, ensureSigner } from './nostrSign.js';
 
 const MUTES_KEY = 'esports.chat.mutes';
@@ -52,6 +54,17 @@ const SEEN_RETRIES = [1000, 2000, 4000, 8000, 16000];
 
 /** Messages drawn at first and added per scroll to the top. */
 export const PAGE = 30;
+
+/**
+ * Unwrap errors that say nothing about the wrap itself: the signer could not
+ * decrypt it just now (a remote signer timed out, an extension's prompt was
+ * closed, the signer was busy with the whole history at once). Such a wrap is
+ * tried again (UNWRAP_RETRIES, ms) and never cached, so the next load opens it
+ * anew. Cached as null it was never opened again (tournament 27, 2026-10-12:
+ * "messages do not arrive" for the players whose signer failed once).
+ */
+const TRANSIENT_UNWRAP = new Set(['wrap_decrypt', 'seal_decrypt']);
+export const UNWRAP_RETRIES = [2000, 8000, 30000];
 
 /** Within this many pixels of an edge counts as at it. */
 const EDGE = 24;
@@ -69,6 +82,8 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 export function roomChat(config) {
     // The newest message seen, outside the reactive state: arrived() runs in an x-effect and must not depend on it.
     let lastId = null;
+    // The timers of wraps waiting for another unwrap attempt, cleared in destroy().
+    const unwrapTimers = new Set();
 
     return {
         rumors: [],
@@ -138,6 +153,8 @@ export function roomChat(config) {
             this.sub?.close();
             this.inboxSub?.close();
             this.pool?.destroy();
+            unwrapTimers.forEach((timer) => clearTimeout(timer));
+            unwrapTimers.clear();
         },
 
         /** The relay pool (a seam for tests/js/dmReplies.test.mjs). */
@@ -183,14 +200,14 @@ export function roomChat(config) {
 
             // NIP-17: other clients send to my DM relays (10050), so read there too, same filter.
             const lookup = [...(config.lookupRelays ?? []), ...config.relays];
-            this.inboxes = lookupInboxes(config.members.map((m) => m.pubkey), lookup, { trusted: lookup }).catch(() => new Map());
+            this.inboxes = lookupInboxes([...config.members.map((m) => m.pubkey), ...(config.extraRecipients ?? [])], lookup, { trusted: lookup }).catch(() => new Map());
             this.inboxes.then((inboxes) => {
                 const extra = extraInboxRelays(config.me, config.relays, inboxes);
                 if (!this.closed && extra.length > 0) this.inboxSub = this.pool.subscribe(extra, filter, handlers);
             });
         },
 
-        async receive(wrap) {
+        async receive(wrap, attempt = 0) {
             // A stub is a card seen before: open it again, it was never stored.
             if (Object.hasOwn(this.cache, wrap.id) && !this.cache[wrap.id]?.stub) return;
 
@@ -199,7 +216,15 @@ export function roomChat(config) {
             if (!isExpired(wrap)) {
                 try {
                     rumor = await unwrapMessage(window.nostr, wrap, config.me);
-                } catch {
+                } catch (error) {
+                    // The signer failed, not the wrap: again later, and not in the cache (TRANSIENT_UNWRAP).
+                    if (error instanceof UnwrapError && TRANSIENT_UNWRAP.has(error.code)) {
+                        this.retryUnwrap(wrap, attempt);
+
+                        return;
+                    }
+
+                    // No valid NIP-17 message (not to me, a broken seal, a forged sender): stays closed.
                     rumor = null;
                 }
             }
@@ -207,6 +232,17 @@ export function roomChat(config) {
             this.cache[wrap.id] = entryFor(this.cacheName(), rumor);
             if (rumor !== null && this.cache[wrap.id] !== null) this.add(rumor);
             saveCache(this.cacheName(), config.me, this.cache);
+        },
+
+        /** Another unwrap attempt of `wrap` after UNWRAP_RETRIES[attempt] ms, while the chat is open and attempts are left. */
+        retryUnwrap(wrap, attempt) {
+            if (this.closed || attempt >= UNWRAP_RETRIES.length) return;
+
+            const timer = setTimeout(() => {
+                unwrapTimers.delete(timer);
+                if (!this.closed) this.receive(wrap, attempt + 1);
+            }, UNWRAP_RETRIES[attempt]);
+            unwrapTimers.add(timer);
         },
 
         /** Which local cache this chat keeps (chatCache.js): `room`, or the tournament desk's own. */
@@ -310,6 +346,8 @@ export function roomChat(config) {
             const store = window.Alpine?.store('lobbyPin');
             if (!store) return;
             store.card = this.pinned;
+            // Whether the chat runs here: a closed card can only be replaced through it (partials/casual-lobby-pin).
+            store.live = this.status === 'live';
             store.busy = this.sending;
             store.error = this.pinError;
         },
@@ -374,6 +412,7 @@ export function roomChat(config) {
 
             if (this.atBottom || (newLast && last.from === 'me')) {
                 this.$nextTick(() => this.toBottom());
+                this.markRead(last);
             } else if (newLast) {
                 this.unseen += 1;
             }
@@ -383,8 +422,20 @@ export function roomChat(config) {
             const list = this.$refs.list;
             if (!list) return;
             this.atBottom = list.scrollHeight - list.scrollTop - list.clientHeight <= EDGE;
-            if (this.atBottom) this.unseen = 0;
+            if (this.atBottom) {
+                this.unseen = 0;
+                this.markRead(this.messages.at(-1) ?? null);
+            }
             if (list.scrollTop <= EDGE && this.hasOlder) this.loadOlder();
+        },
+
+        /**
+         * Read up to this message, for "Your chats" (chatRead.js): the list sits at the bottom in the front tab. A
+         * tab in the background reads nothing.
+         */
+        markRead(message) {
+            if (message === null || document.visibilityState === 'hidden') return;
+            saveReadMarker(roomReadKey(config.me, config.match), message.at);
         },
 
         /** PAGE more at the top, with the text on screen kept in place (the box grows above it). */
@@ -428,10 +479,11 @@ export function roomChat(config) {
             this.checkSeen();
         },
 
+        /** "20:24" today, "Fr 20:24" this week, "12.10., 20:24" before (chatTime.js). */
         time(ms) {
-            const d = new Date(ms);
+            chatDay();
 
-            return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+            return chatTime(ms, { hourCycle: 'h23' });
         },
 
         /** NIP-40 time of every message in this room, null outside a casual 1v1. */
@@ -448,7 +500,8 @@ export function roomChat(config) {
         async deliver({ content, tags = [], needOpponent = false, now = nowSeconds() }) {
             const { rumor, wraps, targets } = await wrapGroupMessage(window.nostr, {
                 sender: config.me,
-                recipients: config.members.map((m) => m.pubkey),
+                // The tournament desk adds its own key (TournamentDesk::deskKey()): the conversation then names the tournament.
+                recipients: [...config.members.map((m) => m.pubkey), ...(config.extraRecipients ?? [])],
                 content,
                 match: config.match,
                 // The chat's own tags (the tournament desk's `desk`) before a message's (a card).

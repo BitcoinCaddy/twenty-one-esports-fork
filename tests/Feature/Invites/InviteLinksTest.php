@@ -239,6 +239,23 @@ test('a guest logs in from the invite and lands in the game, counted as a new pl
         ->and(InviteLinkUse::query()->sole()->only(['user_id', 'was_new']))->toBe(['user_id' => $newcomer->id, 'was_new' => true]);
 });
 
+test('a guest on a German phone reads the landing in German, and the account made from it keeps German', function () {
+    $anna = User::factory()->create(['name' => 'satsjäger']);
+    $link = $this->links->create($anna, InviteLinkType::Daily);
+
+    $this->withHeader('Accept-Language', 'de-DE,de;q=0.9,en;q=0.8')
+        ->get($link->url())
+        ->assertOk()
+        ->assertSee('<html lang="de"', false)
+        ->assertSee('satsjäger fordert dich zu Fernschach heraus')
+        ->assertSee('Weiter mit Google');
+
+    $challenge = $this->postJson(route('auth.nostr.challenge', ['invite' => $link->code]))->assertOk()->json('challenge');
+    $this->postJson(route('auth.nostr.login'), ['event' => (new TestSigner)->loginEvent($challenge)])->assertOk();
+
+    expect(User::query()->whereKeyNot($anna->id)->sole()->locale)->toBe('de');
+});
+
 test('viewing an invite alone never takes it: only a login started on it does', function () {
     [$anna, $bert] = User::factory()->count(2)->create();
     $link = $this->links->create($anna, InviteLinkType::Daily);
@@ -286,9 +303,11 @@ test('a series link needs a lineup the taker captains, and refuses before using 
 test('the invite module makes a daily link with the colour of the challenge page and opens it to share', function () {
     $anna = User::factory()->create();
 
+    // The module sits in the page's R7 line, loaded when that line is opened (lazy: rendered on intersect).
     Livewire::actingAs($anna)->test('pages::chess.challenge')
         ->assertDontSee('data-test="link-game-blitz"', false)
-        ->assertSeeHtml('data-place="challenge"');
+        ->assertSeeHtml('wire:name="invite-link"')
+        ->assertSeeHtml('x-intersect="$wire.__lazyLoad(');
 
     Livewire::actingAs($anna)->test('invite-link', ['place' => 'challenge', 'compact' => false, 'color' => 'black'])
         ->set('uses', 'several')
@@ -312,7 +331,9 @@ test('a link with an expiry that is not offered is refused with a message', func
 test('the challenge page makes a casual series link from the captain\'s lineup and times', function () {
     $home = inviteLineup();
 
+    // Through the wizard (P4): lineup, "Invite by link", format, times, then the link.
     Livewire::actingAs($home->clan->owner)->test('pages::challenges.create', ['lineup' => $home->id])
+        ->call('next')->call('inviteByLink')->call('next')->call('next')->assertSet('step', 5)
         ->call('createLink')
         ->assertRedirect(InviteLink::query()->sole()->url());
 

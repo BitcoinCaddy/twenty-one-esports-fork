@@ -37,9 +37,11 @@ final class Navigate
         'play',
         'matches.index',
         'tournaments.index',
+        'tournaments.archive',
         'clans.index',
         'games.index',
         'mining',
+        'mining.chain',
         'ladder.show',
         'ladder.strongest',
         'rules',
@@ -53,6 +55,7 @@ final class Navigate
         'settings.badges',
         'settings.opponents',
         'settings.nip05',
+        'settings.profile',
     ];
 
     public static function enabled(): bool

@@ -3,6 +3,7 @@
 use App\Enums\TournamentResultsMode;
 use App\Enums\TournamentStatus;
 use App\Livewire\Concerns\EditsPrizePot;
+use App\Livewire\Concerns\EditsStartVote;
 use App\Livewire\TournamentFormatChooser;
 use App\Models\Tournament;
 use App\Models\TournamentBan;
@@ -11,9 +12,12 @@ use App\Models\TournamentSignup;
 use App\Models\User;
 use App\Support\LeagueTime;
 use App\Support\Tournaments\TournamentEditor;
+use App\Support\GameNames;
 use App\Support\Tournaments\TournamentGames;
+use App\Support\Tournaments\TournamentModeSwitch;
 use App\Support\Tournaments\TournamentModeration;
 use App\Support\Tournaments\TournamentRuleViolation;
+use App\Support\Tournaments\TournamentStartVote;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
@@ -34,12 +38,16 @@ use Livewire\Attributes\On;
  * reason. The rules live in App\Support\Tournaments\TournamentEditor and
  * TournamentModeration; every step lands in the moderation log shown here.
  *
+ * The start can be put to a vote of the entries (TournamentStartVote): beside
+ * the start, up to three more starts and the close of the vote, in "When".
+ *
  * The optional prize pot has its own section and save (P9 scope addition,
  * App\Livewire\Concerns\EditsPrizePot): its split follows the sign-up
  * rules, its wallet connection is never shown.
  */
 new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFormatChooser {
     use EditsPrizePot;
+    use EditsStartVote;
 
     public Tournament $tournament;
 
@@ -81,6 +89,15 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
     protected function potTournament(): ?Tournament
     {
         return $this->tournament;
+    }
+
+    /** Whether the pot fields differ from what the tournament has saved (the values fillPot() reads). */
+    private function potChanged(): bool
+    {
+        $t = $this->tournament;
+
+        return [$this->potEnabled, trim($this->potTarget), $this->potMode, array_values($this->potSplit), array_values($this->potFixed)]
+            != [$t->hasPot(), $t->prize_target_sats === null ? '' : (string) $t->prize_target_sats, $t->prizeMode(), array_values($t->prizeSplit()), array_values($t->prizeFixed() ?: [])];
     }
 
     public function savePotSettings(): void
@@ -125,6 +142,7 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
         $this->startsAt = LeagueTime::input($tournament->starts_at);
         $this->closesAt = LeagueTime::input($tournament->signup_closes_at);
         $this->game = TournamentGames::keyOf($tournament->game, $tournament->mode) ?? 'blitz';
+        $this->mode = $tournament->mode;
         $this->players = (string) $tournament->capacity;
         $this->window = $tournament->time_window;
         $this->onSite = $tournament->on_site;
@@ -141,6 +159,26 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
         foreach (self::DEADLINE_FIELDS as $property => $column) {
             $this->{$property} = $tournament->{$column} === null ? '' : (string) $tournament->{$column};
         }
+
+        $this->fillNightPause($tournament);
+        $this->fillStartVote($tournament, $tournament->starts_at);
+        $this->drawDecider = $tournament->decidesDrawByStanding() ? Tournament::DRAW_DECIDER_STANDING : Tournament::DRAW_DECIDER_REPLAY;
+    }
+
+    /**
+     * The changes of the start vote (TournamentEditor checks them): the start and the other offered starts, earliest
+     * first; the start becomes the earliest of them. Nothing once the vote is settled or the draw has run.
+     *
+     * @param  array<string, mixed>  $changes  with `starts_at` already read
+     * @return array<string, mixed>
+     */
+    private function startVoteChanges(Tournament $tournament, array $changes): array
+    {
+        if (! $tournament->isBeforeDraw() || $tournament->start_decided_at !== null) {
+            return $changes;
+        }
+
+        return [...$changes, ...$this->chosenStartVote($changes['starts_at'], $tournament)];
     }
 
     /**
@@ -205,6 +243,12 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
         return $this->tournament->moderationEntries()->limit(50)->get();
     }
 
+    /**
+     * The time control chosen in the switch section (TournamentModeSwitch), saved with the other changes (user,
+     * 2026-10-12: no edit of the form may save on its own; everything is deferred to "Save changes").
+     */
+    public string $mode = '';
+
     public function save(): void
     {
         Gate::authorize('manage-tournament', $this->tournament);
@@ -213,7 +257,7 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
         $tournament = $this->tournament;
         $beforeDraw = $tournament->isBeforeDraw();
 
-        $this->validate([
+        $this->validateForm([
             'name' => ['required', 'string', 'max:80'],
             'description' => ['nullable', 'string', 'max:1000'],
             'startsAt' => ['required', LeagueTime::rule($tournament->starts_at)],
@@ -226,6 +270,7 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
                 'break' => ['nullable', 'numeric', 'between:0,1000'],
             ] : []),
             ...($tournament->status === TournamentStatus::Signup ? ['closesAt' => ['required', LeagueTime::rule($tournament->signup_closes_at)]] : []),
+            ...($beforeDraw && $tournament->start_decided_at === null ? $this->startVoteRules($tournament->start_vote_until) : []),
         ]);
 
         $changes = [
@@ -233,7 +278,9 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
             'description' => trim($this->description) === '' ? null : trim($this->description),
             'starts_at' => LeagueTime::parse($this->startsAt, $tournament->starts_at),
             ...$this->chosenDeadlines(),
+            ...$this->chosenDrawDecider(),
         ];
+        $changes = $this->startVoteChanges($tournament, $changes);
 
         if ($beforeDraw) {
             if (! $this->chosenFormatRuns()) {
@@ -265,6 +312,25 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
             }
         }
 
+        // The time control of the switch section, from the draw until the end (user, 2026-10-11); only when it was
+        // touched. Before the draw the chooser's game and mode are the one place (DerCaddy, 2026-11-04: two choices of
+        // the time control on one page, and the lower one won over what the plan above was made for).
+        $modeSwitch = app(TournamentModeSwitch::class);
+
+        if (! $beforeDraw && $modeSwitch->canSwitch($tournament) && $this->mode !== $tournament->mode && in_array($this->mode, $modeSwitch->modes($tournament), true)) {
+            $changes['mode'] = $this->mode;
+        }
+
+        // A refused prize pot stops the whole save before anything is written or throttled (P1 gate M2): the form is one save.
+        $this->potError = '';
+        $potChanged = $this->potChanged();
+
+        if ($potChanged && ($refusal = app(\App\Support\Prizes\PrizePool::class)->refusal($tournament, $this->user(), $this->potEnabled, $this->potTarget, $this->potMode, $this->potSplit, $this->potFixed)) !== null) {
+            $this->error = $this->potError = $refusal;
+
+            return;
+        }
+
         // One saved change every 2 s per tournament and per organizer: each one signs a new 31923 and queues the calendar.
         $throttles = ['tournament-edit:'.$tournament->id, 'tournament-edit-user:'.$this->user()->id];
 
@@ -291,6 +357,24 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
         }
 
         $this->tournament = $tournament->refresh();
+
+        // The prize pot saves with the page (one save button, P1), checked above; only when it was changed, as each save may
+        // sign a new 31923. Refused only by a race under the row lock: the other fields are saved by then, and the notice says so.
+        $potRefused = false;
+
+        if ($potChanged) {
+            if ($this->savePot($this->tournament)) {
+                $this->tournament = $this->tournament->refresh();
+                $changed[] = 'pot';
+            } else {
+                $potRefused = true;
+            }
+        }
+
+        if (in_array('mode', $changed, true)) {
+            $modeSwitch->announce($this->tournament);
+        }
+
         $this->fillFromTournament();
         $this->forget();
         $this->notice = match (true) {
@@ -299,6 +383,10 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
             $this->tournament->status === TournamentStatus::Draft => __('Saved. Publish it when ready.'),
             default => __('Saved.').($this->tournament->event_id !== null ? ' '.__('The league published the new version of the tournament.') : ''),
         };
+
+        if ($potRefused) {
+            $this->error = $this->potError;
+        }
     }
 
     /**
@@ -412,7 +500,7 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
     $zone = (string) (auth()->user()->timezone ?? config('esports.preseason.display_timezone'));
     $teams = $tournament->profile()->entersTeams();
     $places = app(\App\Support\Tournaments\TournamentSignups::class)->places($tournament);
-    $field = 'h-11 w-full min-w-0 rounded-md border border-edge bg-ground px-3 text-[13px] text-ink';
+    $field = 'rv-in';
     $actions = [
         'edited' => __('edited the tournament'),
         'removed' => __('removed an entry'),
@@ -431,6 +519,7 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
         'pot_released' => __('released to the league reserve'),
         'left' => __('took a player whose account is gone off an entry'),
         'withdrawn' => __('withdrew an entry whose account is gone'),
+        'start_voted' => __('settled the vote on the start'),
     ];
     $shown = fn (mixed $value): string => match (true) {
         $value === null, $value === [] => '—',
@@ -445,12 +534,18 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
         'stations' => __('Stations'), 'times' => __('Planning times'), 'ladder' => __('Ladder'),
         'checkin_minutes' => __('Chess and board games: first move within (minutes)'), 'noshow_minutes' => __('Series: no-show report after (minutes)'),
         'report_hours' => __('Series: result due (hours after the start)'), 'response_minutes' => __('Series: answer within (minutes)'),
+        'night_pause' => __('Night pause'), 'night_pause_until' => __('Night pause from'), 'night_pause_resume' => __('Night pause until'),
         'result' => __('Result'), 'elo' => __('Elo'), 'voided' => __('Voided and paired again'), 'held' => __('On hold'), 'forfeited' => __('Lost by forfeit'),
         'pot_sats' => __('Sats in the league wallet'),
+        'start_options' => __('Starts offered for the vote (UTC)'), 'start_vote_until' => __('Vote closes'), 'start_votes' => __('Entries that can make it'),
     ];
 @endphp
 
 <x-admin.page active="tournaments" :title="__('Edit :name', ['name' => $tournament->name])" :crumbs="[[__('Tournaments'), route('admin.tournaments')], [$tournament->name, route('tournaments.show', $tournament)]]" :notice="$notice" notice-test="edit-notice" :error="$error" error-test="edit-error" data-test="tournament-edit">
+    <x-slot:readout>
+        <span class="rv-tag">{{ $tournament->status->label() }}</span><span class="flex items-baseline gap-2"><span class="rv-m">{{ __('Places') }}</span><span class="rv-num text-base text-btc" data-test="readout-value">{{ $this->signups->count() }}/{{ $tournament->capacity }}</span></span>
+    </x-slot:readout>
+
     <x-slot:badge>
         <span class="inline-flex h-7 items-center rounded-xs bg-btc-chip px-2 text-xs font-bold text-btc-hi" data-test="edit-status">{{ $tournament->status->label() }}</span>
     </x-slot:badge>
@@ -468,78 +563,130 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
     @include('pages.admin.partials.tournament-round-times')
 
     @if ($ended)
-        <p class="m-0 rounded-lg bg-card px-4 py-4 text-[13px] text-ink-2" data-test="edit-ended">{{ __('This tournament has ended; it can no longer be changed.') }}</p>
+        <p class="m-0 rounded border border-hairline bg-card px-4 py-4 text-[13px] text-ink-2" data-test="edit-ended">{{ __('This tournament has ended; it can no longer be changed.') }}</p>
     @else
-        <section aria-label="{{ __('Basics') }}" class="grid grid-cols-2 gap-3 rounded-lg bg-card p-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1.5fr)] lg:gap-4 lg:px-6 lg:py-5">
-            <label class="col-span-2 flex min-w-0 flex-col gap-1.5 text-xs text-ink-2 lg:col-span-1">
-                {{ __('Name') }}
-                <input wire:model="name" maxlength="80" data-test="edit-name" class="{{ $field }}">
-                @error('name')<span class="text-loss" role="alert">{{ $message }}</span>@enderror
-            </label>
-            <x-berlin-datetime-input model="startsAt" :label="__('Starts')" :value="$startsAt" test="edit-starts-at" class="col-span-2 lg:col-span-1" />
-            @if ($tournament->status === TournamentStatus::Signup)
-                <x-berlin-datetime-input model="closesAt" :label="__('Sign-up closes')" :value="$closesAt" test="edit-closes-at" class="col-span-2 lg:col-span-1" />
-            @endif
-            <label class="col-span-2 flex min-w-0 flex-col gap-1.5 text-xs text-ink-2 lg:col-span-3">
-                {{ __('Description (optional)') }}
-                <textarea wire:model="description" maxlength="1000" rows="3" data-test="edit-description"
-                          class="min-h-24 w-full rounded-md border border-edge bg-ground px-3 py-2.5 text-[13px] leading-normal text-ink"></textarea>
-                <span class="text-ink-3">{{ __('Shown at the top of the tournament page and published with it on Nostr. Up to 1000 characters.') }}</span>
-                @error('description')<span class="text-loss" role="alert">{{ $message }}</span>@enderror
-            </label>
-        </section>
-
+        {{-- Order E (jury 2026-11-05, owner "E bauen"; canvas AdminTournamentEdit): game, time, players and place first, then the format
+             and its rules, the deadlines, name and description; "Save changes" in a bar that stays in view. After the draw the locked
+             format and the time control stand where the game was. --}}
         @if ($beforeDraw)
-            @island(name: 'chooser')
-                @include('pages.admin.partials.tournament-chooser')
+            @island(name: 'chooser-game')
+                @include('pages.admin.partials.tournament-chooser', ['part' => 'game'])
             @endisland
         @else
-            <section class="flex flex-col gap-2 rounded-lg bg-card px-4 py-5 shadow-[inset_0_0_0_1px_#F7931A] lg:px-6" data-test="format-locked">
-                <h2 class="m-0 text-[15px] font-bold">{{ __('Format locked') }}</h2>
+            <section class="flex flex-col gap-2 rounded border border-hairline bg-card px-4 py-5 shadow-[inset_0_0_0_1px_#F7931A] lg:px-6" data-test="format-locked">
+                <h2 class="rv-h3">{{ __('Format locked') }}</h2>
                 <p class="m-0 max-w-[80ch] text-[13px] leading-normal text-ink-2">{{ __('The draw committed to a Bitcoin block with these entries and this format: :format, :who. Game, format, capacity and sign-up can no longer change, and the draw is never redone, because the league would then pick among block hashes it has already seen. Name, description and start time can still change. To play in another system, call this tournament off and create a new one.', [
                     'format' => $tournament->format->label(),
                     'who' => $teams ? trans_choice(':count team|:count teams', $tournament->capacity) : trans_choice(':count player|:count players', $tournament->capacity),
                 ]) }}</p>
             </section>
+            @php($modeSwitch = app(\App\Support\Tournaments\TournamentModeSwitch::class))
+            @if (! $beforeDraw && $modeSwitch->canSwitch($tournament))
+                {{-- The time control (Blockli: blitz, rapid, correspondence), switchable in every state until the end (user, 2026-10-11): the board's
+                     section with its choice list. Deferred like every field here, saved by "Save changes" (user, 2026-10-12: nothing in the form
+                     saves on its own); running, it reaches the games not started yet. Before the draw the chooser above picks the time control
+                     with the game (DerCaddy, 2026-11-04: "Macht das Sinn?" — two choices, and the lower one silently won), so it shows from the draw on. --}}
+                <section aria-labelledby="mode-switch-h" class="rv-sec" data-test="tournament-mode-switch">
+                    <span class="flex flex-col gap-1">
+                        <h2 id="mode-switch-h" class="rv-h3">{{ __('Time control') }}</h2>
+                        <span class="max-w-[80ch] text-xs leading-normal text-ink-2">{{ $tournament->status === TournamentStatus::Running
+                            ? __('Saved with "Save changes". It applies to every game that has not started yet; games under way finish as they started. The players get a message.')
+                            : __('Saved with "Save changes". Once players have signed up, each gets a message.') }}</span>
+                    </span>
+                    <x-ui.options class="sm:max-w-xl" model="mode" :current="$this->mode" labelledby="mode-switch-h" test="mode-switch"
+                                  :options="array_map(fn (string $mode): array => [$mode, GameNames::mode($tournament->game, $mode)], $modeSwitch->modes($tournament))" />
+                </section>
+            @endif
         @endif
 
-        {{-- Its own island, rendered with every chooser change (game, mode, where) and with the page (errors). --}}
+        <section aria-labelledby="when-h" class="rv-sec" data-test="tournament-when">
+            <h2 id="when-h" class="rv-h3">{{ __('When') }}</h2>
+            {{-- The start and, in sign-up, the close beside each other from 640 px of the admin column; each date keeps the 330 px its
+                 line "= Fri, 23 Oct 2026, 2:08 PM CEST · 12:08 UTC" needs (E1). --}}
+            <div class="grid items-start gap-4 @min-[640px]/admin:grid-cols-2">
+                <x-berlin-datetime-input model="startsAt" :label="__('Starts')" :value="$startsAt" test="edit-starts-at" />
+                @if ($tournament->status === TournamentStatus::Signup)
+                    <x-berlin-datetime-input model="closesAt" :label="__('Sign-up closes')" :value="$closesAt" test="edit-closes-at" />
+                @endif
+            </div>
+            @if ($tournament->start_decided_at !== null && $tournament->start_options !== null)
+                <p class="m-0 max-w-[80ch] text-xs leading-normal text-ink-2" data-test="start-vote-decided">{{ __('The entries voted on the start; the league set it on :date. You can still change it above, but the players are not told then.', ['date' => \App\Support\Formats::date($tournament->start_decided_at, true, $zone)]) }}</p>
+            @elseif ($beforeDraw && ($voteStart || TournamentStartVote::offers($tournament)))
+                @include('pages.admin.partials.tournament-start-vote', ['testId' => 'start-vote-edit'])
+            @endif
+            @if ($beforeDraw)
+                @island(name: 'chooser-window')
+                    @include('pages.admin.partials.tournament-chooser', ['part' => 'window'])
+                @endisland
+            @endif
+        </section>
+
+        @if ($beforeDraw)
+            @island(name: 'chooser-place')
+                @include('pages.admin.partials.tournament-chooser', ['part' => 'place'])
+            @endisland
+
+            @island(name: 'chooser')
+                @include('pages.admin.partials.tournament-chooser', ['part' => 'format'])
+            @endisland
+        @endif
+
         @island(name: 'deadlines', always: true)
             @include('pages.admin.partials.tournament-deadlines')
         @endisland
 
-        <div class="flex flex-col gap-3 rounded-lg bg-card px-4 py-4 lg:flex-row lg:items-center lg:gap-4 lg:px-6 lg:py-5">
+        <section aria-labelledby="name-h" class="rv-sec" data-test="tournament-naming">
+            <h2 id="name-h" class="rv-h3">{{ __('Name and description') }}</h2>
+            <label class="flex max-w-[560px] min-w-0 flex-col gap-1.5 text-xs text-ink-2">
+                {{ __('Name') }}
+                <input wire:model="name" maxlength="80" data-test="edit-name" class="{{ $field }}">
+                <x-admin.field-error for="name" />
+            </label>
+            <label class="flex min-w-0 flex-col gap-1.5 text-xs text-ink-2">
+                {{ __('Description (optional)') }}
+                <textarea wire:model="description" maxlength="1000" rows="3" data-test="edit-description"
+                          class="min-h-24 w-full rounded-md border border-edge bg-ground px-3 py-2.5 text-[13px] leading-normal text-ink"></textarea>
+                <span class="text-ink-3">{{ __('Shown at the top of the tournament page and published with it on Nostr. Up to 1000 characters.') }}</span>
+                <x-admin.field-error for="description" />
+            </label>
+        </section>
+
+        {{-- The prize pot saves with "Save changes" (P1: one save button per page, AdminTournamentEdit.dc.html). --}}
+        @include('pages.admin.partials.prize-pot', ['potTournament' => $tournament, 'potSave' => null])
+
+        {{-- The save bar (order E, jury 2026-11-05): sticks to the bottom of the screen until the form ends, so "Save changes" is always
+             one click away; nothing saves on its own. The page keeps a scrolled-to error clear of it (app.css, `--save-bar-h`), stands above the phone's tab bar (`--tabbar-h`)
+             and scrolls a field focused under it into view (focusin below): WCAG 2.4.11. The prize pot above it saves with it. --}}
+        <div class="sticky bottom-[var(--floor-top)] z-20 flex flex-col items-stretch gap-2 rounded border border-edge bg-card px-4 py-3 shadow-[0_-12px_24px_var(--color-ground)] lg:px-6 lg:py-4 @min-[640px]/admin:flex-row @min-[640px]/admin:flex-wrap @min-[640px]/admin:items-center @min-[640px]/admin:gap-3 @min-[900px]/admin:flex-nowrap @min-[900px]/admin:gap-4" data-save-bar x-data
+             x-on:focusin.window="const r = $event.target.getBoundingClientRect(), bar = $el.getBoundingClientRect();
+                 if (! $el.contains($event.target) && r.bottom > bar.top && r.top < bar.bottom) window.scrollBy({ top: r.bottom - bar.top + 16 })">
             @island(name: 'summary')
                 {{-- An island renders in its own scope: nothing from the @php block above reaches it. --}}
-                <span class="flex min-w-0 flex-col gap-2" data-test="edit-summary">
+                <span class="flex min-w-0 flex-col gap-2 @min-[640px]/admin:grow @min-[640px]/admin:basis-[16rem] @min-[900px]/admin:grow-0 @min-[900px]/admin:basis-auto" data-test="edit-summary">
                     @if ($this->tournament->isBeforeDraw())
-                        <b class="text-sm">{{ $this->format->label() }}, {{ $this->profile()->entersTeams() ? trans_choice(':count team|:count teams', $this->count()) : trans_choice(':count player|:count players', $this->count()) }},
+                        <b class="text-[13px] @min-[640px]/admin:text-sm">{{ $this->format->label() }}, {{ $this->profile()->entersTeams() ? trans_choice(':count team|:count teams', $this->count()) : trans_choice(':count player|:count players', $this->count()) }},
                             {{ __('about :duration', ['duration' => \App\Support\Tournaments\Estimator::format($this->evaluation->row($this->format)->total(), $this->profile())]) }}</b>
                     @endif
-                    <span class="text-xs text-ink-2">{{ $this->tournament->event_id !== null ? __('Saving publishes a new version of the tournament to the league calendar. Its address stays the same.') : __('A draft: nothing is published until you publish it on the tournament page.') }}</span>
+                    <span class="hidden text-xs text-ink-2 @min-[640px]/admin:block">{{ $this->tournament->event_id !== null ? __('Saving publishes a new version of the tournament to the league calendar. Its address stays the same.') : __('A draft: nothing is published until you publish it on the tournament page.') }}</span>
                     @if ($this->incompatible->isNotEmpty())
                         <span class="flex flex-col gap-2 rounded-md px-3 py-3 shadow-[inset_0_0_0_1px_#5A2A2E]" data-test="incompatible">
                             <span class="text-[13px] font-bold text-loss">{{ __('These lineups were entered for the old game or mode') }}</span>
                             <span class="text-[13px] [overflow-wrap:anywhere]">{{ $this->incompatible->pluck('name')->implode(', ') }}</span>
-                            <label class="flex items-start gap-2 text-xs leading-normal text-ink-2">
-                                <input type="checkbox" wire:model="confirmRemoval" class="mt-0.5 size-4 shrink-0 accent-btc" data-test="confirm-removal">
-                                {{ __('Remove them when saving. Their players are notified, and the removal is logged. Solo entries stay.') }}
-                            </label>
+                            <x-ui.check model="confirmRemoval" :checked="$this->confirmRemoval" class="text-xs! text-ink-2" data-test="confirm-removal">{{ __('Remove them when saving. Their players are notified, and the removal is logged. Solo entries stay.') }}</x-ui.check>
                         </span>
                     @endif
                 </span>
             @endisland
-            <span class="hidden grow lg:block"></span>
-            <span class="flex shrink-0 flex-wrap gap-3">
-                <x-button wire:click="save" class="shrink-0" data-test="edit-save">{{ __('Save changes') }}</x-button>
+            <span class="hidden grow @min-[900px]/admin:block"></span>
+            <span class="flex shrink-0 flex-wrap gap-3 @min-[640px]/admin:ml-auto [&>*]:grow @min-[640px]/admin:[&>*]:grow-0">
+                <x-button wire:click="save" class="shrink-0 whitespace-nowrap" data-test="edit-save">{{ __('Save changes') }}</x-button>
                 {{-- A draft's next step beside its save (user, 2026-10-01): it saves first, then opens the publish form; the top of the page has it too. --}}
                 @if ($tournament->status === TournamentStatus::Draft)
-                    <x-button variant="secondary" wire:click="saveAndPublish" icon="send" class="shrink-0" data-test="edit-publish">{{ __('Save and publish') }}</x-button>
+                    <x-button variant="secondary" wire:click="saveAndPublish" icon="send" class="shrink-0 whitespace-nowrap" data-test="edit-publish">{{ __('Save and publish') }}</x-button>
                 @endif
             </span>
         </div>
 
-        @include('pages.admin.partials.prize-pot', ['potTournament' => $tournament, 'potSave' => 'savePotSettings'])
     @endif
 
     @if ($tournament->status !== TournamentStatus::Draft)
@@ -547,9 +694,9 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
         <livewire:tournament-control :tournament="$tournament" :wire:key="'control-'.$tournament->id" />
     @endif
 
-    <section id="signups" aria-labelledby="signups-h" class="flex flex-col gap-3 rounded-lg bg-card px-4 py-5 lg:px-6" data-test="moderation">
+    <section id="signups" aria-labelledby="signups-h" class="flex flex-col gap-3 rounded border border-hairline bg-card p-4 lg:p-6" data-test="moderation">
         <span class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 id="signups-h" class="m-0 text-[15px] font-bold">{{ __('Sign-ups') }}</h2>
+            <h2 id="signups-h" class="rv-h3">{{ __('Sign-ups') }}</h2>
             <span class="text-xs text-ink-3">{{ $teams
                 ? __(':lineups lineups and :solos solo players, :taken of :places places', ['lineups' => $places['lineups'], 'solos' => $places['solos'], 'taken' => $places['taken'], 'places' => $places['places']])
                 : __(':taken of :places players', ['taken' => $places['taken'], 'places' => $places['places']]) }}</span>
@@ -581,7 +728,7 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
                             <span class="col-span-2 min-w-0 text-xs text-ink-2 [overflow-wrap:anywhere] lg:col-span-1">
                                 {{ $signup->lineup_id ? collect($signup->members)->map(fn ($id) => $this->members[$id]?->displayName())->filter()->implode(', ') : ($signup->lineup?->clan?->name ?? '') }}
                             </span>
-                            <span class="text-xs whitespace-nowrap text-ink-3">{{ __('signed up :date', ['date' => $signup->created_at?->copy()->timezone($zone)->format('Y-m-d H:i')]) }}</span>
+                            <span class="text-xs whitespace-nowrap text-ink-3">{{ __('signed up :date', ['date' => \App\Support\Formats::date($signup->created_at, true, $zone)]) }}</span>
                             <span class="text-right text-xs text-ink-2 lg:text-left">{{ $seed === null ? __('mix pool') : __('Elo :rating', ['rating' => $seed]) }}</span>
                         </div>
 
@@ -591,10 +738,7 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
                                     {{ __('Reason (the players read it)') }}
                                     <input wire:model="removeReason" maxlength="500" class="{{ $field }}" data-test="remove-reason">
                                 </label>
-                                <label class="flex items-start gap-2 text-xs leading-normal text-ink-2">
-                                    <input type="checkbox" wire:model="removeBlock" class="mt-0.5 size-4 shrink-0 accent-btc" data-test="remove-block">
-                                    {{ $signup->lineup_id ? __('Also block its players from signing up for this tournament again') : __('Also block this player from signing up for this tournament again') }}
-                                </label>
+                                <x-ui.check model="removeBlock" :checked="$this->removeBlock" class="text-xs! text-ink-2" data-test="remove-block">{{ $signup->lineup_id ? __('Also block its players from signing up for this tournament again') : __('Also block this player from signing up for this tournament again') }}</x-ui.check>
                                 <span class="flex flex-wrap gap-2">
                                     <x-button type="submit" data-test="remove-confirm">{{ __('Remove entry') }}</x-button>
                                     <x-button variant="quiet" wire:click="cancelRemove">{{ __('Cancel') }}</x-button>
@@ -623,16 +767,16 @@ new #[Layout('layouts::app', ['section' => 'admin'])] class extends TournamentFo
         @endif
     </section>
 
-    <section aria-labelledby="modlog-h" class="flex flex-col gap-2 rounded-lg bg-card px-4 py-5 lg:px-6" data-test="moderation-log">
+    <section aria-labelledby="modlog-h" class="flex flex-col gap-2 rounded border border-hairline bg-card p-4 lg:p-6" data-test="moderation-log">
         <span class="flex items-baseline justify-between gap-3">
-            <h2 id="modlog-h" class="m-0 text-[15px] font-bold">{{ __('Moderation log') }}</h2>
+            <h2 id="modlog-h" class="rv-h3">{{ __('Moderation log') }}</h2>
             <span class="text-xs text-ink-3">{{ __('newest first') }}</span>
         </span>
         @forelse ($this->log as $entry)
             <div class="flex flex-col gap-1 border-t border-hairline pt-2 text-xs leading-normal" wire:key="log-{{ $entry->id }}">
-                <span class="[overflow-wrap:anywhere]"><span class="text-ink-3">{{ $entry->created_at->copy()->timezone($zone)->format('Y-m-d H:i') }}</span>
+                <span class="[overflow-wrap:anywhere]"><span class="text-ink-3">{{ \App\Support\Formats::date($entry->created_at, true, $zone) }}</span>
                     <b>{{ $entry->user_name }}</b> {{ $actions[$entry->action] ?? $entry->action }}@if ($entry->subject): <b>{{ $entry->subject }}</b>@endif
-                    @if ($entry->reason) <span class="text-ink-2">— {{ $entry->reason === TournamentEditor::DEADLINES_AHEAD ? __($entry->reason) : $entry->reason }}</span>@endif</span>
+                    @if ($entry->reason) <span class="text-ink-2">— {{ in_array($entry->reason, [TournamentEditor::DEADLINES_AHEAD, TournamentStartVote::SETTLED], true) ? __($entry->reason) : $entry->reason }}</span>@endif</span>
                 @foreach ($entry->details ?? [] as $key => [$old, $new])
                     <span class="text-ink-2 [overflow-wrap:anywhere]">{{ $fields[$key] ?? $key }}: {{ $shown($old) }} → {{ $shown($new) }}</span>
                 @endforeach

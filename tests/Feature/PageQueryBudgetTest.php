@@ -11,9 +11,14 @@ use App\Models\NostrEvent;
 use App\Models\SeriesMatch;
 use App\Models\Tournament;
 use App\Models\TournamentSignup;
+use App\Models\TrustRank;
+use App\Models\TrustRun;
 use App\Models\User;
 use App\Providers\AppServiceProvider;
 use App\Support\Navigation\ShellNavigation;
+use App\Support\Nostr\SignedEvent;
+use App\Support\SeasonChain\Opponents;
+use App\Support\SeasonChain\Seasons;
 use App\Support\Series\Ladders;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\LazyLoadingViolationException;
@@ -201,21 +206,48 @@ function budgetLoad(string $uri): array
  * @var array<string, array{0: int|null, 1: int}>
  */
 const PAGE_BUDGETS = [
-    'rules' => [5, 36],
+    // +4 for the player (plan "Season vs. Casual", P6): "How to play Season 1" shows the player's own state, the gate as a
+    // lobby reads it (SeasonPath: trust run, own list, who lists back) and the open-ladder game played most for its last step.
+    'rules' => [5, 40],
     // +1 (plan "Schach Rapid und Clan", P1): every ladder opens only once published, read in one query per request.
     // +1 (P6): the chess team matches being played now (HomeHub::liveTeamMatches()), one query whatever the count.
     'home' => [31, 73],
-    'play' => [3, 40],
-    'tournaments.show' => [30, 82],
+    // +4 for the player (plan "Season vs. Casual", P6): "How to play Season 1" shows the player's own state, the gate as a
+    // lobby reads it (SeasonPath: trust run, own list, who lists back) and the open-ladder game played most for its last step.
+    'play' => [3, 44],
+    // +4 for the player (plan "Refactor und Design-Revamp", P6): the game's chat in the right rail (TournamentDetail.dc.html,
+    // <livewire:game-channel>): the viewer's account by key, whether they played rated (ratings, lineup seats), their mutes.
+    'tournaments.show' => [30, 86],
     'matches.room' => [null, 55],
     'live' => [14, 46],
     'clans.index' => [8, 43],
-    'mining' => [17, 48],
+    // +2 (plan "Refactor und Design-Revamp", P3): how the season works moved here from home (the rules in force, the draft).
+    // +4 (P7, Season.dc.html): "gerade eben" under the head (HomeBoard::ticker(), the latest moves, results and runs).
+    // +4 for the player (plan "mining-page-clarity", P2): the viewer's standing in the live hero. This world has no trust
+    // run, so the hero asks whether one exists and stops there; then the own opponent list, who lists them back and today's
+    // blocks, one query each whatever the number of opponents. With a trust run (production) see the budget below.
+    // +1 for the player (plan "Season vs. Casual", P4): "Your path to Season 1" replaced the trust and opponents chips;
+    // the open-ladder game played most for the primary button (chess games, board games grouped by game) costs one more.
+    // At /mining/chain since plan "Season 1 matchmaking wizard", P4: the page moved unchanged, so the budget did too.
+    'mining.chain' => [23, 59],
+    // The Season 1 wizard (plan "Season 1 matchmaking wizard", P4), measured 2026-12-06 with no game chosen: the guest gets
+    // the login card; the player (no trust run in this world) his path strip (trust facts, own list, who lists back) and
+    // the not-Trusted card. With a trust run, a game chosen and opponents to check, see WIZARD_CHECK_BUDGET below.
+    // +1 for the player (P5): the Nostr invite's share button links the mining card, whose version reads the latest block.
+    'mining' => [2, 37],
     'games.index' => [5, 36],
-    'matches.index' => [38, 69],
-    'scores.show' => [7, 38],
+    // +8 (plan "Refactor und Design-Revamp", P7, Mempool.dc.html): "gerade eben" (latest moves, results and checked runs,
+    // HomeBoard::ticker()) and the proud moments (HomeBoard::pride()) the start page shows too; the advanced statistics
+    // are read only once opened.
+    'matches.index' => [46, 77],
+    // +2/+4 (plan "Canvas and live alignment", P4, GameScore.dc.html): the page foot every game page has, the next or
+    // running leaderboard and the weekly dates (WeeklySlots::upcoming()).
+    'scores.show' => [9, 42],
     // +2 (plan "Schach Rapid und Clan", P1): the published-ladder read and the player's chess rapid rating.
-    'dashboard' => [null, 68],
+    // +1 (plan "Season vs. Casual", P4): "Your path to Season 1" under the ratings (the mutual opponents' names).
+    // +1 (P5): "Mutual opponents" under the path reads the player's mutual list once more (online and ready per row only
+    // when there is one).
+    'dashboard' => [null, 70],
 ];
 
 test('the hot routes stay within their total query budget, as a guest and as the active player, and load without a Livewire roundtrip', function () {
@@ -229,6 +261,7 @@ test('the hot routes stay within their total query budget, as a guest and as the
         'matches.room' => route('matches.room', $world['series']),
         'live' => route('live'),
         'clans.index' => route('clans.index'),
+        'mining.chain' => route('mining.chain'),
         'mining' => route('mining'),
         'games.index' => route('games.index'),
         'matches.index' => route('matches.index'),
@@ -301,12 +334,15 @@ test('a closed rapid ladder costs no more queries than an open one, on every pag
         'chess.lobby' => route('chess.lobby'),
         'players.show' => route('players.show', $world['player']->npub),
         'rules' => route('rules'),
-        'mining' => route('mining'),
+        'mining.chain' => route('mining.chain'),
     ];
 
     $open = array_map(fn (string $uri): int => budgetLoad($uri)['queries'], $uris);
 
     NostrEvent::query()->where(['kind' => Ladders::KIND, 'd' => 'chess/rapid/'.Ladders::season()])->delete();
+    // A query-builder delete skips NostrEvent::booted(), so the last load's memo of published ladders (on the request the
+    // test still holds; /mining reads the ladders on every render since plan "Season vs. Casual", P4) is dropped by hand.
+    Ladders::forget();
     expect(Ladders::isOpen('chess', 'rapid'))->toBeFalse()->and(Ladders::isOpen('chess', 'blitz'))->toBeTrue();
 
     $closed = array_map(fn (string $uri): int => budgetLoad($uri)['queries'], $uris);
@@ -315,6 +351,135 @@ test('a closed rapid ladder costs no more queries than an open one, on every pag
     expect($more)->toBe([])
         ->and($closed['dashboard'])->toBeLessThanOrEqual(PAGE_BUDGETS['dashboard'][1])
         ->and($closed['home'])->toBeLessThanOrEqual(PAGE_BUDGETS['home'][1]);
+});
+
+/*
+| /mining in production: a trust run exists, so the live hero reads the
+| viewer's trust rank against it (fix round 2026-11-21, review of plan
+| "mining-page-clarity"). The world of the budget above has no trust run and
+| takes the short "not computed yet" branch; this one takes the long one.
+*/
+/**
+ * /mining for the player once a trust run exists, measured 64 on 2026-11-21: the 58 of PAGE_BUDGETS plus the trust facts
+ * of the viewer (AnchoredTrustFacts: account_links, fair_play_bars, false_reports, users, hyper_seats) and the rank
+ * (trust_ranks), one query each whatever the season's size. 69 since plan "Season vs. Casual", P4 (measured 2026-11-24):
+ * "Your path to Season 1" reads the gate as a lobby does (trust run, fair play, the profile standard, the own list and
+ * who lists back), and the primary button counts the player's games per open-ladder game (chess, board), one query each.
+ */
+const MINING_PLAYER_WITH_TRUST_RUN_BUDGET = 69;
+
+test('the live hero of /mining stays within its budget once a trust run exists', function () {
+    $this->travelTo(now()->setTime(12, 0));
+    $world = budgetWorld();
+    $trust = new TestSigner;
+    $anchors = NostrEvent::fromSigned(SignedEvent::fromInput($trust->sign(30000, [['d', 'esports/x/anchors'], ['alt', 'anchors']])));
+    $run = TrustRun::query()->create(['season_id' => Seasons::live()?->id, 'trust_pubkey' => $trust->pubkey, 'anchor_list_nostr_event_id' => $anchors->id,
+        'anchors' => 0, 'lists' => 0, 'ranked' => 1, 'published' => 1, 'computed_at' => now()]);
+    $assertion = NostrEvent::fromSigned(SignedEvent::fromInput($trust->sign(30382, [['d', $world['player']->pubkey], ['p', $world['player']->pubkey], ['rank', '80'], ['alt', 'rank']])));
+    TrustRank::query()->create(['pubkey' => $world['player']->pubkey, 'rank' => 80, 'raw' => 1.0, 'anchor_list_event_id' => $anchors->event_id,
+        'trust_run_id' => $run->id, 'nostr_event_id' => $assertion->id, 'event_id' => $assertion->event_id]);
+    $this->actingAs($world['player']);
+
+    $load = budgetLoad(route('mining.chain'));
+
+    expect($load['html'])->toContain('data-test="season-path-step" data-key="trust" data-done="true"')
+        ->and($load['queries'])->toBeLessThanOrEqual(MINING_PLAYER_WITH_TRUST_RUN_BUDGET);
+});
+
+/*
+| The wizard with a game chosen (plan "Season 1 matchmaking wizard", P4): every candidate's verdict comes from one
+| RatedPairCheck::checkMany() read, so eight opponents cost the queries of two.
+*/
+/**
+ * /mining with chess blitz chosen and mutual opponents to check, for a Trusted viewer; measured on 2026-12-06:
+ * 57, and 75 once the start card links the rated chess challenge (RatedChess::challengeUrl() reads the viewer's
+ * gate, fair play and ladder once, for the selected opponent only, so the count stays the same for 2 and 8).
+ * 76 since P5: the Nostr invite's share button links the mining card, whose version reads the latest block.
+ */
+const WIZARD_CHECK_BUDGET = 76;
+
+/**
+ * The wizard's world: a live season with a trust run; `player` makes a Trusted player (rank 80, own circle), `add` puts
+ * the second on the first one's opponent list.
+ *
+ * @return array{player: Closure(int): array{0: User, 1: TestSigner}, add: Closure(array, array): void}
+ */
+function wizardBudgetLeague(): array
+{
+    test()->travelTo(now()->setTime(12, 0));
+    config(['esports.league.nsec' => (new TestSigner)->secret, 'esports.chess.rated_queue' => true, 'esports.fair_play.profile_standard.enabled' => false]);
+    $season = openSeason();
+    $trust = new TestSigner;
+    $anchors = NostrEvent::fromSigned(SignedEvent::fromInput($trust->sign(30000, [['d', 'esports/x/anchors'], ['alt', 'anchors']])));
+    $run = TrustRun::query()->create(['season_id' => $season->id, 'trust_pubkey' => $trust->pubkey, 'anchor_list_nostr_event_id' => $anchors->id,
+        'anchors' => 0, 'lists' => 0, 'ranked' => 0, 'published' => 0, 'computed_at' => now()]);
+    $player = function (int $n) use ($trust, $run, $anchors): array {
+        $signer = new TestSigner;
+        $user = User::factory()->withPubkey($signer->pubkey)->create(['name' => 'p'.$n]);
+        $assertion = NostrEvent::fromSigned(SignedEvent::fromInput($trust->sign(30382, [['d', $user->pubkey], ['p', $user->pubkey], ['rank', '80'], ['alt', 'rank']])));
+        TrustRank::query()->create(['pubkey' => $user->pubkey, 'rank' => 80, 'raw' => 1.0, 'anchor' => 'root-'.$n, 'anchor_share' => 100, 'anchor_list_event_id' => $anchors->event_id,
+            'trust_run_id' => $run->id, 'nostr_event_id' => $assertion->id, 'event_id' => $assertion->event_id]);
+
+        return [$user, $signer];
+    };
+    $opponents = app(Opponents::class);
+    $add = function (array $a, array $b) use ($opponents): void {
+        $opponents->add($a[0], $b[0], $a[1]->signTemplates($opponents->prepareAdd($a[0], $b[0])));
+        test()->travel(1)->seconds();
+    };
+
+    return ['player' => $player, 'add' => $add];
+}
+
+test('the wizard with a game chosen stays within its budget, and eight opponents cost no more queries than two', function () {
+    ['player' => $player, 'add' => $add] = wizardBudgetLeague();
+    $viewer = $player(0);
+    $mutual = function (int $from, int $to) use ($player, $add, $viewer): void {
+        foreach (range($from, $to) as $n) {
+            $opponent = $player($n);
+            $add($viewer, $opponent);
+            $add($opponent, $viewer);
+        }
+    };
+    $this->actingAs($viewer[0]);
+    $uri = route('mining', ['game' => 'chess', 'mode' => 'blitz']);
+
+    $mutual(1, 2);
+    $two = budgetLoad($uri);
+    $mutual(3, 8);
+    $eight = budgetLoad($uri);
+
+    expect(substr_count($two['html'], 'data-test="wizard-opponent"'))->toBe(2)
+        ->and(substr_count($eight['html'], 'data-test="wizard-opponent"'))->toBe(8)
+        ->and($eight['queries'])->toBe($two['queries'])
+        ->and($eight['queries'])->toBeLessThanOrEqual(WIZARD_CHECK_BUDGET);
+});
+
+/*
+| The add / accept on a wizard card (⚡opponent-button) gets the relation the wizard already read (`mine`, `theirs`) and
+| the player model: measured on 2026-12-06 it cost 3 queries a card on mount before (findOrFail and both lists).
+*/
+test('the wizard\'s add and accept buttons on the opponent cards cost no query per card', function () {
+    ['player' => $player, 'add' => $add] = wizardBudgetLeague();
+    $viewer = $player(0);
+    $asking = function (int $from, int $to) use ($player, $add, $viewer): void {
+        foreach (range($from, $to) as $n) {
+            $add($player($n), $viewer);
+        }
+    };
+    $this->actingAs($viewer[0]);
+    $uri = route('mining', ['game' => 'chess', 'mode' => 'blitz']);
+
+    $asking(1, 2);
+    $two = budgetLoad($uri);
+    $asking(3, 6);
+    $six = budgetLoad($uri);
+
+    fwrite(STDERR, 'wizard opponent-button cards: '.json_encode(['two' => $two['queries'], 'six' => $six['queries']]).PHP_EOL);
+
+    expect(substr_count($two['html'], 'data-test="opponent" data-state="lists-you"'))->toBe(2)
+        ->and(substr_count($six['html'], 'data-test="opponent" data-state="lists-you"'))->toBe(6)
+        ->and($six['queries'])->toBe($two['queries']);
 });
 
 /*
